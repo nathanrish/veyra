@@ -166,13 +166,13 @@ describe('the studio', () => {
     expect((await db.query("select * from people where status = 'approved'")).rows).toEqual([]);
   });
   it('P5-24 a scheduled question keeps the database from being paused', async () => {
-    const { schedules, rewrites } = JSON.parse(readFileSync('vercel.json', 'utf8'));
-    expect(schedules.awake).toEqual({ schedule: '0 */4 * * *', path: '/api/awake', requestMethod: 'GET' });
-    expect(rewrites[0].source).toBe('/api/(.*)');
-    const nobody = new Browser();
-    expect((await nobody.send('/api/awake')).status).toBe(200);
+    const { schedules, functions } = JSON.parse(readFileSync('vercel.json', 'utf8'));
+    expect(schedules.awake).toEqual({ schedule: '0 */4 * * *', function: 'api/awake' });
+    expect(functions['api/awake.js'].experimentalTriggers).toEqual([{ type: 'schedule/v1beta' }]); // Private.
+    await access.awake();
     broken = true;
-    expect((await nobody.send('/api/awake')).status).toBe(503);
+    await expect(access.awake()).rejects.toThrow('connection refused');
+    expect((await new Browser().send('/api/awake')).status).toBe(404); // Visitors cannot ask for it.
   });
   it('P5-24 a connection that went to sleep is opened again, and other failures are not repeated', async () => {
     const fail = (code: string) => Object.assign(new Error(code), { code });

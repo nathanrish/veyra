@@ -58,6 +58,12 @@ export class Access {
     this.#fetch = setup.fetch ?? fetch;
   }
 
+  /** Asks the database something, since a free one is paused after a week without questions. */
+  async awake() {
+    if (!this.#ready) throw new Error('Sign-in is not set up, so there is no database to keep awake.');
+    await this.#people.find(0);
+  }
+
   /** Answers everything under /api/. @param {Request} request @returns {Promise<Response>} */
   async handle(request) {
     const url = new URL(request.url);
@@ -74,8 +80,6 @@ export class Access {
         case 'GET /api/auth/callback': return await this.#finish(request, url);
         case 'GET /api/auth/pass': return await this.#pass(request);
         case 'POST /api/auth/out': return answer(200, {}, this.#signedOut());
-        // Asked on a schedule, since a free database is paused after a week without questions.
-        case 'GET /api/awake': await this.#people.find(0); return answer(200, {});
         case 'GET /api/me': return await this.#me(request);
         case 'DELETE /api/me': return await this.#forget(request);
         case 'GET /api/people': return await this.#asAdmin(request, async (people) => answer(200, await people.list()));

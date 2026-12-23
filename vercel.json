@@ -47,11 +47,19 @@
       "destination": "/api"
     }
   ],
+  "functions": {
+    "api/awake.js": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
   "schedules": {
     "awake": {
       "schedule": "0 */4 * * *",
-      "path": "/api/awake",
-      "requestMethod": "GET"
+      "function": "api/awake"
     }
   }
 }
