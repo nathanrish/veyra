@@ -62,7 +62,7 @@ The playground needs nothing. For sign-in, set these on the server. Without them
 | `DATABASE_URL` | Any Postgres. The one table is made on first use |
 | `ADMIN_GITHUB_ID` | The number of the GitHub account that approves people, from `https://api.github.com/users/<name>` |
 
-Changing the client secret signs everyone out. The live site uses Supabase's free plan, and `vercel.json` asks the database a question every 4 hours so that it is not paused.
+Changing the client secret signs everyone out. The live site uses Supabase's free plan, through its shared pooler with a role that reaches only its own schema. The pooler's host has a cluster number, so copy it from Supabase's Connect dialog. Also, `vercel.json` asks the database a question every 4 hours so that it is not paused.
 
 ## Editor shortcuts
 
