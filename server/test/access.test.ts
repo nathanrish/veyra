@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access, PASS_LASTS } from '../access.js';
-import { People, type Sql } from '../people.js';
+import { patient, People, type Sql } from '../people.js';
 import { FakeSignIn } from './fakeGitHub.js';
 
 const SITE = 'https://veyra.test';
@@ -165,6 +165,13 @@ describe('the studio', () => {
     expect((await nobody.send('/api/awake')).status).toBe(200);
     broken = true;
     expect((await nobody.send('/api/awake')).status).toBe(503);
+  });
+  it('P5-24 a connection that went to sleep is opened again, and other failures are not repeated', async () => {
+    const fail = (code: string) => Object.assign(new Error(code), { code });
+    const sql = vi.fn<Sql>().mockRejectedValueOnce(fail('CONNECTION_CLOSED')).mockResolvedValueOnce([{ one: 1 }]).mockRejectedValue(fail('28P01'));
+    expect(await patient(sql)`select 1 as one`).toEqual([{ one: 1 }]);
+    await expect(patient(sql)`select 1`).rejects.toThrow('28P01');
+    expect(sql).toHaveBeenCalledTimes(3);
   });
   it('P5-09 says so when the database, GitHub or the set-up is missing, and lets nobody in', async () => {
     const ada = new Browser();

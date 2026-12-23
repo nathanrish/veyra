@@ -5,6 +5,20 @@
  * @typedef {(strings: TemplateStringsArray, ...values: any[]) => Promise<any[]>} Sql Runs a query and gives its rows.
  */
 
+const DROPPED = ['CONNECTION_CLOSED', 'CONNECTION_ENDED', 'CONNECTION_DESTROYED', 'ECONNRESET', 'EPIPE'];
+
+/**
+ * Asks once more when the connection had gone away, as it does while the server sleeps between visitors.
+ * Every question here gives the same result when asked twice.
+ * @param {Sql} sql @returns {Sql}
+ */
+export const patient = (sql) => async (strings, ...values) => {
+  try { return await sql(strings, ...values); } catch (e) {
+    if (!DROPPED.includes(/** @type {any} */ (e)?.code)) throw e;
+    return sql(strings, ...values);
+  }
+};
+
 /** Everyone who has signed in. This table is all that Veyra stores about anybody. */
 export class People {
   #sql;

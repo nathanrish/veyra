@@ -2,7 +2,7 @@
 import { rootCertificates } from 'node:tls';
 import postgres from 'postgres';
 import { Access } from './access.js';
-import { People } from './people.js';
+import { patient, People } from './people.js';
 import { SUPABASE_CA } from './supabaseCa.js';
 
 /** The live site's settings. Whatever is missing turns sign-in off and leaves the playground alone. */
@@ -17,7 +17,7 @@ const connect = (url) => postgres(url, {
 });
 
 export const access = new Access({
-  people: DATABASE_URL ? new People(connect(DATABASE_URL)) : null,
+  people: DATABASE_URL ? new People(patient(connect(DATABASE_URL))) : null,
   clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_CLIENT_SECRET,
   adminId: ADMIN_GITHUB_ID ? Number(ADMIN_GITHUB_ID) : undefined,
 });
