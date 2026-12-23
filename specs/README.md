@@ -6,8 +6,8 @@ Each phase starts here. The order is: write the spec, write the code, prove ever
 2. A criterion has an ID, such as `P2-07`, and describes something a person or a test can observe. It never describes code.
 3. Every criterion marked `auto` is named in the title of at least one test. `npm run spec` fails if one is not, or if a test names a criterion that does not exist.
 4. Criteria marked `person` need a human. They are listed as open until someone has done them.
-5. Criteria marked `later` belong to work that is paused. They need a test before that phase is released.
-5. When behaviour changes, the spec changes in the same commit.
+5. Criteria marked `later` belong to work that is not built yet. They need a test before that work is released.
+6. When behaviour changes, the spec changes in the same commit.
 
 `npm run verify` runs everything a release needs: types, specs, unit tests, builds, the player's size budget and the browser suites. The same steps run on GitHub for every push. Work goes to `staging`, and `main` moves to it only when they pass.
 
