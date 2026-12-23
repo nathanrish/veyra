@@ -49,6 +49,8 @@ const node = z.strictObject({
   asset: z.optional(id),
   shape: z.optional(shape),
   light: z.optional(light),
+  /** Its part in a game: it blocks, it drops, or it only notices being touched. */
+  body: z.optional(z.enum(['solid', 'falling', 'zone'])),
 });
 
 export const PROPERTIES = [
@@ -91,6 +93,10 @@ const event = z.discriminatedUnion('event', [
   z.strictObject({ event: z.literal('key'), key: z.string() }),
   /** Ties animations to the page: its top is their start and its bottom is their end. Only for "play". */
   z.strictObject({ event: z.literal('scroll') }),
+  z.strictObject({ event: z.literal('touch'), node: id }),
+  z.strictObject({ event: z.literal('fall') }),
+  z.strictObject({ event: z.literal('counter'), counter: id, is: z.enum(['atLeast', 'atMost']), value: finite }),
+  z.strictObject({ event: z.literal('timer'), seconds: z.number().check(z.gt(0), z.lte(3600)) }),
 ]);
 
 const action = z.discriminatedUnion('action', [
@@ -100,7 +106,25 @@ const action = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('show'), node: id }),
   z.strictObject({ action: z.literal('hide'), node: id }),
   z.strictObject({ action: z.literal('openLink'), url: httpsUrl }),
+  z.strictObject({ action: z.literal('count'), counter: id, by: finite }),
+  z.strictObject({ action: z.literal('end'), result: z.enum(['win', 'lose']), message: z._default(z.string().check(z.maxLength(200)), '') }),
 ]);
+
+const player = z.strictObject({
+  node: id,
+  /** Units a second. */
+  speed: z._default(z.number().check(z.gt(0), z.lte(50)), 4),
+  /** How high a jump goes. Zero means it cannot jump. */
+  jump: z._default(z.number().check(z.gte(0), z.lte(20)), 1.2),
+  camera: z._default(z.enum(['follow', 'fixed']), 'follow'),
+});
+
+const counter = z.strictObject({
+  id,
+  name: z.string().check(z.maxLength(40)),
+  start: z._default(finite, 0),
+  show: z._default(z.boolean(), true),
+});
 
 const text = (max: number) => z._default(z.string().check(z.maxLength(max)), '');
 
@@ -132,12 +156,17 @@ const sceneSchema = z.strictObject({
   assets: z._default(z.array(z.strictObject({ id, file: assetPath })), []),
   nodes: z.array(node),
   timelines: z._default(z.array(timeline), []),
+  /** Its presence makes the scene a game. */
+  player: z.optional(player),
+  counters: z._default(z.array(counter).check(z.maxLength(10)), []),
   interactions: z._default(
     z.array(z.strictObject({ when: event, do: z.array(action).check(z.minLength(1)) })), [],
   ),
 });
 
 export type Scene = z.output<typeof sceneSchema>;
+export type Player = NonNullable<Scene['player']>;
+export type Counter = Scene['counters'][number];
 export type Section = Scene['page']['sections'][number];
 export type SceneNode = Scene['nodes'][number];
 export type Timeline = Scene['timelines'][number];
@@ -185,6 +214,7 @@ function findBrokenReferences(scene: Scene): string[] {
   const assets = unique('asset', scene.assets);
   const timelines = unique('timeline', scene.timelines);
   unique('node', scene.nodes);
+  const counters = unique('counter', scene.counters);
   const nodes = new Map(scene.nodes.map((n) => [n.id, n]));
 
   for (const n of scene.nodes) {
@@ -192,6 +222,7 @@ function findBrokenReferences(scene: Scene): string[] {
     if ([n.asset, n.shape, n.light].filter(Boolean).length > 1) {
       problems.push(`node "${n.id}" can be a model, a shape or a light, not several`);
     }
+    if (n.light && n.body) problems.push(`light "${n.id}" cannot be ${n.body}`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);
@@ -230,11 +261,19 @@ function findBrokenReferences(scene: Scene): string[] {
     });
   }
 
+  if (scene.player) {
+    const node = nodes.get(scene.player.node);
+    if (!node) problems.push(`the player is missing node "${scene.player.node}"`);
+    else if (node.light) problems.push('a light cannot be the player');
+  }
+
   scene.interactions.forEach((it, i) => {
     const where = `interaction ${i + 1}`;
+    if ('counter' in it.when && !counters.has(it.when.counter)) problems.push(`${where}: missing counter "${it.when.counter}"`);
     if ('node' in it.when && !nodes.has(it.when.node)) problems.push(`${where}: missing node "${it.when.node}"`);
     for (const a of it.do) {
       if (it.when.event === 'scroll' && a.action !== 'play') problems.push(`${where}: scrolling can only play animations`);
+      if ('counter' in a && !counters.has(a.counter)) problems.push(`${where}: missing counter "${a.counter}"`);
       if ('timeline' in a && !timelines.has(a.timeline)) problems.push(`${where}: missing timeline "${a.timeline}"`);
       if ('node' in a) {
         if (!nodes.has(a.node)) problems.push(`${where}: missing node "${a.node}"`);

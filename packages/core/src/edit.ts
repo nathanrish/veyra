@@ -1,4 +1,4 @@
-import { parseScene, type Scene, type SceneNode } from './format.ts';
+import { parseScene, type Action, type Counter, type Scene, type SceneNode } from './format.ts';
 
 /**
  * Edits are pure functions from one valid scene to the next. Untouched parts keep their identity,
@@ -49,7 +49,7 @@ export function removeNode(scene: Scene, id: string): Scene {
   const nodes = scene.nodes.filter((n) => !gone.has(n.id));
   const used = new Set(nodes.map((n) => n.asset));
   return {
-    ...scene,
+    ...(scene.player && gone.has(scene.player.node) ? withoutPlayer(scene) : scene),
     nodes,
     assets: scene.assets.filter((a) => used.has(a.id)),
     timelines: scene.timelines.map((t) => (
@@ -57,13 +57,62 @@ export function removeNode(scene: Scene, id: string): Scene {
     )),
     interactions: scene.interactions
       .filter((it) => !('node' in it.when && gone.has(it.when.node)))
-      .map((it) => (it.do.some((a) => 'node' in a && gone.has(a.node))
-        ? { ...it, do: it.do.filter((a) => !('node' in a && gone.has(a.node))) } : it))
-      .filter((it) => it.do.length > 0),
+      .flatMap((it) => without(it, (a) => 'node' in a && gone.has(a.node))),
   };
 }
 
-/** Copies a node and its contents, one unit to the side. Animations stay with the original. */
+/** A reaction less some of its steps, or nothing if none are left. */
+function without<T extends { do: Action[] }>(it: T, drop: (a: Action) => boolean): T[] {
+  if (!it.do.some(drop)) return [it];
+  const rest = it.do.filter((a) => !drop(a));
+  return rest.length ? [{ ...it, do: rest }] : [];
+}
+
+function withoutPlayer({ player: _, ...scene }: Scene): Scene { return scene; }
+
+export type Role = 'none' | 'player' | NonNullable<SceneNode['body']>;
+
+export const roleOf = (scene: Scene, id: string): Role =>
+  (scene.player?.node === id ? 'player' : scene.nodes.find((n) => n.id === id)?.body ?? 'none');
+
+/** Gives a node its part in the game. A new player takes over from the old one and its settings. */
+export function setRole(scene: Scene, id: string, role: Role): Scene {
+  const base = scene.player?.node === id && role !== 'player' ? withoutPlayer(scene) : scene;
+  return {
+    ...base,
+    ...(role === 'player' ? { player: { speed: 4, jump: 1.2, camera: 'follow' as const, ...scene.player, node: id } } : {}),
+    nodes: scene.nodes.map((n) => {
+      if (n.id !== id) return n;
+      const { body: _, ...rest } = n;
+      return role === 'none' || role === 'player' ? rest : { ...rest, body: role };
+    }),
+  };
+}
+
+export function addCounter(scene: Scene): { scene: Scene; id: string } {
+  const id = freeId(scene.counters, 'counter');
+  const names = new Set(scene.counters.map((c) => c.name));
+  let name = 'Points';
+  for (let n = 2; names.has(name); n++) name = `Points ${n}`;
+  return { id, scene: { ...scene, counters: [...scene.counters, { id, name, start: 0, show: true }] } };
+}
+
+export function updateCounter(scene: Scene, id: string, change: Partial<Omit<Counter, 'id'>>): Scene {
+  return { ...scene, counters: scene.counters.map((c) => (c.id === id ? { ...c, ...change } : c)) };
+}
+
+/** Removes a counter and the rules that use it. */
+export function removeCounter(scene: Scene, id: string): Scene {
+  return {
+    ...scene,
+    counters: scene.counters.filter((c) => c.id !== id),
+    interactions: scene.interactions
+      .filter((it) => !('counter' in it.when && it.when.counter === id))
+      .flatMap((it) => without(it, (a) => 'counter' in a && a.counter === id)),
+  };
+}
+
+/** Copies a node, its contents and their reactions, one unit to the side. Animations stay with the original. */
 export function duplicateNode(scene: Scene, id: string): { scene: Scene; id: string } {
   const ids = withDescendants(scene, id);
   const renamed = new Map<string, string>();
@@ -78,7 +127,11 @@ export function duplicateNode(scene: Scene, id: string): { scene: Scene; id: str
     } else copy.parent = renamed.get(n.parent!)!;
     copies.push(copy);
   }
-  return { id: renamed.get(id)!, scene: { ...scene, nodes: [...scene.nodes, ...copies] } };
+  const renameIn = <T extends object>(x: T): T => ('node' in x && renamed.has(x.node as string) ? { ...x, node: renamed.get(x.node as string) } : x);
+  const reactions = scene.interactions
+    .filter((it) => 'node' in it.when && ids.has(it.when.node))
+    .map((it) => ({ when: renameIn(it.when), do: it.do.map(renameIn) }));
+  return { id: renamed.get(id)!, scene: { ...scene, nodes: [...scene.nodes, ...copies], interactions: [...scene.interactions, ...reactions] } };
 }
 
 /** Undo and redo. Each step keeps the scene before it, which is the exact inverse of the edit. */

@@ -65,6 +65,9 @@ export class Playback {
     this.#playing.add(id);
   }
 
+  /** Forgets everything played so far. */
+  reset(): void { this.#playing.clear(); this.#time.clear(); }
+
   pause(id: string): void { this.#playing.delete(this.#get(id).id); }
 
   seek(id: string, time: number): void {

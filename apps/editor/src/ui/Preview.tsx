@@ -16,7 +16,7 @@ export function Preview({ store, onClose }: { store: EditorStore; onClose: () =>
     const page = stage.current!;
     page.innerHTML = pageHtml(scene); // Everything the author typed is escaped there.
     mount(page.querySelector<HTMLElement>('.veyra-scene')!, scene, { scroller: page.parentElement!, loadAsset: async (file) => store.files.get(file)! }).then(
-      (p) => { if (closed) p.dispose(); else { player = p; p.canvas.focus(); } },
+      (p) => { if (closed) p.dispose(); else { player = p; p.focus(); } },
       (e) => setError(messageOf(e)),
     );
     return () => { closed = true; player?.dispose(); };

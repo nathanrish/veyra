@@ -91,6 +91,18 @@ export class SceneView {
       part.scale.copy(before.scale);
     }
     this.#placeCamera();
+    this.moveShadows(0, 0, 0);
+  }
+
+  /** Shadows reach only so far from where a sun aims, so its aim moves along with the player. */
+  moveShadows(x: number, y: number, z: number): void {
+    for (const { id, light, position } of this.#scene.nodes) {
+      if (light?.type !== 'sun') continue;
+      const sun = this.object(id) as DirectionalLight;
+      sun.target.position.set(x, y, z);
+      sun.target.updateMatrixWorld();
+      sun.position.set(position[0] + x, position[1] + y, position[2] + z);
+    }
   }
 
   #placeCamera(): void {
@@ -189,10 +201,7 @@ export class SceneView {
 
   #place(node: SceneNode): void {
     const object = this.object(node.id);
-    object.visible = node.visible;
-    object.position.fromArray(node.position);
-    object.rotation.set(node.rotation[0] * RAD, node.rotation[1] * RAD, node.rotation[2] * RAD);
-    object.scale.fromArray(node.scale);
+    placeObject(object, node);
     if (node.shape) {
       const material = (object as Mesh).material as MeshStandardMaterial;
       material.color.set(node.shape.color);
@@ -201,10 +210,8 @@ export class SceneView {
   }
 
   #create(node: SceneNode): Object3D {
-    let object: Object3D;
-    if (node.light) object = createLight(node.light);
-    else if (node.shape) object = withShadows(new Mesh(SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })));
-    else object = new Group();
+    const object = node.light ? createLight(node.light) : createObject(node);
+    object.userData.veyraId = node.id;
     if (node.asset) {
       const model = this.#models.get(node.asset);
       if (!model) throw new Error(`The model for "${node.name ?? node.id}" is missing`);
@@ -216,7 +223,6 @@ export class SceneView {
         this.clips.set(node.id, entry);
       }
     }
-    object.userData.veyraId = node.id;
     return object;
   }
 
@@ -232,6 +238,22 @@ export class SceneView {
     object.traverse((o) => { this.#partsAtRest.delete(o); });
     this.#objects.delete(id);
   }
+}
+
+/** A shape, or an empty group for its model or its contents. */
+export function createObject(node: SceneNode): Object3D {
+  const object = node.shape
+    ? withShadows(new Mesh(SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })))
+    : new Group();
+  object.userData.veyraId = node.id;
+  return object;
+}
+
+export function placeObject(object: Object3D, node: SceneNode): void {
+  object.visible = node.visible;
+  object.position.fromArray(node.position);
+  object.rotation.set(node.rotation[0] * RAD, node.rotation[1] * RAD, node.rotation[2] * RAD);
+  object.scale.fromArray(node.scale);
 }
 
 /** Whether two versions of a node can share one object, needing only a new position or colour. */

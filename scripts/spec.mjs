@@ -22,6 +22,6 @@ const problems = [
   ...[...tested].filter((id) => !proofs.has(id)).map((id) => `a test names ${id}, which no spec defines`),
 ];
 for (const p of problems) console.log(p);
-const open = [...proofs].filter(([, proof]) => proof === 'person').map(([id]) => id);
-console.log(`${proofs.size} criteria, ${tested.size} covered by tests. Needs a person: ${open.join(', ') || 'none'}`);
+const waiting = (kind) => [...proofs].filter(([, proof]) => proof === kind).map(([id]) => id).join(', ') || 'none';
+console.log(`${proofs.size} criteria, ${tested.size} covered by tests. Needs a person: ${waiting('person')}. Not built yet: ${waiting('later')}`);
 if (problems.length) process.exit(1);

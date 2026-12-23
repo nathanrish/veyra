@@ -6,8 +6,9 @@ const message = document.querySelector<HTMLElement>('.veyra-message')!;
 try {
   const response = await fetch('./scene.json');
   if (!response.ok) throw new Error('scene.json is missing');
-  await mount(stage, await response.json());
+  const player = await mount(stage, await response.json());
   message.remove();
+  player.focus();
 } catch (error) {
   console.error(error);
   message.textContent = 'This 3D scene could not start in this browser.';
