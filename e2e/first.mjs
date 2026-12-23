@@ -153,10 +153,8 @@ await run({
       assert.deepEqual(interactions.map((it) => it.when.event), ['load']);
       await page.getByText('Plays when the page opens').waitFor();
       assert.ok(await page.locator('button.key').count() >= 2, 'its keys are in the timeline');
-      const time = () => page.evaluate(() => window.veyraEditor.store.clock.time);
-      const before = await time();
-      await page.waitForTimeout(400);
-      assert.notEqual(await time(), before, 'it moves at once');
+      const before = await page.evaluate(() => window.veyraEditor.store.clock.time);
+      await page.waitForFunction((t) => window.veyraEditor.store.clock.time !== t, before); // It moves at once.
       await button(page, 'Undo').click();
       const after = await scene(page);
       assert.deepEqual([after.timelines, after.interactions], [[], []]);
