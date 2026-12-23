@@ -124,6 +124,7 @@ export class Viewport {
 
   /** Where a node or a camera appears on the page. Used by the browser tests. */
   pagePosition(id: string): { x: number; y: number } {
+    this.#render(); // A change made just now may not have been drawn yet.
     const object = this.#markers.get(id) ?? this.#view.object(id);
     const p = object.getWorldPosition(new Vector3()).project(this.#shown.through ? this.#view.camera : this.#camera);
     const box = this.#view.canvas.getBoundingClientRect();

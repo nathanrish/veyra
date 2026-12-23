@@ -46,7 +46,8 @@ async function play(game, options) {
   await button(page, 'Preview').click();
   const start = page.locator('.preview').getByRole('button', { name: 'Start' });
   await start.waitFor();
-  return { page, close, start, score: (text) => page.locator('.veyra-score').getByText(text, { exact: true }).waitFor({ timeout: 8000 }) };
+  // Without a graphics card a game runs in slow motion, so this waits far longer than play would take.
+  return { page, close, start, score: (text) => page.locator('.veyra-score').getByText(text, { exact: true }).waitFor({ timeout: 25000 }) };
 }
 const hold = async (page, key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); };
 
@@ -101,7 +102,7 @@ await run({
     await page.waitForTimeout(200);
     await shoot(page, 'game-phone');
     assert.ok(await page.locator('.veyra-jump.veyra-held').count(), 'both are held');
-    await page.locator('.veyra-score').getByText(/^Coins [1-3]$/).waitFor({ timeout: 8000 }); // The next may follow at once.
+    await page.locator('.veyra-score').getByText(/^Coins [1-3]$/).waitFor({ timeout: 25000 }); // The next may follow at once.
     await fingers('touchEnd'); // Always lifts every finger, so only once the coin is there.
     await close();
   },
