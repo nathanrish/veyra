@@ -1,13 +1,14 @@
 import {
   addCamera, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeNode, removeTimeline,
   restValues, setKeys, updateCamera, updateNode, usesOfCamera, valuesAt, withDescendants,
-  type NewNode, type Property, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  type NewNode, type Property, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
 import { Clock } from './clock.ts';
 import { checkDetail, checkSize } from './limits.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
+import { inMode, meshOf, moved, operate, partsIn, type Mode, type Operation, type Shaping, type Vec3 } from './shaping.ts';
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
@@ -24,6 +25,8 @@ export interface EditorState {
   timelineId: string | null;
   /** What the properties are about when no object is selected: one camera, the journey, or the scene itself. */
   panel: { camera: string } | 'journey' | null;
+  /** The parts being chosen while the selected shape is edited. */
+  shaping: Shaping | null;
   /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
   through: string | null;
   tool: Tool;
@@ -70,7 +73,7 @@ export class EditorStore {
     this.#history = new History(parseScene(STARTER));
     this.#state = {
       projectId: '', scene: this.#history.scene, selection: null, part: null, timelineId: null,
-      panel: null, through: null, tool: 'translate',
+      panel: null, through: null, shaping: null, tool: 'translate',
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
   }
@@ -102,17 +105,78 @@ export class EditorStore {
   select(selection: string | null): void {
     if (selection === this.#state.selection && !this.#state.panel) return;
     this.#history.seal();
-    this.#set({ selection, part: null, panel: null, through: this.#state.timelineId ? this.#state.through : null });
+    this.#set({ selection, part: null, panel: null, shaping: null, through: this.#state.timelineId ? this.#state.through : null });
   }
   setTool(tool: Tool): void { this.#set({ tool }); }
   selectPart(part: string | null): void { this.#history.seal(); this.#set({ part }); }
   lookThrough(through: string | null): void { this.#set({ through }); }
 
+  // Editing a shape
+
+  get shaped(): SceneNode | null {
+    const node = this.#state.shaping && this.#state.scene.nodes.find((n) => n.id === this.#state.selection);
+    return node?.shape ? node : null;
+  }
+  startShaping(): void { this.#history.seal(); this.#set({ shaping: { mode: 'face', chosen: [], several: false } }); }
+  stopShaping(): void { this.#history.seal(); this.#set({ shaping: null }); }
+  setShapeMode(mode: Mode): void {
+    const { shaping } = this.#state;
+    if (shaping) this.#set({ shaping: inMode(meshOf(this.shaped!), shaping, mode) });
+  }
+  chooseSeveral(several: boolean): void { this.#set({ shaping: { ...this.#state.shaping!, several } }); }
+  /** Chooses one part instead of the others, or adds it to them. Pressing a chosen part again lets go of it. */
+  choosePart(part: string | null, together = this.#state.shaping?.several ?? false): void {
+    const { shaping } = this.#state;
+    if (!shaping) return;
+    this.#history.seal();
+    const { chosen } = shaping;
+    const next = part === null ? (together ? chosen : [])
+      : !together ? [part]
+        : chosen.includes(part) ? chosen.filter((p) => p !== part) : [...chosen, part];
+    this.#set({ shaping: { ...shaping, chosen: next } });
+  }
+  chooseAllParts(): void {
+    const { shaping } = this.#state;
+    this.#set({ shaping: { ...shaping!, chosen: partsIn(meshOf(this.shaped!), shaping!.mode) } });
+  }
+  /** Goes to the part after the one chosen last, or before it. */
+  stepPart(by: 1 | -1): void {
+    const { mode, chosen, several } = this.#state.shaping!;
+    const parts = partsIn(meshOf(this.shaped!), mode);
+    const last = chosen.length ? parts.indexOf(chosen.at(-1)!) : by > 0 ? -1 : 0;
+    for (let i = 1; i <= parts.length; i++) {
+      const next = parts[(last + by * i + parts.length * i) % parts.length]!;
+      if (!several || !chosen.includes(next)) return this.choosePart(next);
+    }
+  }
+  /** Carries out an operation on the chosen parts, and chooses what it made. */
+  operate(label: string, operation: Operation, amount: number): void {
+    const { shaping } = this.#state, node = this.shaped;
+    if (!shaping || !node) return;
+    try {
+      const { mesh, faces } = operate(meshOf(node), node.scale, shaping, operation, amount);
+      this.#history.seal();
+      this.#state = { ...this.#state, notice: null, shaping: { ...shaping, mode: 'face', chosen: faces.map(String) } };
+      this.setMesh(label, mesh);
+    } catch (e) {
+      if (!(e instanceof ShapeError)) throw e;
+      this.notify(e.message, true);
+    }
+  }
+  setMesh(label: string, mesh: Mesh, mergeKey?: string): void {
+    const node = this.shaped!;
+    this.change(node.id, `${label} ${this.nameOf(node.id)}`, { shape: { ...node.shape!, mesh } }, mergeKey);
+  }
+  moveParts(label: string, move: (corner: Vec3) => Vec3, mergeKey?: string): void {
+    const node = this.shaped;
+    if (node && this.#state.shaping!.chosen.length) this.setMesh(label, moved(meshOf(node), node.scale, this.#state.shaping!, move), mergeKey);
+  }
+
   // Cameras and the journey
 
   openPanel(panel: EditorState['panel']): void {
     this.#history.seal();
-    this.#set({ panel, selection: null, part: null, through: null });
+    this.#set({ panel, selection: null, part: null, through: null, shaping: null });
   }
   addCamera(view: Omit<Shot, 'id'>): void {
     if (this.#state.scene.cameras.length >= MOST_CAMERAS) return this.notify(`A scene can have up to ${MOST_CAMERAS} cameras.`);
@@ -163,7 +227,7 @@ export class EditorStore {
   openTimeline(id: string | null): void {
     this.#history.seal();
     this.clock.pause();
-    this.#set({ timelineId: id, part: null, panel: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
+    this.#set({ timelineId: id, part: null, panel: null, shaping: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
     this.clock.seek(0);
   }
 
@@ -234,8 +298,14 @@ export class EditorStore {
     this.#afterHistory();
   }
   seal(): void { this.#history.seal(); }
-  undo(): void { if (this.#history.undo()) this.#afterHistory(); }
-  redo(): void { if (this.#history.redo()) this.#afterHistory(); }
+  undo(): void { if (this.#history.undo()) this.#stepped(); }
+  redo(): void { if (this.#history.redo()) this.#stepped(); }
+  /** Parts have other numbers in another version of a shape, so none stay chosen. */
+  #stepped(): void {
+    const { shaping } = this.#state;
+    if (shaping) this.#state = { ...this.#state, shaping: { ...shaping, chosen: [] } };
+    this.#afterHistory();
+  }
 
   add(node: NewNode): string {
     const { scene, id } = addNode(this.#state.scene, node);
@@ -341,7 +411,7 @@ export class EditorStore {
     this.#revision = revision;
     this.#savedScene = revision ? scene : null;
     this.#set({
-      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, through: null, undoLabel: null, redoLabel: null, notice: null,
+      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, through: null, shaping: null, undoLabel: null, redoLabel: null, notice: null,
       save: this.#storage ? 'saved' : 'off',
     });
     if (!revision) this.#scheduleSave();
@@ -359,7 +429,8 @@ export class EditorStore {
 
   #scheduleSave(): void {
     if (this.#state.save === 'off' || this.#state.save === 'conflict') return;
-    if (this.#state.scene === this.#savedScene) return;
+    // Undo can come back to the saved scene while a later one is still being written, so that is for #save to find out.
+    if (this.#state.scene === this.#savedScene && this.#state.save === 'saved') return;
     this.#set({ save: 'saving' });
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.flush(), AUTOSAVE_MS);
@@ -367,7 +438,8 @@ export class EditorStore {
 
   async #save(): Promise<void> {
     const { scene, projectId, save } = this.#state;
-    if (!this.#storage || !projectId || save === 'off' || save === 'conflict' || scene === this.#savedScene) return;
+    if (!this.#storage || !projectId || save === 'off' || save === 'conflict') return;
+    if (scene === this.#savedScene) return void this.#set({ save: 'saved' });
     try {
       this.#revision = await this.#storage.save(projectId, scene, this.files, this.#revision);
       this.#savedScene = scene;
@@ -395,6 +467,7 @@ export class EditorStore {
     if (!open) this.clock.pause();
     this.#set({
       scene, undoLabel, redoLabel,
+      shaping: selected ? this.#state.shaping : null,
       selection: selected, part: selected && open ? part : null, timelineId: open,
       panel: panel && panel !== 'journey' && !exists(panel.camera) ? null : panel,
       through: through && (through === CAMERA ? open : exists(through)) ? through : null,

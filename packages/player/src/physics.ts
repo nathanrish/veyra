@@ -435,7 +435,7 @@ function outlineOf(node: SceneNode, role: string, object: Object3D, meshes: Mesh
   const x = Math.abs(scale.x) / 2, y = Math.abs(scale.y) / 2, z = Math.abs(scale.z) / 2;
   if (!(x && y && z)) return null;
   const round = Math.max(x, z) - Math.min(x, z) < 1e-3;
-  if (node.shape && meshes.length === 1) {
+  if (node.shape && !node.shape.mesh && meshes.length === 1) {
     switch (node.shape.type) {
       case 'box': return ColliderDesc.cuboid(x, y, z);
       // Solid behind its face, so what lies on it rests exactly at its height.
@@ -451,7 +451,11 @@ function outlineOf(node: SceneNode, role: string, object: Object3D, meshes: Mesh
     for (let i = 0; i < corners.length; i += 3) corner.fromArray(corners, i).applyMatrix4(toBody).toArray(corners, i);
     return { corners, index: (mesh.geometry as BufferGeometry).getIndex() };
   });
-  if (node.shape && meshes.length === 1) return ColliderDesc.convexHull(parts[0]!.corners);
+  // An edited shape stands with all its hollows. When it falls, or only notices, the tightest skin around it has to do.
+  if (node.shape && meshes.length === 1 && !(node.shape.mesh && role === 'solid')) {
+    const hull = ColliderDesc.convexHull(parts[0]!.corners);
+    if (hull) return hull; // Something flat has none, and gets a thin box.
+  }
   if (role !== 'solid') {
     const box = new Box3();
     for (const { corners } of parts) box.union(new Box3().setFromArray(corners));

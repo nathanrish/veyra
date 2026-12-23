@@ -154,3 +154,5 @@ textarea { resize: vertical }
   header .row button { flex: auto; padding: 0 6px }
   button, .field :is(input:not([type=checkbox]), select), .axis input, #project-name { min-height: 44px; font-size: 16px }
 }
+.inspector > .when > h2 { flex: 1; margin: 0; overflow: hidden; text-overflow: ellipsis }
+.inspector > .when > :is(input, select) { flex: 1 1 60px; width: 0; height: 34px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--field) }

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BoxGeometry, Group, Mesh, Object3D, Vector3 } from 'three';
-import { parseScene, type Scene } from '@veyra/core';
+import { bevel, edgesOf, extrude, inset, meshFor, parseScene, type Scene } from '@veyra/core';
 import { Physics, startPhysics, STEP, type Controls, type Stage } from '../src/physics.ts';
 import { Steps } from '../src/steps.ts';
 import { createObject, placeObject } from '../src/view.ts';
@@ -41,6 +41,22 @@ function world(nodes: object[], extra: object = {}, dress?: (stage: Stage) => vo
   return { get physics() { return physics; }, replace, stage, objects, go, at, touched, get falls() { return falls; } };
 }
 const touch = (node: string) => ({ when: { event: 'touch', node }, do: [{ action: 'hide', node }] });
+
+describe('edited shapes', () => {
+  it('P6-08 things fall into a hollow, and stay on the rim they were made with', () => {
+    const cup = extrude(inset(meshFor('box'), [4], 0.1).mesh, [4], -0.8).mesh;
+    const ball = { shape: { type: 'sphere' }, scale: [0.6, 0.6, 0.6], body: 'falling' };
+    const w = world([
+      { id: 'cup', shape: { type: 'box', mesh: cup }, scale: [4, 2, 4], body: 'solid' }, { id: 'hero', position: [20, 0, 0], shape: { type: 'box' } },
+      { id: 'in', ...ball, position: [0.3, 3, 0] }, { id: 'die', position: [0, 5, 0], scale: [0.8, 0.8, 0.8], shape: { type: 'box', mesh: bevel(meshFor('box'), edgesOf(meshFor('box')), 0.1).mesh }, body: 'falling' },
+    ]);
+    w.go(4);
+    expect(w.at('in').y).toBeGreaterThan(-0.4);
+    expect(w.at('in').y).toBeLessThan(0.6); // The floor of the hollow is at -0.6, the rim at 1.
+    expect(w.at('die').y).toBeGreaterThan(-0.4);
+    expect(w.at('die').y).toBeLessThan(1);
+  });
+});
 
 describe('the player', () => {
   it('P4-02 walks where the camera looks, at its speed, and turns that way', () => {

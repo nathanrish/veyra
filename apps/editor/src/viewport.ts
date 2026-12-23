@@ -6,6 +6,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SceneView, type Setter } from '@veyra/player/view';
 import { CAMERA, flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { ShapeView } from './shapeView.ts';
+import { meshOf } from './shaping.ts';
 import { round, type EditorState, type EditorStore, type Tool } from './store.ts';
 
 const DEG = 180 / Math.PI;
@@ -25,6 +27,7 @@ export class Viewport {
   #handles: TransformControls;
   #outline: BoxHelper | null = null;
   #helpers = new Group();
+  #shape: ShapeView;
   /** Shows where the scene's cameras stand. */
   #markers = new Map<string, Object3D>();
   #tracks: { track: Track; set: Setter }[] = [];
@@ -49,6 +52,7 @@ export class Viewport {
     grid.position.y = 0.002; // Just above a floor at zero, so the two do not flicker.
     this.#helpers.add(grid);
     three.add(this.#helpers);
+    this.#shape = new ShapeView(three);
 
     this.#camera.position.copy(this.#view.camera.position);
     this.#orbit = new OrbitControls(this.#camera, canvas);
@@ -59,7 +63,9 @@ export class Viewport {
     this.#handles = new TransformControls(this.#camera, canvas);
     three.add(this.#handles.getHelper());
     this.#handles.addEventListener('change', this.#redraw);
-    this.#handles.addEventListener('objectChange', () => this.#outline?.update());
+    this.#handles.addEventListener('objectChange', () => {
+      if (this.#shape.active) this.#shape.preview(); else this.#outline?.update();
+    });
     this.#handles.addEventListener('dragging-changed', (e) => {
       this.#orbit.enabled = !e.value;
       if (e.value) store.clock.pause(); else this.#commitDrag();
@@ -126,9 +132,7 @@ export class Viewport {
   pagePosition(id: string): { x: number; y: number } {
     this.#render(); // A change made just now may not have been drawn yet.
     const object = this.#markers.get(id) ?? this.#view.object(id);
-    const p = object.getWorldPosition(new Vector3()).project(this.#shown.through ? this.#view.camera : this.#camera);
-    const box = this.#view.canvas.getBoundingClientRect();
-    return { x: box.left + ((p.x + 1) / 2) * box.width, y: box.top + ((1 - p.y) / 2) * box.height };
+    return this.#onPage(object.getWorldPosition(new Vector3()));
   }
 
   dispose(): void {
@@ -139,6 +143,7 @@ export class Viewport {
     this.#orbit.dispose();
     this.#outline?.dispose();
     for (const marker of this.#markers.values()) freeMarker(marker);
+    this.#shape.dispose();
     this.#view.dispose();
   }
 
@@ -155,6 +160,11 @@ export class Viewport {
       this.#orbit.target.copy(this.#view.target);
       this.#orbit.update();
     }
+    const shaped = this.store.shaped;
+    if (state.scene !== before.scene || state.shaping !== before.shaping || state.selection !== before.selection) {
+      if (shaped) this.#shape.show(this.#view.object(shaped.id), meshOf(shaped), state.shaping!); else this.#shape.hide();
+    }
+    this.#handles.setSpace(shaped ? 'local' : 'world');
     this.#handles.setMode(state.selection ? state.tool : 'translate');
     if (!this.#handles.dragging) this.#orbit.enabled = !state.through;
     this.#placeMarkers();
@@ -183,7 +193,9 @@ export class Viewport {
     const { selection, part, panel, through } = this.#shown;
     const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
+    const { shaping } = this.#shown;
     const object = through ? null
+      : shaping ? (shaping.chosen.length ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
     if (object !== (this.#handles.object ?? null)) {
@@ -192,7 +204,7 @@ export class Viewport {
       this.#outline = null;
       if (object) {
         this.#handles.attach(object);
-        if (selection && hasMesh(object)) {
+        if (selection && !shaping && hasMesh(object)) {
           this.#outline = new BoxHelper(object, 0x2447e8);
           this.#view.three.add(this.#outline);
         }
@@ -236,6 +248,11 @@ export class Viewport {
   #commitDrag(): void {
     const { selection: id, part, panel, tool } = this.#shown;
     const object = this.#handles.object;
+    if (this.#shown.shaping) {
+      const mesh = this.#shape.dragged, before = meshOf(this.store.shaped!);
+      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) this.store.setMesh(`${LABELS[tool]} part of`, mesh);
+      return;
+    }
     if (!id && object && panel && panel !== 'journey') {
       const position = rounded(object.position);
       const { position: before } = this.#view.poseOf(panel.camera);
@@ -256,21 +273,46 @@ export class Viewport {
 
   #listenForTaps(canvas: HTMLCanvasElement): void {
     const { signal } = this.#abort;
-    let down: { id: number; x: number; y: number } | null = null;
+    let down: { id: number; x: number; y: number; slop: number } | null = null;
     canvas.addEventListener('pointerdown', (e) => {
-      // A press on a handle starts a drag, never a new selection.
-      down = e.isPrimary && e.button === 0 && !this.#handles.dragging ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+      // A press on a handle starts a drag, never a new selection. The parts of a shape are so close
+      // to the handles that a press without any movement there does mean the part.
+      const held = this.#handles.dragging;
+      down = e.isPrimary && e.button === 0 && (!held || this.#shown.shaping)
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY, slop: held ? 1 : TAP_SLOP_PX } : null;
     }, { signal });
     canvas.addEventListener('pointerup', (e) => {
-      if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP_PX) return;
+      if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > down.slop) return;
       down = null;
       if (this.#shown.through) return;
+      const { shaping } = this.#shown;
+      if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
       const thing = this.#view.reach(e.clientX, e.clientY, this.#camera);
       const marker = this.#shown.timelineId ? null : this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#markers.values()]);
       if (marker && marker.distance < (thing?.distance ?? Infinity)) {
         this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
       } else this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
+  }
+
+  /** The part of the shape being edited that a press means. */
+  #partAt(e: PointerEvent): string | null {
+    const shaped = this.store.shaped!;
+    if (this.#shown.shaping!.mode !== 'face') {
+      return this.#shape.near(e.clientX, e.clientY, this.#camera, this.#view.canvas.getBoundingClientRect(), e.pointerType === 'touch');
+    }
+    const object = this.#view.object(shaped.id) as Mesh;
+    const hit = this.#view.reach(e.clientX, e.clientY, this.#camera, [object]);
+    return hit?.chain[0] === object ? String((object.geometry.userData.faceOf as number[])[hit.triangle]) : null;
+  }
+
+  /** Where a part of the shape being edited appears on the page. Used by the browser tests. */
+  partPosition(part: string): { x: number; y: number } { return this.#onPage(this.#shape.placeOf(part)); }
+
+  #onPage(place: Vector3): { x: number; y: number } {
+    const p = place.project(this.#shown.through ? this.#view.camera : this.#camera);
+    const box = this.#view.canvas.getBoundingClientRect();
+    return { x: box.left + ((p.x + 1) / 2) * box.width, y: box.top + ((1 - p.y) / 2) * box.height };
   }
 
   #redraw = (): void => {

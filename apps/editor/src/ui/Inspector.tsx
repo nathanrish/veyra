@@ -6,6 +6,7 @@ import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
+import { ShapePanel } from './ShapePanel.tsx';
 import { Reactions } from './Reactions.tsx';
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
@@ -18,7 +19,8 @@ export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: 
   const camera = panel && panel !== 'journey' ? scene.cameras.find((c) => c.id === panel.camera) : undefined;
   return (
     <section className="panel inspector" aria-label="Properties">
-      {node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
+      {store.shaped ? <ShapePanel key={store.shaped.id} {...{ store, node: store.shaped, shaping: state.shaping! }} />
+        : node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
         : camera ? <CameraPanel key={camera.id} {...{ store, state, viewport, camera }} />
           : panel === 'journey' ? <JourneyPanel {...{ store, state, viewport, onPlay }} />
             : <ScenePanel {...{ store, state, viewport }} />}
@@ -107,6 +109,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             onChange={(e) => store.change(node.id, `${e.target.checked ? 'Show' : 'Hide'} ${name}`, { visible: e.target.checked })} />}
         </Field>
         <div className="row">
+          {shape && <button className="primary" onClick={() => store.startShaping()}>Edit shape</button>}
           <button onClick={() => viewport?.focus(node.id)}>Zoom to</button>
           <button onClick={() => store.duplicate(node.id)}>Duplicate</button>
           <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>

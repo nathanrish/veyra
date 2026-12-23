@@ -54,15 +54,15 @@ Sculpting, curves, joining and cutting solids, skeletons, painted textures, film
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P6-01 | later | In shape mode, a click chooses a face, an edge or a corner of a shape. Shift adds to the choice. The chosen parts are plain to see. |
-| P6-02 | later | Chosen parts can be moved, turned and resized, by dragging or by typing a number, and the faces around them follow. |
-| P6-03 | later | Extruding a face or several touching faces pulls them out with new sides around them. |
-| P6-04 | later | Insetting makes a smaller face inside a chosen one, never larger than fits. |
-| P6-05 | later | Bevelling chosen edges, or all of them, cuts or rounds them by a chosen width, never wider than fits. |
-| P6-06 | later | Chosen faces can be deleted, and a hole can be filled. |
-| P6-07 | later | After any series of these on a closed shape, it is still closed, with no face inside out, except where faces were deleted. |
-| P6-08 | later | Each operation is one undo step. Saving, reopening and publishing keep the shape exactly. |
-| P6-09 | later | Everything in shape mode can be done by keyboard, and on a phone. |
+| P6-01 | auto | In shape mode, a click chooses a face, an edge or a corner of a shape. Shift adds to the choice. The chosen parts are plain to see. |
+| P6-02 | auto | Chosen parts can be moved, turned and resized, by dragging or by typing a number, and the faces around them follow. |
+| P6-03 | auto | Extruding a face or several touching faces pulls them out with new sides around them. |
+| P6-04 | auto | Insetting makes a smaller face inside a chosen one, never larger than fits. |
+| P6-05 | auto | Bevelling chosen edges, or all of them, cuts or rounds them by a chosen width, never wider than fits. |
+| P6-06 | auto | Chosen faces can be deleted, and a hole can be filled. |
+| P6-07 | auto | After any series of these on a closed shape, it is still closed, with no face inside out, except where faces were deleted. |
+| P6-08 | auto | Each operation is one undo step. Saving, reopening and publishing keep the shape exactly. |
+| P6-09 | auto | Everything in shape mode can be done by keyboard, and on a phone. |
 
 ### Look
 

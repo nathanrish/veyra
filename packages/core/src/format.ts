@@ -1,4 +1,5 @@
 import * as z from 'zod/mini';
+import { faultOf, MOST_FACES, MOST_SIDES } from './mesh.ts';
 
 /** The scene format. Data only, never code: a scene from a stranger must be safe to open. */
 export const FORMAT_VERSION = 1;
@@ -29,6 +30,11 @@ const shape = z.strictObject({
   type: z.enum(['box', 'sphere', 'cylinder', 'plane']),
   color: z._default(color, '#cccccc'),
   opacity: z._default(unit, 1),
+  /** An edited shape, in place of the plain one it began as. See mesh.ts. */
+  mesh: z.optional(z.strictObject({
+    corners: z.array(vec3).check(z.maxLength(MOST_FACES * 4)),
+    faces: z.array(z.array(z.int().check(z.gte(0))).check(z.minLength(3), z.maxLength(MOST_SIDES))).check(z.minLength(1), z.maxLength(MOST_FACES)),
+  })),
 });
 
 const light = z.strictObject({
@@ -285,6 +291,8 @@ function findBrokenReferences(scene: Scene): string[] {
     if ([n.asset, n.shape, n.light].filter(Boolean).length > 1) {
       problems.push(`node "${n.id}" can be a model, a shape or a light, not several`);
     }
+    const fault = n.shape?.mesh && faultOf(n.shape.mesh);
+    if (fault) problems.push(`the shape of "${n.id}" is damaged: ${fault}`);
     if (n.light && n.body) problems.push(`light "${n.id}" cannot be ${n.body}`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);

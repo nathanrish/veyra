@@ -6,6 +6,7 @@ import {
 } from 'three';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
+import { geometryOf } from './geometry.ts';
 import type { Model } from './models.ts';
 
 const RAD = Math.PI / 180;
@@ -192,14 +193,14 @@ export class SceneView {
   }
 
   /** The nearest visible thing at a point on the page: itself and all it is inside of, and how far away it is. */
-  reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number } | null {
+  reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number; triangle: number } | null {
     const box = this.canvas.getBoundingClientRect();
     const point = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
     this.#raycaster.setFromCamera(point, camera);
     for (const hit of this.#raycaster.intersectObjects(among, true)) {
       const chain: Object3D[] = [];
       for (let o: Object3D | null = hit.object; o; o = o.parent) chain.push(o);
-      if (chain.every((o) => o.visible)) return { chain, distance: hit.distance };
+      if (chain.every((o) => o.visible)) return { chain, distance: hit.distance, triangle: hit.faceIndex ?? 0 };
     }
     return null;
   }
@@ -282,7 +283,7 @@ export class SceneView {
 /** A shape, or an empty group for its model or its contents. */
 export function createObject(node: SceneNode): Object3D {
   const object = node.shape
-    ? withShadows(new Mesh(SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })))
+    ? withShadows(new Mesh(node.shape.mesh ? geometryOf(node.shape.mesh) : SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })))
     : new Group();
   object.userData.veyraId = node.id;
   return object;
@@ -297,7 +298,7 @@ export function placeObject(object: Object3D, node: SceneNode): void {
 
 /** Whether two versions of a node can share one object, needing only a new position or colour. */
 function sameContent(a: SceneNode, b: SceneNode): boolean {
-  return a.asset === b.asset && a.shape?.type === b.shape?.type && a.light === b.light;
+  return a.asset === b.asset && a.shape?.type === b.shape?.type && a.shape?.mesh === b.shape?.mesh && a.light === b.light;
 }
 
 function setOpacity(material: MeshStandardMaterial, opacity: number): void {
@@ -317,7 +318,7 @@ function free(root: Object3D): void {
   });
 }
 
-/** Every shape fits a 1 x 1 x 1 space; a node's scale sets its real size. */
+/** Every plain shape fits a 1 x 1 x 1 space; a node's scale sets its real size. */
 const SHAPES: Record<NonNullable<SceneNode['shape']>['type'], () => BufferGeometry> = {
   box: () => new BoxGeometry(),
   sphere: () => new SphereGeometry(0.5, 32, 20),

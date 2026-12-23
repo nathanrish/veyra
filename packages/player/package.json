@@ -1,4 +1,4 @@
 {
   "name": "@veyra/player", "version": "0.0.0", "license": "MIT", "type": "module",
-  "exports": { ".": "./src/index.ts", "./view": "./src/view.ts", "./models": "./src/models.ts", "./site": "./src/site.ts" }
+  "exports": { ".": "./src/index.ts", "./view": "./src/view.ts", "./models": "./src/models.ts", "./geometry": "./src/geometry.ts", "./site": "./src/site.ts" }
 }

@@ -125,6 +125,8 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
       if (typing || e.altKey) return;
       const tool = TOOLS.find((t) => t.key === key);
       if (tool) run(() => store.setTool(tool.tool));
+      else if (store.state.shaping && (key === 'delete' || key === 'backspace')) run(() => store.operate('Delete faces of', 'delete', 0));
+      else if (store.state.shaping && key === 'escape') run(() => (store.state.shaping!.chosen.length ? store.choosePart(null, false) : store.stopShaping()));
       else if ((key === 'delete' || key === 'backspace') && selection) run(() => store.remove(selection));
       else if ((key === 'delete' || key === 'backspace') && camera) run(() => store.removeCamera(camera));
       else if (key === ' ' && store.state.timelineId && !target.matches('button, input')) run(() => store.togglePlay());
