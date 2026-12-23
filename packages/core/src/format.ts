@@ -30,6 +30,12 @@ const shape = z.strictObject({
   type: z.enum(['box', 'sphere', 'cylinder', 'plane']),
   color: z._default(color, '#cccccc'),
   opacity: z._default(unit, 1),
+  /** From mirror-like to rough. */
+  roughness: z._default(unit, 0.55),
+  /** From plastic to metal. */
+  metalness: z._default(unit, 0),
+  /** How brightly it shines by itself, in its own colour. */
+  glow: z._default(z.number().check(z.gte(0), z.lte(5)), 0),
   /** An edited shape, in place of the plain one it began as. See mesh.ts. */
   mesh: z.optional(z.strictObject({
     corners: z.array(vec3).check(z.maxLength(MOST_FACES * 4)),

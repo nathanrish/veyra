@@ -2,7 +2,7 @@
 // Test titles name the criteria in specs/phase-2-timeline.md that they prove.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { button, named, newProject, open, ready, run, saved, selection, shoot } from './harness.mjs';
+import { button, named, newProject, open, ready, run, saved, selection, shoot, mode } from './harness.mjs';
 
 const scene = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
 const timeline = async (page) => (await scene(page)).timelines.at(-1);
@@ -28,6 +28,7 @@ const middle = async (locator) => { const b = await locator.boundingBox(); retur
 /** A new project whose Box is selected and whose first animation is open. */
 async function recording(page) {
   await newProject(page);
+  await mode(page, 'Animate');
   await button(page, 'New animation').click();
   await listed(page, 'Box').click();
 }
@@ -49,6 +50,7 @@ await run({
     const rest = await named(page, 'Box');
     await page.waitForTimeout(100);
     const resting = await where(page, id);
+    await mode(page, 'Animate');
     await button(page, 'New animation').click();
     await listed(page, 'Box').click();
     await page.getByText('Recording into Animation 1').waitFor();
@@ -84,7 +86,7 @@ await run({
     assert.equal(await time(page), 0);
     await page.keyboard.press('End');
 
-    await button(page, 'Done').click();
+    await mode(page, 'Shape');
     await page.waitForTimeout(100);
     const back = await where(page, id);
     near(back.x, resting.x, 0.01, 'x at rest'); near(back.y, resting.y, 0.01, 'y at rest');
@@ -118,6 +120,7 @@ await run({
   },
   async 'P2-06 a part of a model moves on its own'() {
     const { page, close } = await open();
+    await mode(page, 'Animate');
     await button(page, 'New animation').click();
     await listed(page, 'Robot').click();
     const parts = await page.getByLabel('Part').locator('option').allTextContents();
@@ -131,7 +134,7 @@ await run({
     assert.equal(t.part, 'Head');
     near(await head(), y + 60, 0.01, 'the head');
     await shoot(page, 'part');
-    await button(page, 'Done').click();
+    await mode(page, 'Shape');
     assert.equal(await page.getByLabel('Part').count(), 0);
     await close();
   },
@@ -263,7 +266,8 @@ await run({
     await page.waitForFunction(() => window.veyraEditor.store.state.scene.interactions.length === 1);
     assert.deepEqual(await scene(page), before);
 
-    await button(page, 'Animation 1').click(); await button(page, 'Delete animation').click();
+    await mode(page, 'Animate'); // Opens the animation.
+    await button(page, 'Delete animation').click();
     assert.equal((await scene(page)).interactions.length, 0);
     await close();
   },
@@ -272,6 +276,7 @@ await run({
     await listed(page, 'Robot').click();
     const count = (await scene(page)).interactions.length;
     const last = async () => (await scene(page)).interactions.at(-1);
+    await mode(page, 'Play');
     await button(page, 'Add a reaction').click();
     assert.equal((await scene(page)).interactions.length, count + 1);
     const card = page.locator('.reaction').last();
@@ -297,6 +302,7 @@ await run({
     await shoot(page, 'reactions');
 
     await page.evaluate(() => window.veyraEditor.store.select(null));
+    await mode(page, 'Play');
     await button(page, 'When a key is pressed').click();
     await page.locator('.key-picker').last().click();
     await page.keyboard.press('w');
@@ -312,6 +318,7 @@ await run({
     const { page, close } = await open({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await newProject(page);
     await listed(page, 'Box').tap();
+    await mode(page, 'Animate');
     await button(page, 'New animation').tap();
     await ruler(page).evaluate((el) => el.scrollIntoView());
     const box = await ruler(page).boundingBox();
@@ -338,8 +345,9 @@ await run({
       assert.deepEqual(found, [], what);
     };
     await listed(page, 'Robot').click();
+    await mode(page, 'Play');
     await check('a selected object with its reactions');
-    await page.locator('.timeline').getByRole('button').first().click();
+    await mode(page, 'Animate');
     await page.locator('button.key').first().click();
     await check('an open animation');
     assert.equal(await selection(page), 'robot');

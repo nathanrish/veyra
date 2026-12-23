@@ -1,0 +1,7 @@
+/* The colours of the studio, the playground and the pages around them, so that all of it feels like one place.
+   A neutral grey with no tint, because a tinted frame changes how the colours in the picture look. */
+:root {
+  color-scheme: dark;
+  --seam: #151515; --panel: #232323; --raised: #2d2d2d; --field: #181818; --hover: #393939; --line: #353535;
+  --ink: #ececec; --quiet: #a6a6a6; --red: #ff8d7e; --blue: #7aa2ff; --on-blue: #0c1530;
+}

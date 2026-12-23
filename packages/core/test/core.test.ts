@@ -23,6 +23,10 @@ const problemsOf = (change: (s: any) => void): string => {
 };
 
 describe('parseScene', () => {
+  it('P7-14 a scene made before materials opens as matt plastic', () => {
+    const scene = parseScene({ ...base(), nodes: [{ id: 'old', shape: { type: 'box', color: '#ff0000' } }], timelines: [], interactions: [] });
+    expect(scene.nodes[0]!.shape).toEqual({ type: 'box', color: '#ff0000', opacity: 1, roughness: 0.55, metalness: 0, glow: 0 });
+  });
   it('reads the example from the baseline document and fills in defaults', () => {
     const scene = parseScene(base());
     expect(scene.nodes[0]).toMatchObject({ position: [0, 0, 0], scale: [1, 1, 1], visible: true });

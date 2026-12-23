@@ -5,6 +5,7 @@ import type { Viewport } from '../viewport.ts';
 import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
+import { MaterialPanel } from './MaterialPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
 import { ShapePanel } from './ShapePanel.tsx';
 import { Reactions } from './Reactions.tsx';
@@ -43,6 +44,7 @@ function Vector({ store, target, group, label, verb, name, step }: {
 }
 
 function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }) {
+  const { mode } = state;
   const animating = state.timelineId !== null;
   const name = store.nameOf(node.id);
   const done = () => store.seal();
@@ -55,12 +57,12 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
   const set = (label: string, v: Values, key: string) => store.setValues(target, v, `${label} ${name}`, key);
   return (
     <>
-      {animating ? <h2>{name}</h2> : (
+      {mode === 'shape' ? (
         <Field label="Name">
           {(id) => <input id={id} value={node.name ?? ''} placeholder={node.id} maxLength={80} onBlur={done}
             onChange={(e) => change('Rename', { name: e.target.value }, 'name')} />}
         </Field>
-      )}
+      ) : <h2>{name}</h2>}
       {parts.length > 0 && (
         <Field label="Part">
           {(id) => (
@@ -71,26 +73,27 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
           )}
         </Field>
       )}
-      <Vector {...placing} group="position" label="Position" verb="Move" />
-      {!light && <>
-        <Vector {...placing} group="rotation" label="Rotation" verb="Turn" step={5} />
-        <Vector {...placing} group="scale" label="Scale" verb="Resize" />
+      {(mode === 'shape' || animating) && <>
+        <Vector {...placing} group="position" label="Position" verb="Move" />
+        {!light && <>
+          <Vector {...placing} group="rotation" label="Rotation" verb="Turn" step={5} />
+          <Vector {...placing} group="scale" label="Scale" verb="Resize" />
+        </>}
       </>}
-      {shape && <>
-        <ColorField label="Colour" value={values.color as string} onDone={done} onChange={(color) => set('Colour', { color }, 'color')} />
-        <Field label="Opacity">
-          {(id) => <NumberInput id={id} value={round(values.opacity as number)} min={0} max={1} step={0.05} onDone={done}
-            onChange={(opacity) => set('Fade', { opacity }, 'opacity')} />}
-        </Field>
-      </>}
-      {!animating && light && <>
+      {(mode === 'look' || animating) && shape && <MaterialPanel {...{ store, node, values, set }} />}
+      {mode === 'look' && light && <>
         <ColorField label="Colour" value={light.color} onDone={done} onChange={(color) => change('Colour', { light: { ...light, color } }, 'color')} />
+        {light.ground && <ColorField label="From below" value={light.ground} onDone={done} onChange={(ground) => change('Colour', { light: { ...light, ground } }, 'ground')} />}
         <Field label="Strength">
           {(id) => <NumberInput id={id} value={light.intensity} min={0} max={50} onDone={done}
             onChange={(intensity) => change('Adjust', { light: { ...light, intensity } }, 'intensity')} />}
         </Field>
       </>}
-      {animating ? <p className="quiet">Changes here are recorded into {store.timelineName(state.timelineId!)}. Choose Done below to edit the scene itself.</p> : <>
+      {mode === 'look' && !shape && !light && <p className="quiet">{node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'animate' && <p className="quiet">{animating
+        ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
+        : 'Start a new animation below to record changes.'}</p>}
+      {mode === 'shape' && <>
         {!light && (
           <Field label="Inside">
             {(id) => (
@@ -104,32 +107,40 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             )}
           </Field>
         )}
-        <Field label="Visible">
-          {(id) => <input id={id} type="checkbox" checked={node.visible}
-            onChange={(e) => store.change(node.id, `${e.target.checked ? 'Show' : 'Hide'} ${name}`, { visible: e.target.checked })} />}
-        </Field>
+        {shape && <button className="primary" onClick={() => store.startShaping()}>Edit shape</button>}
         <div className="row">
-          {shape && <button className="primary" onClick={() => store.startShaping()}>Edit shape</button>}
           <button onClick={() => viewport?.focus(node.id)}>Zoom to</button>
           <button onClick={() => store.duplicate(node.id)}>Duplicate</button>
           <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
         </div>
-        {!light && <Reactions {...{ store, state, node }} />}
       </>}
+      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <Reactions {...{ store, state, node }} />)}
     </>
   );
 }
 
+const SHORTCUTS_AT_FIRST: [string, string][] = [['Drag', 'Turn the view'], ['Right drag', 'Slide the view'], ['Scroll', 'Zoom'], ['?', 'All shortcuts']];
+
 function ScenePanel({ store, state, viewport }: Props) {
-  const { scene } = state;
+  const { scene, mode } = state;
   const animating = state.timelineId !== null;
   const done = () => store.seal();
   const target: Target = { node: CAMERA };
   const camera = { store, target, name: 'camera', verb: 'Move' };
+  if (mode === 'shape') {
+    return (
+      <>
+        <h2>Nothing selected</h2>
+        <p className="quiet">Press something in the 3D view to change it, or add a shape from the bar below it.</p>
+        <Keys list={SHORTCUTS_AT_FIRST} />
+      </>
+    );
+  }
+  if (mode === 'play') return <><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>;
   return (
     <>
       {!animating && <>
-        <h2>Scene</h2>
+        <h2>Surroundings</h2>
         <ColorField label="Background" value={scene.background} onDone={done}
           onChange={(background) => store.commit('Change background', { ...scene, background }, 'background')} />
       </>}
@@ -148,8 +159,11 @@ function ScenePanel({ store, state, viewport }: Props) {
         const { position, target: at } = viewport.currentView();
         store.setValues(target, flatten({ position, target: at }), 'Move camera');
       }}>Use the current view</button>
-      <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select an object to change it.'}</p>
-      {!animating && <><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>}
+      <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select a shape to give it a material, or a light to change it.'}</p>
     </>
   );
+}
+
+export function Keys({ list }: { list: [string, string][] }) {
+  return <dl className="keys">{list.map(([key, does]) => <div key={key}><dt>{key}</dt><dd>{does}</dd></div>)}</dl>;
 }

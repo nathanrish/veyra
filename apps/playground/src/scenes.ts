@@ -79,7 +79,7 @@ const PLANETS = [
 const planets = () => ({
   background: '#12142b', camera: { position: [0, 6, 10.5], target: [0, 0, 0], fov: 40 },
   nodes: [
-    ...lights(1.1, 2.6, '#3b2f63'), node('star-place', "Star's place", [0, 0, 0]), ball('star', 'Star', YELLOW, [0, 0, 0], 1.7, { parent: 'star-place' }),
+    ...lights(1.1, 2.6, '#3b2f63'), node('star-place', "Star's place", [0, 0, 0]), { ...ball('star', 'Star', YELLOW, [0, 0, 0], 1.7, { parent: 'star-place' }), shape: { type: 'sphere', color: YELLOW, glow: 0.6 } },
     ...PLANETS.flatMap((p, i) => [
       node(`${p.id}-orbit`, `${p.name}'s orbit`, [0, 0, 0], { rotation: [0, i * 100, 0] }),
       node(`${p.id}-place`, `${p.name}'s place`, [p.far, 0, 0], { parent: `${p.id}-orbit` }),

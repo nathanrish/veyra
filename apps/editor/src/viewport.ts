@@ -1,11 +1,13 @@
 import {
-  Box3, BoxGeometry, BoxHelper, BufferGeometry, Euler, Float32BufferAttribute, GridHelper, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh,
+  Box3, BoxGeometry, BoxHelper, BufferGeometry, Euler, Float32BufferAttribute, Color, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh,
   MeshBasicMaterial, PerspectiveCamera, Quaternion, SphereGeometry, Vector3, type Object3D,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ViewHelper } from 'three/addons/helpers/ViewHelper.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SceneView, type Setter } from '@veyra/player/view';
 import { CAMERA, flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
 import { meshOf } from './shaping.ts';
 import { round, type EditorState, type EditorStore, type Tool } from './store.ts';
@@ -15,6 +17,9 @@ const TAP_SLOP_PX = 6;
 type Placement = Pick<SceneNode, 'position' | 'rotation' | 'scale'>;
 const LABELS: Record<Tool, string> = { translate: 'Move', rotate: 'Turn', scale: 'Resize' };
 const GROUPS: Record<Tool, string> = { translate: 'position', rotate: 'rotation', scale: 'scale' };
+
+/** The same as what is chosen in the panels. */
+const ACCENT = 0x7aa2ff;
 
 /** Closer than this to the free camera, a camera in the scene would only fill the picture with its own lines. */
 const TOO_CLOSE = 0.8;
@@ -27,6 +32,9 @@ export class Viewport {
   #handles: TransformControls;
   #outline: BoxHelper | null = null;
   #helpers = new Group();
+  #grid = createGrid();
+  /** The small axes in a corner, which show how the view is turned. */
+  #compass: ViewHelper;
   #shape: ShapeView;
   /** Shows where the scene's cameras stand. */
   #markers = new Map<string, Object3D>();
@@ -46,11 +54,7 @@ export class Viewport {
     canvas.style.touchAction = 'none';
     canvas.setAttribute('aria-label', '3D view');
 
-    const grid = new GridHelper(20, 20, 0x15172b, 0x15172b);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.13;
-    grid.position.y = 0.002; // Just above a floor at zero, so the two do not flicker.
-    this.#helpers.add(grid);
+    this.#helpers.add(this.#grid);
     three.add(this.#helpers);
     this.#shape = new ShapeView(three);
 
@@ -60,7 +64,12 @@ export class Viewport {
     this.#orbit.maxDistance = 200;
     this.#orbit.addEventListener('change', this.#redraw);
 
+    this.#compass = new ViewHelper(this.#camera, canvas);
+    this.#compass.setLabels('X', 'Y', 'Z');
+    this.#compass.location = { top: 4, right: 4, bottom: 0, left: null };
+
     this.#handles = new TransformControls(this.#camera, canvas);
+    this.#handles.setColors('#e5484d', '#3aa655', '#3e63dd', '#ffd84d');
     three.add(this.#handles.getHelper());
     this.#handles.addEventListener('change', this.#redraw);
     this.#handles.addEventListener('objectChange', () => {
@@ -141,6 +150,9 @@ export class Viewport {
     cancelAnimationFrame(this.#frame);
     this.#handles.dispose();
     this.#orbit.dispose();
+    this.#compass.dispose();
+    this.#grid.geometry.dispose();
+    this.#grid.material.dispose();
     this.#outline?.dispose();
     for (const marker of this.#markers.values()) freeMarker(marker);
     this.#shape.dispose();
@@ -205,7 +217,7 @@ export class Viewport {
       if (object) {
         this.#handles.attach(object);
         if (selection && !shaping && hasMesh(object)) {
-          this.#outline = new BoxHelper(object, 0x2447e8);
+          this.#outline = new BoxHelper(object, ACCENT);
           this.#view.three.add(this.#outline);
         }
       } else this.#handles.detach();
@@ -285,6 +297,7 @@ export class Viewport {
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > down.slop) return;
       down = null;
       if (this.#shown.through) return;
+      if (this.#compass.handleClick(e)) return this.#turn();
       const { shaping } = this.#shown;
       if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
       const thing = this.#view.reach(e.clientX, e.clientY, this.#camera);
@@ -315,6 +328,20 @@ export class Viewport {
     return { x: box.left + ((p.x + 1) / 2) * box.width, y: box.top + ((1 - p.y) / 2) * box.height };
   }
 
+  /** Swings the view round to the axis that was pressed. */
+  #turn(): void {
+    this.#compass.center.copy(this.#orbit.target);
+    let before = performance.now();
+    const step = (now: number) => {
+      if (this.#abort.signal.aborted) return;
+      this.#compass.update(Math.max(now - before, 0) / 1000);
+      before = now;
+      this.#render();
+      if (this.#compass.animating) requestAnimationFrame(step); else this.#orbit.update();
+    };
+    requestAnimationFrame(step);
+  }
+
   #redraw = (): void => {
     if (!this.#frame && !this.#abort.signal.aborted) {
       this.#frame = requestAnimationFrame(() => { this.#frame = 0; this.#render(); });
@@ -330,7 +357,12 @@ export class Viewport {
     }
     this.#placeMarkers();
     this.#view.frame(this.#camera, this.#fov);
-    this.#view.draw(this.#camera);
+    this.#grid.show(this.#orbit.target, this.#camera.position, new Color(this.#shown.scene.background));
+    this.#view.draw(this.#camera, this.#orbit.target);
+    const { renderer } = this.#view;
+    renderer.autoClear = false;
+    this.#compass.render(renderer);
+    renderer.autoClear = true;
   }
 }
 
@@ -350,8 +382,8 @@ function createMarker(id: string): Object3D {
   const lines = corners.flatMap((corner, i) => [0, 0, 0, ...corner, ...corner, ...corners[(i + 1) % 4]!]);
   const edges = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(lines, 3));
   marker.add(
-    new LineSegments(edges, new LineBasicMaterial({ color: 0x2447e8 })),
-    new Mesh(new BoxGeometry(0.16, 0.16, 0.26).translate(0, 0, -0.13), new MeshBasicMaterial({ color: 0x2447e8 })),
+    new LineSegments(edges, new LineBasicMaterial({ color: ACCENT })),
+    new Mesh(new BoxGeometry(0.16, 0.16, 0.26).translate(0, 0, -0.13), new MeshBasicMaterial({ color: ACCENT })),
     new Mesh(new SphereGeometry(0.4), new MeshBasicMaterial({ visible: false })), // Never drawn: something big enough to tap.
   );
   return marker;

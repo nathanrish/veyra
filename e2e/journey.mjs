@@ -1,7 +1,7 @@
 // Drives the built studio in Chrome: placing cameras, ordering them into a journey, and seeing it as a visitor does.
 // Test titles name the criteria in specs/phase-6-the-loop.md that they prove.
 import assert from 'node:assert/strict';
-import { accessible, browser, button, download, named, newProject, open, run, saved, shoot, visit } from './harness.mjs';
+import { accessible, browser, button, download, named, newProject, open, run, saved, shoot, visit, mode } from './harness.mjs';
 
 const scene = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
 const cameras = (page) => page.getByRole('list', { name: 'Cameras' }).getByRole('button');
@@ -62,7 +62,7 @@ await run({
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 180, y - 40, { steps: 6 }); await page.mouse.up();
     await page.waitForTimeout(200);
     const seen = await where(page, box.id);
-    await button(page, 'Add camera').click();
+    await button(page, 'Camera').click();
     assert.equal(await cameras(page).count(), 1);
     await button(page, 'Look through').click();
     await page.getByText('Looking through Camera 1').waitFor();
@@ -252,6 +252,7 @@ await run({
   async 'P6-19 a reaction that shows a camera is made in the studio'() {
     const { page, close } = await studio();
     await page.evaluate(() => window.veyraEditor.store.select('Green'));
+    await mode(page, 'Play');
     await button(page, 'Add a reaction').click();
     await page.getByLabel('Do', { exact: true }).selectOption('view');
     await page.getByLabel('Camera', { exact: true }).selectOption('camera-3');
@@ -319,7 +320,7 @@ await run({
   async 'P6-13 P6-15 cameras and the journey can be used on a phone'() {
     const { page, close } = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     await newProject(page);
-    await button(page, 'Add camera').tap();
+    await button(page, 'Camera').tap();
     await button(page, 'Add to the journey').tap();
     await page.getByLabel('Stop 1 camera').waitFor();
     await button(page, 'Add a stop').tap();

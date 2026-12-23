@@ -23,15 +23,15 @@ export function TimelinePanel({ store, state }: { store: EditorStore; state: Edi
   const { timeline } = store;
   return (
     <section className={timeline ? 'timeline open' : 'timeline'} aria-label="Animations">
-      {timeline ? <OpenTimeline key={timeline.id} {...{ store, state, timeline }} /> : (
-        <div className="bar">
-          <h2>Animations</h2>
-          {state.scene.timelines.map((t) => (
-            <button key={t.id} onClick={() => store.openTimeline(t.id)}>{store.timelineName(t.id)}</button>
-          ))}
-          <button className="primary" onClick={() => store.newTimeline()}>New animation</button>
-        </div>
-      )}
+      <div className="bar animations">
+        <h2>Animations</h2>
+        {state.scene.timelines.map((t) => (
+          <button key={t.id} aria-pressed={t === timeline} onClick={() => store.openTimeline(t.id)}>{store.timelineName(t.id)}</button>
+        ))}
+        <button onClick={() => store.newTimeline()}>New animation</button>
+      </div>
+      {timeline ? <OpenTimeline key={timeline.id} {...{ store, state, timeline }} />
+        : <p className="starters quiet">An animation records how things move, turn, resize and change colour over time.</p>}
     </section>
   );
 }
@@ -78,7 +78,6 @@ function OpenTimeline({ store, state, timeline }: { store: EditorStore; state: E
         </>}
         <span className="spacer" />
         <button className="danger" onClick={() => store.deleteTimeline(timeline.id)}>Delete animation</button>
-        <button onClick={() => store.openTimeline(null)}>Done</button>
       </div>
       <Starters {...{ store, state, timeline }} />
       <div className="lanes">

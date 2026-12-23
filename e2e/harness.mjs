@@ -37,6 +37,8 @@ export const selection = (page) => page.evaluate(() => window.veyraEditor.store.
 export const named = async (page, name) => (await nodes(page)).find((n) => n.name === name);
 export const shoot = (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
 export const button = (page, name) => page.getByRole('button', { name, exact: true });
+/** Goes to one of the four steps: Shape, Look, Animate or Play. */
+export const mode = (page, name) => button(page, `${name} mode`).click();
 export const newProject = async (page) => {
   await button(page, 'Projects').click(); await button(page, 'New project').click();
   await page.waitForFunction(() => window.veyraEditor.viewport && window.veyraEditor.store.state.scene.name === 'Untitled scene');

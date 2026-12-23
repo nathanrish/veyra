@@ -1,6 +1,6 @@
 import {
-  AmbientLight, AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight,
-  Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
+  AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group,
+  Mesh, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
   Scene as ThreeScene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
   type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
 } from 'three';
@@ -8,8 +8,13 @@ import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
 import { geometryOf } from './geometry.ts';
 import type { Model } from './models.ts';
+import { Surroundings } from './surroundings.ts';
 
 const RAD = Math.PI / 180;
+/** How far shadows reach from where a light aims. */
+const REACH = 8;
+/** The share of the soft light that comes from straight above, so that things cast a soft shadow where they stand. */
+const FROM_ABOVE = 0.35;
 
 export type Setter = (value: number | string) => void;
 export interface ModelClips { mixer: AnimationMixer; clips: AnimationClip[]; playing: number }
@@ -41,18 +46,28 @@ export class SceneView {
   /** The middle of each thing a camera looks at, in its own space. */
   #middles = new Map<Object3D, Vector3>();
   #raycaster = new Raycaster();
+  #surroundings: Surroundings;
+  #above = new DirectionalLight();
+  /** Far away, everything dissolves into the background, so a floor has no edge. */
+  #haze = new Fog(0);
   #resize: ResizeObserver;
 
   constructor(readonly container: HTMLElement, scene: Scene, models: ReadonlyMap<string, Model>, onResize: () => void) {
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
+    this.renderer.toneMapping = NeutralToneMapping; // Keeps the colours people choose.
     // Beyond 2x, phones pay for pixels nobody can see.
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.canvas = this.renderer.domElement;
     this.canvas.tabIndex = 0;
     this.canvas.style.cssText = 'display:block;width:100%;height:100%';
     this.three.add(this.root);
+    this.#surroundings = new Surroundings(this.renderer);
+    this.three.fog = this.#haze;
+    this.#above.position.set(0, 20, 0);
+    castFrom(this.#above, 512, 3); // Few pixels spread wide make a soft edge.
+    this.three.add(this.#above, this.#above.target);
 
     this.#models = models;
     this.#scene = { ...scene, nodes: [] };
@@ -67,7 +82,7 @@ export class SceneView {
   /** Brings the picture in line with a new version of the scene, touching only what changed. */
   update(scene: Scene, models: ReadonlyMap<string, Model>): void {
     this.#models = models;
-    this.three.background = new Color(scene.background);
+    this.three.background = this.#haze.color.set(scene.background);
     const before = new Map(this.#scene.nodes.map((n) => [n.id, n]));
     const wanted = new Set(scene.nodes.map((n) => n.id));
     for (const id of before.keys()) if (!wanted.has(id)) this.#remove(id);
@@ -85,9 +100,19 @@ export class SceneView {
       const object = this.object(node.id);
       if (object.parent !== parent) parent.add(object);
     }
+    this.#surround(scene);
     this.#scene = scene;
     this.#middles.clear();
     this.#placeCamera();
+  }
+
+  /** Soft light is all around a scene, so it is not an object in it. */
+  #surround(scene: Scene): void {
+    const { texture, intensity } = this.#surroundings.of(scene.nodes.flatMap((n) => (n.light?.type === 'ambient' && n.visible ? n.light : [])));
+    this.three.environment = texture;
+    this.three.environmentIntensity = intensity * (1 - FROM_ABOVE);
+    this.#above.visible = intensity > 0;
+    this.#above.intensity = intensity * FROM_ABOVE;
   }
 
   /** Puts everything back where the scene says it stands, undoing what tracks have moved. */
@@ -104,6 +129,8 @@ export class SceneView {
 
   /** Shadows reach only so far from where a sun aims, so its aim moves along with the player. */
   moveShadows(x: number, y: number, z: number): void {
+    this.#above.target.position.set(x, y, z);
+    this.#above.position.set(x, y + 20, z);
     for (const { id, light, position } of this.#scene.nodes) {
       if (light?.type !== 'sun') continue;
       const sun = this.object(id) as DirectionalLight;
@@ -182,7 +209,7 @@ export class SceneView {
         : (v) => { object.scale.setScalar(v as number); };
     }
     const material = (object as Mesh).material as MeshStandardMaterial;
-    if (group === 'color') return (v) => { material.color.set(v as string); };
+    if (group === 'color') return (v) => setColor(material, v as string);
     return (v) => setOpacity(material, v as number);
   }
 
@@ -206,12 +233,16 @@ export class SceneView {
   }
 
   /** Draws from where aim() put the camera, or through another one such as the editor's. */
-  draw(camera?: PerspectiveCamera): void {
+  draw(camera?: PerspectiveCamera, looksAt?: Vector3): void {
     if (!camera) {
       this.frame(this.camera, this.fov);
       this.camera.lookAt(this.target);
     }
-    this.renderer.render(this.three, camera ?? this.camera);
+    const from = camera ?? this.camera;
+    // Seen from further away, more has to stay clear.
+    this.#haze.near = Math.max(10, from.position.distanceTo(looksAt ?? this.target) * 1.3);
+    this.#haze.far = this.#haze.near * 2.4;
+    this.renderer.render(this.three, from);
   }
 
   /** Applies a field of view across the shorter side, so portrait phones see the whole subject. */
@@ -222,10 +253,12 @@ export class SceneView {
   }
 
   dispose(): void {
+    this.#above.dispose();
     this.#resize.disconnect();
     for (const { mixer } of this.clips.values()) mixer.stopAllAction();
     free(this.root);
     for (const model of this.#models.values()) free(model.root);
+    this.#surroundings.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
@@ -244,7 +277,10 @@ export class SceneView {
     placeObject(object, node);
     if (node.shape) {
       const material = (object as Mesh).material as MeshStandardMaterial;
-      material.color.set(node.shape.color);
+      setColor(material, node.shape.color);
+      material.roughness = node.shape.roughness;
+      material.metalness = node.shape.metalness;
+      material.emissiveIntensity = node.shape.glow;
       setOpacity(material, node.shape.opacity);
     }
   }
@@ -283,7 +319,7 @@ export class SceneView {
 /** A shape, or an empty group for its model or its contents. */
 export function createObject(node: SceneNode): Object3D {
   const object = node.shape
-    ? withShadows(new Mesh(node.shape.mesh ? geometryOf(node.shape.mesh) : SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })))
+    ? withShadows(new Mesh(node.shape.mesh ? geometryOf(node.shape.mesh) : SHAPES[node.shape.type](), new MeshStandardMaterial()))
     : new Group();
   object.userData.veyraId = node.id;
   return object;
@@ -299,6 +335,12 @@ export function placeObject(object: Object3D, node: SceneNode): void {
 /** Whether two versions of a node can share one object, needing only a new position or colour. */
 function sameContent(a: SceneNode, b: SceneNode): boolean {
   return a.asset === b.asset && a.shape?.type === b.shape?.type && a.shape?.mesh === b.shape?.mesh && a.light === b.light;
+}
+
+/** What glows, glows in its own colour. */
+function setColor(material: MeshStandardMaterial, color: string): void {
+  material.color.set(color);
+  material.emissive.copy(material.color);
 }
 
 function setOpacity(material: MeshStandardMaterial, opacity: number): void {
@@ -327,18 +369,19 @@ const SHAPES: Record<NonNullable<SceneNode['shape']>['type'], () => BufferGeomet
 };
 
 function createLight(light: NonNullable<SceneNode['light']>): Object3D {
-  if (light.type === 'ambient') {
-    return light.ground
-      ? new HemisphereLight(light.color, light.ground, light.intensity)
-      : new AmbientLight(light.color, light.intensity);
-  }
+  if (light.type === 'ambient') return new Group(); // Drawn as the scene's surroundings.
   const sun = new DirectionalLight(light.color, light.intensity);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = sun.shadow.camera.bottom = -6;
-  sun.shadow.camera.right = sun.shadow.camera.top = 6;
-  sun.shadow.normalBias = 0.03;
+  castFrom(sun, 2048, 4);
   return sun;
+}
+
+function castFrom(light: DirectionalLight, pixels: number, blur: number): void {
+  light.castShadow = true;
+  light.shadow.mapSize.set(pixels, pixels);
+  light.shadow.radius = blur;
+  light.shadow.camera.left = light.shadow.camera.bottom = -REACH;
+  light.shadow.camera.right = light.shadow.camera.top = REACH;
+  light.shadow.normalBias = 0.03;
 }
 
 function withShadows<T extends Object3D>(root: T): T {

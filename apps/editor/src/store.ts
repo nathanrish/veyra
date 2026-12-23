@@ -12,6 +12,8 @@ import { inMode, meshOf, moved, operate, partsIn, type Mode, type Operation, typ
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
+/** The four steps of making a scene, in the order they are usually taken. */
+export type WorkMode = 'shape' | 'look' | 'animate' | 'play';
 export type SaveState = 'saved' | 'saving' | 'conflict' | 'off';
 
 export interface EditorState {
@@ -30,6 +32,8 @@ export interface EditorState {
   /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
   through: string | null;
   tool: Tool;
+  /** Which step of the work is being done. It decides which tools are on screen, and never changes the scene. */
+  mode: WorkMode;
   save: SaveState;
   undoLabel: string | null;
   redoLabel: string | null;
@@ -41,13 +45,13 @@ const AUTOSAVE_MS = 400;
 const SENSIBLE_SIZE = { min: 0.1, max: 10, fit: 2 };
 
 const STARTER = {
-  formatVersion: 1, name: 'Untitled scene', background: '#dfe7ff',
+  formatVersion: 1, name: 'Untitled scene', background: '#4a4d54',
   camera: { position: [3.5, 2.8, 6], target: [0, 0.5, 0], fov: 36 },
   nodes: [
-    { id: 'node-1', name: 'Sky light', light: { type: 'ambient', ground: '#b9c4ea', intensity: 1.6 } },
+    { id: 'node-1', name: 'Sky light', light: { type: 'ambient', ground: '#a9adb8', intensity: 1.6 } },
     { id: 'node-2', name: 'Sun', position: [3, 6, 4], light: { type: 'sun', intensity: 2.4 } },
-    { id: 'node-3', name: 'Floor', rotation: [-90, 0, 0], scale: [30, 30, 1], shape: { type: 'plane', color: '#dfe7ff' } },
-    { id: 'node-4', name: 'Box', position: [0, 0.5, 0], shape: { type: 'box', color: '#2447e8' } },
+    { id: 'node-3', name: 'Floor', rotation: [-90, 0, 0], scale: [60, 60, 1], shape: { type: 'plane', color: '#5d6169' } },
+    { id: 'node-4', name: 'Box', position: [0, 0.5, 0], shape: { type: 'box', color: '#f2f2f0' } },
   ],
 };
 
@@ -73,7 +77,7 @@ export class EditorStore {
     this.#history = new History(parseScene(STARTER));
     this.#state = {
       projectId: '', scene: this.#history.scene, selection: null, part: null, timelineId: null,
-      panel: null, through: null, shaping: null, tool: 'translate',
+      panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape',
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
   }
@@ -110,6 +114,15 @@ export class EditorStore {
   setTool(tool: Tool): void { this.#set({ tool }); }
   selectPart(part: string | null): void { this.#history.seal(); this.#set({ part }); }
   lookThrough(through: string | null): void { this.#set({ through }); }
+
+  /** Entering Animate opens an animation. Leaving it closes the animation, so nothing is recorded by accident. */
+  setMode(mode: WorkMode): void {
+    if (mode === this.#state.mode) return;
+    const { selection, panel, scene } = this.#state;
+    if (mode === 'animate') this.openTimeline(scene.timelines[0]?.id ?? null); else if (this.#state.timelineId) this.openTimeline(null);
+    this.#history.seal();
+    this.#set({ mode, selection, panel, shaping: null });
+  }
 
   // Editing a shape
 
@@ -227,7 +240,7 @@ export class EditorStore {
   openTimeline(id: string | null): void {
     this.#history.seal();
     this.clock.pause();
-    this.#set({ timelineId: id, part: null, panel: null, shaping: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
+    this.#set({ timelineId: id, mode: id ? 'animate' : this.#state.mode, part: null, panel: null, shaping: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
     this.clock.seek(0);
   }
 
@@ -411,7 +424,7 @@ export class EditorStore {
     this.#revision = revision;
     this.#savedScene = revision ? scene : null;
     this.#set({
-      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, through: null, shaping: null, undoLabel: null, redoLabel: null, notice: null,
+      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', through: null, shaping: null, undoLabel: null, redoLabel: null, notice: null,
       save: this.#storage ? 'saved' : 'off',
     });
     if (!revision) this.#scheduleSave();

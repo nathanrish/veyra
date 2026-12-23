@@ -1,7 +1,7 @@
 // Drives the built editor in Chrome: arranging a scene, saving, importing and previewing.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { button, named, newProject, open, ready, run, saved, selection, shoot, url } from './harness.mjs';
+import { button, named, newProject, open, ready, run, saved, selection, shoot, url, mode } from './harness.mjs';
 
 await run({
   async 'the gate: a project survives a reload and a round trip through its file'() {
@@ -60,7 +60,7 @@ await run({
   async 'typing a number is one undo step, and half-typed text is harmless'() {
     const { page, close } = await open();
     await newProject(page);
-    await button(page, 'Box').last().click(); // In the object list.
+    await page.locator('.list').getByRole('button', { name: 'Box', exact: true }).click();
     const x = page.getByLabel('Position X');
     await x.fill(''); await x.pressSequentially('-12.5'); await x.press('Enter');
     assert.equal((await named(page, 'Box')).position[0], -12.5);
@@ -90,7 +90,7 @@ await run({
     assert.ok(Math.hypot(before.x - after.x, before.y - after.y) < 1, 'it stays put when grouped');
     await shoot(page, 'grouped');
 
-    await button(page, 'Group').last().click();
+    await page.locator('.list').getByRole('button', { name: 'Group', exact: true }).click();
     await button(page, 'Delete').click();
     assert.equal((await page.evaluate(() => window.veyraEditor.store.state.scene.assets)).length, 0);
     await saved(page);

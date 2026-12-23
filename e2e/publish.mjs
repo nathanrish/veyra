@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { FakeGitHub, TOKEN } from '../apps/editor/test/fakeGitHub.ts';
-import { accessible, browser, button, download, host, newProject, open, run, saved, shoot, visit } from './harness.mjs';
+import { accessible, browser, button, download, host, newProject, open, run, saved, shoot, visit, mode } from './harness.mjs';
 
 const scene = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
 const listed = (page, name) => page.locator('.list').getByRole('list').getByRole('button', { name, exact: true });
@@ -22,14 +22,16 @@ const scrollTo = async (page, share) => {
 /** A box that crosses the screen as the page scrolls, with three sections of text. */
 async function writePage(page) {
   await newProject(page);
+  await mode(page, 'Animate');
   await button(page, 'New animation').click();
   await listed(page, 'Box').click();
   await page.getByRole('slider', { name: 'Playhead' }).press('End');
   await page.getByLabel('Position X').fill('2');
   await button(page, 'Play when the page scrolls').click();
   await page.getByText('The page is too short to scroll').waitFor();
-  await button(page, 'Done').click();
+  await mode(page, 'Shape');
   await page.evaluate(() => window.veyraEditor.store.select(null));
+  await mode(page, 'Play');
   await page.getByLabel('Description').fill('A box on a journey');
   for (const [i, heading] of ['One', 'Two <b>', 'Three'].entries()) {
     await button(page, 'Add a section').click();
@@ -85,6 +87,7 @@ await run({
     const editor = await open();
     await writePage(editor.page);
     await listed(editor.page, 'Box').click();
+    await mode(editor.page, 'Play');
     await button(editor.page, 'Add a reaction').click();
     await editor.page.getByLabel('Do', { exact: true }).selectOption('hide');
     const files = await download(editor.page);

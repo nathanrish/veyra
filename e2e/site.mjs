@@ -186,7 +186,12 @@ const tests = {
     await page.waitForTimeout(1200);
     assert.ok((await live(page, picked))[1] < 1, 'let go, it falls');
     await shoot(page, 'playground-drag');
-    const where = await live(page, picked);
+    let where, before;
+    do { // On a slow machine it is still coming to rest here.
+      before = await live(page, picked);
+      await page.waitForTimeout(400);
+      where = await live(page, picked);
+    } while (where.some((v, i) => Math.abs(v - before[i]) > 0.001));
     await button(page, 'Violet').click();
     await page.waitForTimeout(200);
     assert.ok((await live(page, picked)).every((v, i) => Math.abs(v - where[i]) < 0.05), 'a new colour does not move it');
@@ -282,6 +287,22 @@ const tests = {
     await page.waitForFunction(() => window.veyraPlayground);
     await s.close();
   },
+  async 'P7-13 the playground, login, approval and studio pages share one style'() {
+    const s = await site();
+    const admin = await s.person();
+    await s.signIn(admin, 99, 'boss');
+    await admin.waitForURL('**/studio/');
+    const looks = [];
+    for (const [path, frame] of [['/studio/', '.panel'], ['/', '.tweaks'], ['/login/', '.page'], ['/admin/', '.page']]) {
+      await admin.goto(s.url + path);
+      looks.push(await admin.locator(frame).first().evaluate((el) => {
+        const [body, panel] = [getComputedStyle(document.body), getComputedStyle(el)];
+        return [body.backgroundColor, body.color, body.fontFamily, panel.backgroundColor];
+      }));
+    }
+    for (const look of looks) assert.deepEqual(look, looks[0]);
+    await s.close();
+  },
   async 'P5-10 P5-11 P5-12 P5-14 P5-15 P5-16 P5-19 P5-21 asking, being approved, working in the studio, and losing it again'() {
     const s = await site();
     const ada = await s.person(), admin = await s.person();
@@ -311,8 +332,9 @@ const tests = {
     await ada.goto(`${s.url}/login/`);
     await button(ada, 'Open the studio', 'link').click();
     await ada.waitForFunction(() => window.veyraEditor?.viewport);
+    await button(ada, 'Animate mode').click();
     await button(ada, 'New animation').click();
-    await button(ada, 'Done').click();
+    await button(ada, 'Shape mode').click();
     await ada.locator('#project-name').fill('Kept');
     await ada.waitForFunction(() => window.veyraEditor.store.state.save === 'saved');
     await ada.reload();

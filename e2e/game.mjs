@@ -2,7 +2,7 @@
 // Test titles name the criteria in specs/phase-4-games.md that they prove.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { button, newProject, open, run, shoot } from './harness.mjs';
+import { button, newProject, open, run, shoot, mode } from './harness.mjs';
 
 const axe = await readFile('node_modules/axe-core/axe.min.js', 'utf8');
 const accessible = async (page, what) => {

@@ -68,7 +68,7 @@ Sculpting, curves, joining and cutting solids, skeletons, painted textures, film
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P6-10 | later | A shape's surface can be set from rough to mirror-like, from plastic to metal, and made to glow. Six ready-made materials set all of these at once. |
+| P6-10 | auto | A shape's surface can be set from rough to mirror-like, from plastic to metal, and made to glow. Six ready-made materials set all of these at once. |
 | P6-11 | later | Chosen faces can have a colour of their own. |
 | P6-12 | later | Lamps can be placed in a scene, next to sunlight and soft light. Metal has surroundings to reflect. |
 

@@ -1,7 +1,7 @@
 // Drives the built studio in Chrome: choosing parts of a shape and changing them, by mouse, keyboard and touch.
 // Test titles name the criteria in specs/phase-6-the-loop.md that they prove.
 import assert from 'node:assert/strict';
-import { accessible, button, download, named, newProject, open, run, saved, shoot, visit } from './harness.mjs';
+import { accessible, button, download, named, newProject, open, run, saved, shoot, visit, mode } from './harness.mjs';
 
 const box = (page) => named(page, 'Box');
 const mesh = async (page) => (await box(page)).shape.mesh;

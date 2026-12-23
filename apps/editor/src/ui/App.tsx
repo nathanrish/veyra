@@ -1,19 +1,32 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { saveFile } from '../host.ts';
 import { CAMERA } from '@veyra/core';
-import { messageOf, type EditorStore, type SaveState, type Tool } from '../store.ts';
+import { messageOf, type EditorStore, type SaveState, type Tool, type WorkMode } from '../store.ts';
 import { Viewport } from '../viewport.ts';
-import { Inspector } from './Inspector.tsx';
+import { AddBar } from './AddBar.tsx';
+import { Icon, type IconName } from './icons.tsx';
+import { Inspector, Keys } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
 import { Projects } from './Projects.tsx';
 import { Publish } from './Publish.tsx';
 import { SceneList } from './SceneList.tsx';
 import { TimelinePanel } from './TimelinePanel.tsx';
 
-const TOOLS: { tool: Tool; name: string; key: string }[] = [
-  { tool: 'translate', name: 'Move', key: 'w' },
-  { tool: 'rotate', name: 'Turn', key: 'e' },
-  { tool: 'scale', name: 'Resize', key: 'r' },
+const MODES: { mode: WorkMode; name: string; hint: string }[] = [
+  { mode: 'shape', name: 'Shape', hint: 'Build things and put them in place' },
+  { mode: 'look', name: 'Look', hint: 'Materials, light and background' },
+  { mode: 'animate', name: 'Animate', hint: 'Record movement over time' },
+  { mode: 'play', name: 'Play', hint: 'What happens when visitors do something, and the page around the scene' },
+];
+const TOOLS: { tool: Tool; name: string; key: string; icon: IconName }[] = [
+  { tool: 'translate', name: 'Move', key: 'w', icon: 'move' },
+  { tool: 'rotate', name: 'Turn', key: 'e', icon: 'turn' },
+  { tool: 'scale', name: 'Resize', key: 'r', icon: 'resize' },
+];
+const SHORTCUTS: [string, string][] = [
+  ['1 to 4', 'Shape, Look, Animate, Play'], ['W, E, R', 'Move, turn, resize'], ['F', 'Zoom to what is selected'], ['Delete', 'Delete what is selected'],
+  ['Ctrl D', 'Duplicate'], ['Ctrl Z', 'Undo'], ['Ctrl Shift Z', 'Redo'], ['Space', 'Play or pause the open animation'], ['Esc', 'Select nothing'],
+  ['Drag', 'Turn the view'], ['Right drag', 'Slide the view'], ['Scroll', 'Zoom'],
 ];
 const SAVE_TEXT: Record<SaveState, string> = {
   saved: 'Saved in this browser', saving: 'Saving', conflict: 'Not saving', off: 'Not saving',
@@ -22,7 +35,7 @@ const SAVE_TEXT: Record<SaveState, string> = {
 export function App({ store }: { store: EditorStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | null>(null);
+  const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | 'shortcuts' | null>(null);
   const [firstStop, setFirstStop] = useState(0);
   const stage = useRef<HTMLElement>(null);
   const play = (stop: number) => { setFirstStop(stop); setOpen('preview'); };
@@ -37,7 +50,7 @@ export function App({ store }: { store: EditorStore }) {
     return () => { setViewport(null); created?.dispose(); };
   }, [store, state.projectId]);
 
-  useShortcuts(store, viewport, open !== null);
+  useShortcuts(store, viewport, open !== null, () => setOpen('shortcuts'));
 
   useEffect(() => {
     const save = () => { if (document.visibilityState === 'hidden') void store.flush(); };
@@ -61,33 +74,43 @@ export function App({ store }: { store: EditorStore }) {
   };
 
   return (
-    <div className="app" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); drop(e.dataTransfer.files); }}>
+    <div className="app" data-mode={state.mode} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); drop(e.dataTransfer.files); }}>
       <header>
-        <h1>Veyra</h1>
-        <input id="project-name" aria-label="Project name" value={state.scene.name} maxLength={120} onBlur={() => store.seal()}
-          onChange={(e) => store.commit('Rename project', { ...state.scene, name: e.target.value }, 'project-name')} />
-        <span className={`save save-${state.save}`} role="status">{SAVE_TEXT[state.save]}</span>
-        <div className="row">
-          <button onClick={() => store.undo()} disabled={!state.undoLabel} title={state.undoLabel ? `Undo: ${state.undoLabel}` : undefined}>Undo</button>
-          <button onClick={() => store.redo()} disabled={!state.redoLabel} title={state.redoLabel ? `Redo: ${state.redoLabel}` : undefined}>Redo</button>
+        <div className="project">
+          <h1>Veyra</h1>
+          <input id="project-name" aria-label="Project name" value={state.scene.name} maxLength={120} onBlur={() => store.seal()}
+            onChange={(e) => store.commit('Rename project', { ...state.scene, name: e.target.value }, 'project-name')} />
+          <span className={`save save-${state.save}`} role="status">{SAVE_TEXT[state.save]}</span>
+        </div>
+        <div className="modes" role="group" aria-label="Mode">
+          {MODES.map(({ mode, name, hint }, i) => (
+            <button key={mode} aria-label={`${name} mode`} aria-pressed={state.mode === mode} title={`${hint} (${i + 1})`} onClick={() => store.setMode(mode)}>
+              <Icon name={mode} />{name}
+            </button>
+          ))}
+        </div>
+        <div className="actions">
+          <button className="symbol" aria-label="Undo" onClick={() => store.undo()} disabled={!state.undoLabel} title={`Undo${state.undoLabel ? `: ${state.undoLabel}` : ''}`}><Icon name="undo" /></button>
+          <button className="symbol" aria-label="Redo" onClick={() => store.redo()} disabled={!state.redoLabel} title={`Redo${state.redoLabel ? `: ${state.redoLabel}` : ''}`}><Icon name="redo" /></button>
           <button onClick={() => setOpen('projects')}>Projects</button>
           <button onClick={download} title="Download the project file">Download</button>
-          <button onClick={() => play(0)}>Preview</button>
+          <button onClick={() => play(0)}><Icon name="play" fill="currentColor" />Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
-      <SceneList {...{ store, state, viewport }} />
+      <SceneList {...{ store, state }} />
       <main ref={stage} className="viewport">
         <div className="tools" role="group" aria-label="Tool">
-          {TOOLS.map(({ tool, name, key }) => (
-            <button key={tool} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}>{name}</button>
+          {TOOLS.map(({ tool, name, key, icon }) => (
+            <button key={tool} className="symbol" aria-label={name} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}><Icon name={icon} /></button>
           ))}
-          {state.timelineId && (
-            <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
-          )}
         </div>
-        {state.timelineId && <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>}
-        {state.through && state.through !== CAMERA && <p className="looking">Looking through {store.cameraName(state.through)}</p>}
+        {state.timelineId && <div className="banner">
+          <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>
+          <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
+        </div>}
+        {state.through && state.through !== CAMERA && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
+        {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && <AddBar {...{ store, viewport }} />}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
@@ -95,15 +118,28 @@ export function App({ store }: { store: EditorStore }) {
         )}
       </main>
       <Inspector {...{ store, state, viewport }} onPlay={play} />
-      <TimelinePanel {...{ store, state }} />
+      {state.mode === 'animate' && <TimelinePanel {...{ store, state }} />}
       {open === 'projects' && <Projects store={store} onClose={() => setOpen(null)} />}
       {open === 'publish' && <Publish store={store} onClose={() => setOpen(null)} />}
+      {open === 'shortcuts' && <Shortcuts onClose={() => setOpen(null)} />}
       {open === 'preview' && <Preview store={store} firstStop={firstStop} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boolean) {
+function Shortcuts({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog ref={dialog} onClose={onClose} aria-labelledby="shortcuts-title">
+      <h2 id="shortcuts-title">Shortcuts</h2>
+      <Keys list={SHORTCUTS} />
+      <div className="row"><button onClick={() => dialog.current?.close()}>Close</button></div>
+    </dialog>
+  );
+}
+
+function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boolean, help: () => void) {
   useEffect(() => {
     if (paused) return;
     const onKey = (e: KeyboardEvent) => {
@@ -124,7 +160,10 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
       }
       if (typing || e.altKey) return;
       const tool = TOOLS.find((t) => t.key === key);
+      const mode = MODES[Number(key) - 1];
       if (tool) run(() => store.setTool(tool.tool));
+      else if (mode) run(() => store.setMode(mode.mode));
+      else if (key === '?') run(help);
       else if (store.state.shaping && (key === 'delete' || key === 'backspace')) run(() => store.operate('Delete faces of', 'delete', 0));
       else if (store.state.shaping && key === 'escape') run(() => (store.state.shaping!.chosen.length ? store.choosePart(null, false) : store.stopShaping()));
       else if ((key === 'delete' || key === 'backspace') && selection) run(() => store.remove(selection));
@@ -135,5 +174,5 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [store, viewport, paused]);
+  }, [store, viewport, paused, help]);
 }
