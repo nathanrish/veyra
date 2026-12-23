@@ -24,7 +24,7 @@ describe('edits', () => {
     expect(s.nodes[1]!.shape!.color).toBe('#cccccc');
     valid(s);
   });
-  it('removes everything that referred to a node, and nothing else', () => {
+  it('P2-20 removes everything that referred to a node, and nothing else', () => {
     const before = robot();
     const after = removeNode(before, 'robot');
     valid(after);

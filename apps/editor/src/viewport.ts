@@ -1,14 +1,15 @@
-import { Box3, BoxHelper, GridHelper, Matrix4, Mesh, PerspectiveCamera, Quaternion, Euler, Vector3, type Object3D } from 'three';
+import { Box3, BoxHelper, GridHelper, Group, Matrix4, Mesh, PerspectiveCamera, Quaternion, Euler, Vector3, type Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { SceneView } from '@veyra/player/view';
-import type { SceneNode } from '@veyra/core';
+import { SceneView, type Setter } from '@veyra/player/view';
+import { flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Track, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore, type Tool } from './store.ts';
 
 const DEG = 180 / Math.PI;
 const TAP_SLOP_PX = 6;
 type Placement = Pick<SceneNode, 'position' | 'rotation' | 'scale'>;
 const LABELS: Record<Tool, string> = { translate: 'Move', rotate: 'Turn', scale: 'Resize' };
+const GROUPS: Record<Tool, string> = { translate: 'position', rotate: 'rotation', scale: 'scale' };
 
 /** The 3D editing view: the shared scene drawing, plus a free camera, handles and a selection box. */
 export class Viewport {
@@ -17,11 +18,14 @@ export class Viewport {
   #orbit: OrbitControls;
   #handles: TransformControls;
   #outline: BoxHelper | null = null;
-  #selected: string | null = null;
+  #helpers = new Group();
+  #tracks: { track: Track; set: Setter }[] = [];
+  /** The version of the animation that #tracks belongs to. */
+  #bound: readonly Track[] | null = null;
   #shown: EditorState;
   #frame = 0;
   #abort = new AbortController();
-  #unsubscribe: () => void;
+  #unsubscribe: (() => void)[];
 
   constructor(container: HTMLElement, private store: EditorStore) {
     const state = store.state;
@@ -35,7 +39,8 @@ export class Viewport {
     grid.material.transparent = true;
     grid.material.opacity = 0.13;
     grid.position.y = 0.002; // Just above a floor at zero, so the two do not flicker.
-    three.add(grid);
+    this.#helpers.add(grid);
+    three.add(this.#helpers);
 
     this.#camera.position.copy(this.#view.camera.position);
     this.#orbit = new OrbitControls(this.#camera, canvas);
@@ -49,19 +54,22 @@ export class Viewport {
     this.#handles.addEventListener('objectChange', () => this.#outline?.update());
     this.#handles.addEventListener('dragging-changed', (e) => {
       this.#orbit.enabled = !e.value;
-      if (!e.value) this.#commitDrag();
+      if (e.value) store.clock.pause(); else this.#commitDrag();
     });
 
     this.#listenForTaps(canvas);
-    this.#unsubscribe = store.subscribe(() => this.#sync(store.state));
+    this.#unsubscribe = [
+      store.subscribe(() => this.#sync(store.state)),
+      store.clock.subscribe(() => { this.#pose(); this.#redraw(); }),
+    ];
     this.#sync(state);
     this.#orbit.update();
     this.#redraw();
   }
 
   /** The free camera as scene camera values. */
-  currentCamera(): { position: [number, number, number]; target: [number, number, number] } {
-    return { position: rounded(this.#camera.position), target: rounded(this.#orbit.target) };
+  currentCamera(): Values {
+    return flatten({ position: rounded(this.#camera.position), target: rounded(this.#orbit.target) });
   }
 
   /** Where a new object should land: the middle of the view, or beside whatever already stands there. */
@@ -99,13 +107,13 @@ export class Viewport {
 
   /** Where a node appears on the page. Used by the browser tests. */
   pagePosition(id: string): { x: number; y: number } {
-    const p = this.#view.object(id).getWorldPosition(new Vector3()).project(this.#camera);
+    const p = this.#view.object(id).getWorldPosition(new Vector3()).project(this.#shown.visitorView ? this.#view.camera : this.#camera);
     const box = this.#view.canvas.getBoundingClientRect();
     return { x: box.left + ((p.x + 1) / 2) * box.width, y: box.top + ((1 - p.y) / 2) * box.height };
   }
 
   dispose(): void {
-    this.#unsubscribe();
+    for (const stop of this.#unsubscribe) stop();
     this.#abort.abort();
     cancelAnimationFrame(this.#frame);
     this.#handles.dispose();
@@ -118,15 +126,37 @@ export class Viewport {
     const before = this.#shown;
     this.#shown = state;
     if (state.scene !== before.scene) this.#view.update(state.scene, this.store.models);
+    if (state.scene !== before.scene) this.#bound = null; // Objects may have been rebuilt.
+    if (state.scene !== before.scene || state.timelineId !== before.timelineId) this.#pose();
     this.#handles.setMode(state.tool);
-    this.#showSelection(state.selection);
+    if (!this.#handles.dragging) this.#orbit.enabled = !state.visitorView;
+    this.#showSelection();
     this.#redraw();
   }
 
-  #showSelection(id: string | null): void {
-    const object = id ? this.#view.object(id) : null;
-    if (id !== this.#selected || object !== (this.#handles.object ?? null)) {
-      this.#selected = id;
+  /** Shows the open animation at the playhead, or everything at rest. */
+  #pose(): void {
+    const tracks = this.store.timeline?.tracks ?? null;
+    if (tracks !== this.#bound || tracks === null) {
+      this.#bound = tracks;
+      this.#tracks = [];
+      for (const track of tracks ?? []) {
+        // A replaced model may lack a part. The preview says so; the editor stays usable.
+        if (track.part !== undefined && !this.#view.part(track.node, track.part)) continue;
+        this.#tracks.push({ track, set: this.#view.bind(track) });
+      }
+    }
+    this.#view.rest();
+    for (const { track, set } of this.#tracks) set(sampleTrack(track, this.store.clock.time));
+    this.#outline?.update();
+  }
+
+  #showSelection(): void {
+    const { selection, part, visitorView } = this.#shown;
+    // Seen through the visitor's camera, the picture should be what a visitor sees.
+    const object = selection && !visitorView
+      ? (part && this.#view.part(selection, part)) || this.#view.object(selection) : null;
+    if (object !== (this.#handles.object ?? null)) {
       this.#outline?.removeFromParent();
       this.#outline?.dispose();
       this.#outline = null;
@@ -142,13 +172,18 @@ export class Viewport {
   }
 
   #commitDrag(): void {
-    const id = this.#selected;
+    const { selection: id, part, tool } = this.#shown;
     const object = this.#handles.object;
     if (!id || !object) return;
-    const node = this.#shown.scene.nodes.find((n) => n.id === id)!;
+    const target = part ? { node: id, part } : { node: id };
+    const before = this.store.valuesOf(target);
     const now = placement(object.position, object.rotation, object.scale);
-    const same = (['position', 'rotation', 'scale'] as const).every((k) => now[k].every((v, i) => Math.abs(v - node[k][i]!) < 5e-4));
-    if (!same) this.store.change(id, `${LABELS[this.#shown.tool]} ${this.store.nameOf(id)}`, now);
+    now.rotation = nearestRotation(['x', 'y', 'z'].map((a) => before[`rotation.${a}` as Property] as number), now.rotation)
+      .map(round) as Placement['rotation'];
+    // Only what this handle controls, and only the axes that moved, so nothing else gets recorded.
+    const changed = Object.fromEntries(Object.entries(flatten(now)).filter(([property, value]) =>
+      property.startsWith(GROUPS[tool]) && Math.abs((value as number) - (before[property as Property] as number)) >= 5e-4)) as Values;
+    if (Object.keys(changed).length) this.store.setValues(target, changed, `${LABELS[tool]} ${part ?? this.store.nameOf(id)}`);
   }
 
   #listenForTaps(canvas: HTMLCanvasElement): void {
@@ -161,6 +196,7 @@ export class Viewport {
     canvas.addEventListener('pointerup', (e) => {
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP_PX) return;
       down = null;
+      if (this.#shown.visitorView) return;
       this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
   }
@@ -172,6 +208,8 @@ export class Viewport {
   };
 
   #render(): void {
+    this.#helpers.visible = !this.#shown.visitorView;
+    if (this.#shown.visitorView) return this.#view.draw();
     this.#view.frame(this.#camera, this.#shown.scene.camera.fov);
     this.#view.draw(this.#camera);
   }

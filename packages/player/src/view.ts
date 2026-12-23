@@ -32,6 +32,8 @@ export class SceneView {
   #scene: Scene;
   #models: ReadonlyMap<string, Model>;
   #objects = new Map<string, Object3D>();
+  /** How model parts stood before any animation moved them. */
+  #partsAtRest = new Map<Object3D, Object3D>();
   #raycaster = new Raycaster();
   #resize: ResizeObserver;
 
@@ -59,10 +61,6 @@ export class SceneView {
   update(scene: Scene, models: ReadonlyMap<string, Model>): void {
     this.#models = models;
     this.three.background = new Color(scene.background);
-    this.camera.position.fromArray(scene.camera.position);
-    this.target.fromArray(scene.camera.target);
-    this.fov = scene.camera.fov;
-
     const before = new Map(this.#scene.nodes.map((n) => [n.id, n]));
     const wanted = new Set(scene.nodes.map((n) => n.id));
     for (const id of before.keys()) if (!wanted.has(id)) this.#remove(id);
@@ -81,6 +79,33 @@ export class SceneView {
       if (object.parent !== parent) parent.add(object);
     }
     this.#scene = scene;
+    this.#placeCamera();
+  }
+
+  /** Puts everything back where the scene says it stands, undoing what tracks have moved. */
+  rest(): void {
+    for (const node of this.#scene.nodes) this.#place(node);
+    for (const [part, before] of this.#partsAtRest) {
+      part.position.copy(before.position);
+      part.quaternion.copy(before.quaternion);
+      part.scale.copy(before.scale);
+    }
+    this.#placeCamera();
+  }
+
+  #placeCamera(): void {
+    const { position, target, fov } = this.#scene.camera;
+    this.camera.position.fromArray(position);
+    this.target.fromArray(target);
+    this.fov = fov;
+  }
+
+  /** A named part of a node's model, if it has one. */
+  part(node: string, name: string): Object3D | undefined {
+    // The loader rewrites names three.js cannot address, such as those with spaces.
+    const part = this.object(node).getObjectByName(PropertyBinding.sanitizeNodeName(name));
+    if (part && !this.#partsAtRest.has(part)) this.#partsAtRest.set(part, part.clone(false));
+    return part;
   }
 
   object(id: string): Object3D {
@@ -99,8 +124,7 @@ export class SceneView {
     }
     let object = this.object(track.node);
     if (track.part !== undefined) {
-      // The loader rewrites names three.js cannot address, such as those with spaces.
-      const part = object.getObjectByName(PropertyBinding.sanitizeNodeName(track.part));
+      const part = this.part(track.node, track.part);
       if (!part) throw new Error(`Node "${track.node}" has no part named "${track.part}"`);
       object = part;
     }
@@ -205,6 +229,7 @@ export class SceneView {
     if (object instanceof Mesh) free(object);
     this.clips.get(id)?.mixer.stopAllAction();
     this.clips.delete(id);
+    object.traverse((o) => { this.#partsAtRest.delete(o); });
     this.#objects.delete(id);
   }
 }

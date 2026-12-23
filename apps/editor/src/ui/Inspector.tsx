@@ -1,11 +1,15 @@
-import type { SceneNode } from '@veyra/core';
-import type { EditorState, EditorStore } from '../store.ts';
+import { useSyncExternalStore } from 'react';
+import { CAMERA, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
+import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { Reactions } from './Reactions.tsx';
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
 
 export function Inspector({ store, state, viewport }: Props) {
+  // While animating, the fields show the values at the playhead.
+  useSyncExternalStore(store.clock.subscribe, store.clock.snapshot);
   const node = state.scene.nodes.find((n) => n.id === state.selection);
   return (
     <section className="panel inspector" aria-label="Properties">
@@ -14,81 +18,120 @@ export function Inspector({ store, state, viewport }: Props) {
   );
 }
 
-function NodePanel({ store, viewport, node }: Props & { node: SceneNode }) {
+/** The X, Y and Z of one property, shown and changed at the playhead while animating. */
+function Vector({ store, target, group, label, verb, name, step }: {
+  store: EditorStore; target: Target; group: 'position' | 'rotation' | 'scale' | 'target'; label: string; verb: string; name: string; step?: number;
+}) {
+  const values = store.valuesOf(target);
+  const at = (axis: string) => round(values[`${group}.${axis}` as Property] as number);
+  return (
+    <VectorField label={label} step={step} value={[at('x'), at('y'), at('z')]} onDone={() => store.seal()} onChange={(v, axis) => {
+      const property = `${group}.${axis.toLowerCase()}` as Property;
+      store.setValues(target, { [property]: v['XYZ'.indexOf(axis)] }, `${verb} ${name}`, property);
+    }} />
+  );
+}
+
+function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }) {
+  const animating = state.timelineId !== null;
   const name = store.nameOf(node.id);
   const done = () => store.seal();
   const change = (label: string, value: Partial<SceneNode>, key: string) => store.change(node.id, `${label} ${name}`, value, key);
   const { shape, light } = node;
+  const parts = animating ? store.partsOf(node) : [];
+  const target: Target = state.part ? { node: node.id, part: state.part } : { node: node.id };
+  const placing = { store, target, name: state.part ?? name };
+  const values = store.valuesOf(target);
+  const set = (label: string, v: Values, key: string) => store.setValues(target, v, `${label} ${name}`, key);
   return (
     <>
-      <Field label="Name">
-        {(id) => <input id={id} value={node.name ?? ''} placeholder={node.id} maxLength={80} onBlur={done}
-          onChange={(e) => change('Rename', { name: e.target.value }, 'name')} />}
-      </Field>
-      <VectorField label="Position" value={node.position} onDone={done} onChange={(v, a) => change('Move', { position: v }, `position${a}`)} />
+      {animating ? <h2>{name}</h2> : (
+        <Field label="Name">
+          {(id) => <input id={id} value={node.name ?? ''} placeholder={node.id} maxLength={80} onBlur={done}
+            onChange={(e) => change('Rename', { name: e.target.value }, 'name')} />}
+        </Field>
+      )}
+      {parts.length > 0 && (
+        <Field label="Part">
+          {(id) => (
+            <select id={id} value={state.part ?? ''} onChange={(e) => store.selectPart(e.target.value || null)}>
+              <option value="">Whole model</option>
+              {parts.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          )}
+        </Field>
+      )}
+      <Vector {...placing} group="position" label="Position" verb="Move" />
       {!light && <>
-        <VectorField label="Rotation" value={node.rotation} step={5} onDone={done} onChange={(v, a) => change('Turn', { rotation: v }, `rotation${a}`)} />
-        <VectorField label="Scale" value={node.scale} onDone={done} onChange={(v, a) => change('Resize', { scale: v }, `scale${a}`)} />
+        <Vector {...placing} group="rotation" label="Rotation" verb="Turn" step={5} />
+        <Vector {...placing} group="scale" label="Scale" verb="Resize" />
       </>}
       {shape && <>
-        <ColorField label="Colour" value={shape.color} onDone={done} onChange={(color) => change('Colour', { shape: { ...shape, color } }, 'color')} />
+        <ColorField label="Colour" value={values.color as string} onDone={done} onChange={(color) => set('Colour', { color }, 'color')} />
         <Field label="Opacity">
-          {(id) => <NumberInput id={id} value={shape.opacity} min={0} max={1} step={0.05} onDone={done}
-            onChange={(opacity) => change('Fade', { shape: { ...shape, opacity } }, 'opacity')} />}
+          {(id) => <NumberInput id={id} value={round(values.opacity as number)} min={0} max={1} step={0.05} onDone={done}
+            onChange={(opacity) => set('Fade', { opacity }, 'opacity')} />}
         </Field>
       </>}
-      {light && <>
+      {!animating && light && <>
         <ColorField label="Colour" value={light.color} onDone={done} onChange={(color) => change('Colour', { light: { ...light, color } }, 'color')} />
         <Field label="Strength">
           {(id) => <NumberInput id={id} value={light.intensity} min={0} max={50} onDone={done}
             onChange={(intensity) => change('Adjust', { light: { ...light, intensity } }, 'intensity')} />}
         </Field>
       </>}
-      {!light && (
-        <Field label="Inside">
-          {(id) => (
-            <select id={id} value={node.parent ?? ''} onChange={(e) => {
-              const parent = e.target.value || null;
-              store.change(node.id, `Regroup ${name}`, { parent, ...viewport?.placementInside(node.id, parent) });
-            }}>
-              <option value="">Nothing</option>
-              {store.parentsFor(node.id).map((n) => <option key={n.id} value={n.id}>{n.name || n.id}</option>)}
-            </select>
-          )}
+      {animating ? <p className="quiet">Changes here are recorded into {store.timelineName(state.timelineId!)}. Choose Done below to edit the scene itself.</p> : <>
+        {!light && (
+          <Field label="Inside">
+            {(id) => (
+              <select id={id} value={node.parent ?? ''} onChange={(e) => {
+                const parent = e.target.value || null;
+                store.change(node.id, `Regroup ${name}`, { parent, ...viewport?.placementInside(node.id, parent) });
+              }}>
+                <option value="">Nothing</option>
+                {store.parentsFor(node.id).map((n) => <option key={n.id} value={n.id}>{n.name || n.id}</option>)}
+              </select>
+            )}
+          </Field>
+        )}
+        <Field label="Visible">
+          {(id) => <input id={id} type="checkbox" checked={node.visible}
+            onChange={(e) => store.change(node.id, `${e.target.checked ? 'Show' : 'Hide'} ${name}`, { visible: e.target.checked })} />}
         </Field>
-      )}
-      <Field label="Visible">
-        {(id) => <input id={id} type="checkbox" checked={node.visible}
-          onChange={(e) => store.change(node.id, `${e.target.checked ? 'Show' : 'Hide'} ${name}`, { visible: e.target.checked })} />}
-      </Field>
-      <div className="row">
-        <button onClick={() => viewport?.focus(node.id)}>Zoom to</button>
-        <button onClick={() => store.duplicate(node.id)}>Duplicate</button>
-        <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
-      </div>
+        <div className="row">
+          <button onClick={() => viewport?.focus(node.id)}>Zoom to</button>
+          <button onClick={() => store.duplicate(node.id)}>Duplicate</button>
+          <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
+        </div>
+        {!light && <Reactions {...{ store, state, node }} />}
+      </>}
     </>
   );
 }
 
 function ScenePanel({ store, state, viewport }: Props) {
   const { scene } = state;
-  const { camera } = scene;
+  const animating = state.timelineId !== null;
   const done = () => store.seal();
-  const setCamera = (change: Partial<typeof camera>, key?: string) =>
-    store.commit('Move camera', { ...scene, camera: { ...camera, ...change } }, key && `camera.${key}`);
+  const target: Target = { node: CAMERA };
+  const camera = { store, target, name: 'camera', verb: 'Move' };
   return (
     <>
-      <h2>Scene</h2>
-      <ColorField label="Background" value={scene.background} onDone={done}
-        onChange={(background) => store.commit('Change background', { ...scene, background }, 'background')} />
+      {!animating && <>
+        <h2>Scene</h2>
+        <ColorField label="Background" value={scene.background} onDone={done}
+          onChange={(background) => store.commit('Change background', { ...scene, background }, 'background')} />
+      </>}
       <h2>Visitor's camera</h2>
-      <VectorField label="Position" value={camera.position} onDone={done} onChange={(position, a) => setCamera({ position }, `position${a}`)} />
-      <VectorField label="Looks at" value={camera.target} onDone={done} onChange={(target, a) => setCamera({ target }, `target${a}`)} />
+      <Vector {...camera} group="position" label="Position" />
+      <Vector {...camera} group="target" label="Looks at" />
       <Field label="Field of view">
-        {(id) => <NumberInput id={id} value={camera.fov} min={5} max={120} step={1} onDone={done} onChange={(fov) => setCamera({ fov }, 'fov')} />}
+        {(id) => <NumberInput id={id} value={round(store.valuesOf(target).fov as number)} min={5} max={120} step={1} onDone={done}
+          onChange={(fov) => store.setValues(target, { fov }, 'Zoom camera', 'fov')} />}
       </Field>
-      <button onClick={() => { if (viewport) setCamera(viewport.currentCamera()); }}>Use the current view</button>
-      <p className="quiet">Select an object to change it.</p>
+      <button disabled={state.visitorView} onClick={() => { if (viewport) store.setValues(target, viewport.currentCamera(), 'Move camera'); }}>Use the current view</button>
+      <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select an object to change it.'}</p>
+      {!animating && <Reactions {...{ store, state }} />}
     </>
   );
 }

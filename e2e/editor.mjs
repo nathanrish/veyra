@@ -1,43 +1,9 @@
-// Drives the built editor in Chrome. Run "npm run build" first. Pass a folder to also save screenshots there.
+// Drives the built editor in Chrome: arranging a scene, saving, importing and previewing.
 import assert from 'node:assert/strict';
-import { mkdir, readFile } from 'node:fs/promises';
-import { chromium } from 'playwright-core';
-import { preview } from 'vite';
+import { readFile } from 'node:fs/promises';
+import { button, named, newProject, open, ready, run, saved, selection, shoot, url } from './harness.mjs';
 
-const shots = process.argv[2];
-if (shots) await mkdir(shots, { recursive: true });
-const server = await preview({ root: 'apps/editor', logLevel: 'error', preview: { port: 0, host: '127.0.0.1' } });
-const url = `http://127.0.0.1:${server.httpServer.address().port}/`;
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-});
-const desktop = { viewport: { width: 1200, height: 760 } };
-
-async function open(options = desktop) {
-  const context = await browser.newContext(options);
-  await context.route(/fonts\.googleapis/, (r) => r.abort());
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_FAILED/.test(m.text())) errors.push(m.text()); });
-  await page.goto(url);
-  await ready(page);
-  return { page, context, errors, async close() { assert.deepEqual(errors, []); await context.close(); } };
-}
-const ready = (page) => page.waitForFunction(() => window.veyraEditor?.viewport);
-const saved = (page) => page.waitForFunction(() => window.veyraEditor.store.state.save === 'saved');
-const nodes = (page) => page.evaluate(() => window.veyraEditor.store.state.scene.nodes);
-const selection = (page) => page.evaluate(() => window.veyraEditor.store.state.selection);
-const named = async (page, name) => (await nodes(page)).find((n) => n.name === name);
-const shoot = (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
-const button = (page, name) => page.getByRole('button', { name, exact: true });
-const newProject = async (page) => {
-  await button(page, 'Projects').click(); await button(page, 'New project').click();
-  await page.waitForFunction(() => window.veyraEditor.viewport && window.veyraEditor.store.state.scene.name === 'Untitled scene');
-};
-
-const tests = {
+await run({
   async 'the gate: a project survives a reload and a round trip through its file'() {
     const { page, close } = await open();
     await shoot(page, 'editor');
@@ -172,15 +138,4 @@ const tests = {
     await shoot(page, 'phone-selected');
     await close();
   },
-};
-
-const results = await Promise.all([0, 1, 2].map(async (lane) => {
-  let failed = 0;
-  for (const [name, run] of Object.entries(tests).filter((_, i) => i % 3 === lane)) {
-    try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}`); }
-  }
-  return failed;
-}));
-await browser.close();
-await server.close();
-process.exit(results.some(Boolean) ? 1 : 0);
+});

@@ -1,9 +1,11 @@
 import {
-  addNode, duplicateNode, freeId, History, parseScene, removeNode, updateNode, withDescendants,
-  type NewNode, type Scene, type SceneNode,
+  addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, parseScene, removeNode, removeTimeline,
+  restValues, setKeys, updateNode, valuesAt, withDescendants,
+  type NewNode, type Property, type Scene, type SceneNode, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { MAX_ASSET_BYTES, readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
+import { Clock } from './clock.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
@@ -15,6 +17,12 @@ export interface EditorState {
   projectId: string;
   scene: Scene;
   selection: string | null;
+  /** A named piece of the selected model, chosen while animating. */
+  part: string | null;
+  /** The animation being edited. While one is open, changes are recorded into it at the playhead. */
+  timelineId: string | null;
+  /** Looking through the visitor's camera instead of the free one. */
+  visitorView: boolean;
   tool: Tool;
   save: SaveState;
   undoLabel: string | null;
@@ -52,12 +60,14 @@ export class EditorStore {
   /** Kept for the whole session, even when unused, so undo can bring a model back. */
   readonly files = new Map<string, ArrayBuffer>();
   readonly models = new Map<string, Model>();
+  readonly clock = new Clock();
 
   private constructor(storage: ProjectStorage | null) {
     this.#storage = storage;
     this.#history = new History(parseScene(STARTER));
     this.#state = {
-      projectId: '', scene: this.#history.scene, selection: null, tool: 'translate',
+      projectId: '', scene: this.#history.scene, selection: null, part: null, timelineId: null,
+      visitorView: false, tool: 'translate',
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
   }
@@ -89,9 +99,84 @@ export class EditorStore {
   select(selection: string | null): void {
     if (selection === this.#state.selection) return;
     this.#history.seal();
-    this.#set({ selection });
+    this.#set({ selection, part: null });
   }
   setTool(tool: Tool): void { this.#set({ tool }); }
+  selectPart(part: string | null): void { this.#history.seal(); this.#set({ part }); }
+  setVisitorView(visitorView: boolean): void { this.#set({ visitorView }); }
+
+  // Animating
+
+  get timeline(): Timeline | null {
+    return this.#state.scene.timelines.find((t) => t.id === this.#state.timelineId) ?? null;
+  }
+
+  openTimeline(id: string | null): void {
+    this.#history.seal();
+    this.clock.pause();
+    this.#set({ timelineId: id, part: null, ...(id ? {} : { visitorView: false }) });
+    this.clock.seek(0);
+  }
+
+  newTimeline(): void {
+    const { scene, id } = addTimeline(this.#state.scene);
+    this.commit('Add animation', scene);
+    this.openTimeline(id);
+  }
+
+  deleteTimeline(id: string): void {
+    const name = this.timelineName(id);
+    if (this.#state.timelineId === id) this.openTimeline(null);
+    this.commit(`Delete ${name}`, removeTimeline(this.#state.scene, id));
+  }
+
+  timelineName(id: string): string { return this.#state.scene.timelines.find((t) => t.id === id)?.name || id; }
+
+  togglePlay(): void {
+    if (this.clock.playing) this.clock.pause(); else this.clock.play(() => this.timeline);
+  }
+
+  /** What a target looks like when nothing plays. */
+  restOf(target: Target): Values {
+    if (target.part === undefined) return restValues(this.#state.scene, target.node);
+    const asset = this.#state.scene.nodes.find((n) => n.id === target.node)?.asset;
+    const part = asset && this.models.get(asset)?.root.getObjectByName(target.part);
+    if (!part) return {};
+    const { x, y, z } = part.rotation;
+    return flatten({
+      position: part.position.toArray(), scale: part.scale.toArray(),
+      rotation: [x, y, z].map((a) => round((a * 180) / Math.PI)) as [number, number, number],
+    });
+  }
+
+  /** What a target looks like now, at the playhead of the open animation. */
+  valuesOf(target: Target): Values {
+    const rest = this.restOf(target);
+    const { timeline } = this;
+    return timeline ? valuesAt(timeline, target, this.clock.time, rest) : rest;
+  }
+
+  /** Changes placement, colour or camera: recorded at the playhead while animating, otherwise for good. */
+  setValues(target: Target, values: Values, label: string, mergeKey?: string): void {
+    const { scene, timelineId } = this.#state;
+    const key = mergeKey && `${target.node}.${target.part ?? ''}.${mergeKey}`;
+    if (timelineId) {
+      this.clock.pause();
+      this.commit(`Record ${label.toLowerCase()}`, setKeys(scene, timelineId, target, this.clock.time, values, this.restOf(target)), key);
+    } else if (target.part === undefined) {
+      this.commit(label, withValues(scene, target.node, values), key);
+    }
+  }
+
+  partsOf(node: SceneNode): string[] {
+    const root = node.asset ? this.models.get(node.asset)?.root : undefined;
+    const names = new Set<string>();
+    root?.traverse((o) => { if (o !== root && o.name) names.add(o.name); });
+    return [...names];
+  }
+  clipsOf(node: SceneNode): string[] {
+    return node.asset ? this.models.get(node.asset)?.clips.map((c) => c.name) ?? [] : [];
+  }
 
   // Editing
 
@@ -197,11 +282,13 @@ export class EditorStore {
     this.models.clear();
     for (const [k, v] of files) this.files.set(k, v);
     for (const [k, v] of models) this.models.set(k, v);
+    this.clock.pause();
+    this.clock.seek(0);
     this.#history = new History(scene);
     this.#revision = revision;
     this.#savedScene = revision ? scene : null;
     this.#set({
-      projectId: id, scene, selection: null, undoLabel: null, redoLabel: null, notice: null,
+      projectId: id, scene, selection: null, part: null, timelineId: null, visitorView: false, undoLabel: null, redoLabel: null, notice: null,
       save: this.#storage ? 'saved' : 'off',
     });
     if (!revision) this.#scheduleSave();
@@ -248,10 +335,14 @@ export class EditorStore {
 
   #afterHistory(): void {
     const { scene, undoLabel, redoLabel } = this.#history;
-    const { selection } = this.#state;
+    const { selection, part, timelineId } = this.#state;
+    const selected = selection && scene.nodes.some((n) => n.id === selection) ? selection : null;
+    const open = timelineId && scene.timelines.some((t) => t.id === timelineId) ? timelineId : null;
+    if (!open) this.clock.pause();
     this.#set({
       scene, undoLabel, redoLabel,
-      selection: selection && scene.nodes.some((n) => n.id === selection) ? selection : null,
+      selection: selected, part: selected && open ? part : null, timelineId: open,
+      visitorView: open ? this.#state.visitorView : false,
     });
     this.#scheduleSave();
   }
@@ -260,6 +351,33 @@ export class EditorStore {
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
   }
+}
+
+/** Writes property values into the scene itself. */
+function withValues(scene: Scene, id: string, values: Values): Scene {
+  const vector = (group: string, old: readonly number[]) =>
+    (['x', 'y', 'z'] as const).map((axis, i) => (values[`${group}.${axis}` as Property] as number | undefined) ?? old[i]!) as [number, number, number];
+  if (id === CAMERA) {
+    const { camera } = scene;
+    return {
+      ...scene,
+      camera: {
+        position: vector('position', camera.position), target: vector('target', camera.target),
+        fov: (values.fov as number | undefined) ?? camera.fov,
+      },
+    };
+  }
+  const node = scene.nodes.find((n) => n.id === id)!;
+  return updateNode(scene, id, {
+    position: vector('position', node.position), rotation: vector('rotation', node.rotation), scale: vector('scale', node.scale),
+    ...(node.shape ? {
+      shape: {
+        ...node.shape,
+        color: (values.color as string | undefined) ?? node.shape.color,
+        opacity: (values.opacity as number | undefined) ?? node.shape.opacity,
+      },
+    } : {}),
+  });
 }
 
 export const round = (n: number): number => Math.round(n * 1000) / 1000 || 0;

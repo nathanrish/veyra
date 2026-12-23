@@ -6,6 +6,7 @@ import { Inspector } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
 import { Projects } from './Projects.tsx';
 import { SceneList } from './SceneList.tsx';
+import { TimelinePanel } from './TimelinePanel.tsx';
 
 const TOOLS: { tool: Tool; name: string; key: string }[] = [
   { tool: 'translate', name: 'Move', key: 'w' },
@@ -76,7 +77,11 @@ export function App({ store }: { store: EditorStore }) {
           {TOOLS.map(({ tool, name, key }) => (
             <button key={tool} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}>{name}</button>
           ))}
+          {state.timelineId && (
+            <button aria-pressed={state.visitorView} onClick={() => store.setVisitorView(!state.visitorView)}>Visitor's view</button>
+          )}
         </div>
+        {state.timelineId && <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
@@ -84,6 +89,7 @@ export function App({ store }: { store: EditorStore }) {
         )}
       </main>
       <Inspector {...{ store, state, viewport }} />
+      <TimelinePanel {...{ store, state }} />
       {open === 'projects' && <Projects store={store} onClose={() => setOpen(null)} />}
       {open === 'preview' && <Preview store={store} onClose={() => setOpen(null)} />}
     </div>
@@ -94,6 +100,7 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
   useEffect(() => {
     if (paused) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return; // A panel has already used this key.
       const target = e.target as HTMLElement;
       const typing = target.matches('input:not([type=checkbox]), select, textarea');
       const key = e.key.toLowerCase();
@@ -103,13 +110,14 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
         // A field being typed in has its own undo.
         if (key === 'z' && !typing) run(() => (e.shiftKey ? store.redo() : store.undo()));
         else if (key === 'y' && !typing) run(() => store.redo());
-        else if (key === 'd' && selection) run(() => store.duplicate(selection));
+        else if (key === 'd' && selection && !store.state.timelineId) run(() => store.duplicate(selection));
         return;
       }
       if (typing || e.altKey) return;
       const tool = TOOLS.find((t) => t.key === key);
       if (tool) run(() => store.setTool(tool.tool));
       else if ((key === 'delete' || key === 'backspace') && selection) run(() => store.remove(selection));
+      else if (key === ' ' && store.state.timelineId && !target.matches('button, input')) run(() => store.togglePlay());
       else if (key === 'f' && selection) run(() => viewport?.focus(selection));
       else if (key === 'escape') store.select(null);
     };
