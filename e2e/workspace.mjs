@@ -1,24 +1,12 @@
 // The studio around the 3D view, and how the picture in it is lit.
 import assert from 'node:assert/strict';
-import { accessible, button, mode, named, newProject, open, run, selection, shoot } from './harness.mjs';
+import { accessible, button, colours, light, mode, named, newProject, open, run, selection, shoot } from './harness.mjs';
 
 const scene = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
 const MODES = ['Shape', 'Look', 'Animate', 'Play'];
 const listed = (page, name) => page.locator('.list').getByRole('button', { name, exact: true });
 const state = (page, key) => page.evaluate((k) => window.veyraEditor.store.state[k], key);
 const add = (page, node) => page.evaluate((n) => { const { store } = window.veyraEditor; const id = store.add(n); store.select(null); return id; }, node);
-/** The colours of the page at some points, each from 0 to 255. */
-async function colours(page, points) {
-  await page.waitForTimeout(150);
-  const picture = (await page.screenshot()).toString('base64');
-  return page.evaluate(async ([data, at]) => {
-    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
-    const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d');
-    canvas.drawImage(image, 0, 0);
-    return at.map(({ x, y }) => [...canvas.getImageData(x, y, 1, 1).data].slice(0, 3));
-  }, [picture, points]);
-}
-const light = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const where = (page, id) => page.evaluate((id) => window.veyraEditor.viewport.pagePosition(id), id);
 /** An empty scene with one ball in the middle, lit by soft light alone. */
 async function ball(page, shape) {

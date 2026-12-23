@@ -69,8 +69,8 @@ Sculpting, curves, joining and cutting solids, skeletons, painted textures, film
 | ID | Proof | Criterion |
 | --- | --- | --- |
 | P6-10 | auto | A shape's surface can be set from rough to mirror-like, from plastic to metal, and made to glow. Six ready-made materials set all of these at once. |
-| P6-11 | later | Chosen faces can have a colour of their own. |
-| P6-12 | later | Lamps can be placed in a scene, next to sunlight and soft light. Metal has surroundings to reflect. |
+| P6-11 | auto | Chosen faces can have a colour of their own. They keep it while the shape is edited, when the shape's own colour changes, and when published. |
+| P6-12 | auto | Lamps can be placed in a scene, next to sunlight and soft light. A lamp lights what is near it, can be pressed in the 3D view, and can be carried by something that moves. A scene can have up to eight. They cast no shadows. Metal has surroundings to reflect. |
 
 ### Cameras and the journey
 
@@ -94,8 +94,8 @@ The criteria for making games in the studio are P4-15, P4-16, P4-19 and P4-20 in
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P6-22 | later | A test in a real browser goes the whole way: a box becomes a new shape, gets a material and an animation, is framed by three cameras in a journey, and is played as a game on a published page. |
-| P6-23 | later | Scenes from earlier phases open unchanged, and a visitor's first download stays within 250 KB. |
+| P6-22 | auto | A test in a real browser goes the whole way: a box becomes a new shape, gets a material and an animation, is framed by three cameras in a journey, and is played as a game on a published page. |
+| P6-23 | auto | Scenes from earlier phases open unchanged, and a visitor's first download stays within 250 KB. |
 | P6-24 | person | Rishinath goes from an empty scene to a playable one in under ten minutes. |
 
 ## Order of work

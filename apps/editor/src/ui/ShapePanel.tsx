@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { SceneNode } from '@veyra/core';
 import { cornersOf, meshOf, middleIn, partsIn, type Mode, type Operation, type Shaping, type Vec3 } from '../shaping.ts';
 import { round, type EditorStore } from '../store.ts';
-import { Field, NumberInput, VectorField } from './fields.tsx';
+import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
 
 const MODES: { mode: Mode; name: string; one: string }[] = [
   { mode: 'face', name: 'Faces', one: 'face' }, { mode: 'edge', name: 'Edges', one: 'edge' }, { mode: 'corner', name: 'Corners', one: 'corner' },
@@ -55,6 +55,12 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
         {operation('Fill holes in', 'Fill holes', 'fill', true)}
       </div>
       <p className="quiet">{faces ? 'Bevel and Round work on the edges of the chosen faces.' : chosen.length ? 'Extrude and Inset work on faces.' : 'Bevel and Round work on every edge while nothing is chosen.'}</p>
+
+      {faces && <>
+        <h2>Colour</h2>
+        <ColorField label={chosen.length > 1 ? 'These faces' : 'This face'} value={mesh.paint?.[Number(chosen[0])] ?? node.shape!.color} onDone={done} onChange={(color) => store.paintParts(color)} />
+        <button disabled={!chosen.some((f) => mesh.paint?.[Number(f)])} onClick={() => store.paintParts(null)}>Same as the whole shape</button>
+      </>}
 
       {middle && <>
         <h2>Move</h2>

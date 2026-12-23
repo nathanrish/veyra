@@ -1,5 +1,5 @@
 import {
-  addCamera, addCounter, addMovement, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
+  addCamera, addCounter, addMovement, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, paintFaces, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
   updateTimeline, type Counter, type Movement, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
@@ -180,6 +180,10 @@ export class EditorStore {
     const node = this.shaped!;
     this.change(node.id, `${label} ${this.nameOf(node.id)}`, { shape: { ...node.shape!, mesh } }, mergeKey);
   }
+  /** Gives the chosen faces a colour of their own, or with null the colour of the whole shape. */
+  paintParts(color: string | null): void {
+    this.setMesh(color ? 'Colour faces of' : 'Uncolour faces of', paintFaces(meshOf(this.shaped!), this.#state.shaping!.chosen.map(Number), color), color ? 'paint' : undefined);
+  }
   moveParts(label: string, move: (corner: Vec3) => Vec3, mergeKey?: string): void {
     const node = this.shaped;
     if (node && this.#state.shaping!.chosen.length) this.setMesh(label, moved(meshOf(node), node.scale, this.#state.shaping!, move), mergeKey);
@@ -354,7 +358,14 @@ export class EditorStore {
     this.#afterHistory();
   }
 
-  add(node: NewNode): string {
+  /** Whether one more lamp fits. Says so if not. */
+  #lampFits(): boolean {
+    const fits = this.#state.scene.nodes.filter((n) => n.light?.type === 'lamp').length < MOST_LAMPS;
+    if (!fits) this.notify(`A scene can have up to ${MOST_LAMPS} lamps.`);
+    return fits;
+  }
+  add(node: NewNode): string | null {
+    if (node.light?.type === 'lamp' && !this.#lampFits()) return null;
     const { scene, id } = addNode(this.#state.scene, node);
     this.commit(`Add ${node.name ?? 'object'}`, scene);
     this.select(id);
@@ -365,6 +376,7 @@ export class EditorStore {
   }
   remove(id: string): void { this.commit(`Delete ${this.nameOf(id)}`, removeNode(this.#state.scene, id)); }
   duplicate(id: string): void {
+    if (this.#state.scene.nodes.find((n) => n.id === id)?.light?.type === 'lamp' && !this.#lampFits()) return;
     const { scene, id: copy } = duplicateNode(this.#state.scene, id);
     this.commit(`Duplicate ${this.nameOf(id)}`, scene);
     this.select(copy);

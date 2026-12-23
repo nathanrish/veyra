@@ -5,7 +5,11 @@
 
 type Vec3 = [number, number, number];
 /** Each face lists its corners anticlockwise as seen from outside. */
-export interface Mesh { corners: Vec3[]; faces: number[][] }
+export interface Mesh {
+  corners: Vec3[]; faces: number[][];
+  /** The faces with a colour of their own. The others, marked null, have the colour of the whole shape. */
+  paint?: (string | null)[];
+}
 /** An edge by its two corners, the smaller number first, such as "3-7". */
 export type Edge = string;
 
@@ -59,7 +63,8 @@ export function rimOf(mesh: Mesh): Edge[] {
 }
 
 /** What is wrong with how the faces are joined, or null. Two faces meet at an edge, and go along it in opposite directions. */
-export function faultOf({ corners, faces }: Mesh): string | null {
+export function faultOf({ corners, faces, paint }: Mesh): string | null {
+  if (paint && paint.length !== faces.length) return 'its colours do not match its faces';
   const seen = new Set<string>();
   for (const [f, ring] of faces.entries()) {
     if (ring.length < 3) return `face ${f + 1} has fewer than three sides`;
@@ -128,7 +133,16 @@ function renumber(mesh: Mesh): { mesh: Mesh; now: Map<number, number> } {
     if (!now.has(c)) { now.set(c, corners.length); corners.push(mesh.corners[c]!.map((v) => Math.round(v * 1e5) / 1e5 || 0) as Vec3); }
     return now.get(c)!;
   }));
-  return { mesh: { corners, faces }, now };
+  return { mesh: painted({ corners, faces }, mesh.paint), now };
+}
+/** One entry for each face, or none at all when no face has a colour of its own. */
+function painted({ corners, faces }: Mesh, paint: Mesh['paint']): Mesh {
+  return paint?.some((c, f) => c && f < faces.length) ? { corners, faces, paint: faces.map((_, f) => paint[f] ?? null) } : { corners, faces };
+}
+/** Gives faces a colour of their own, or takes it away again. */
+export function paintFaces(mesh: Mesh, chosen: readonly number[], color: string | null): Mesh {
+  const picked = new Set(chosen);
+  return painted(mesh, mesh.faces.map((_, f) => (picked.has(f) ? color : mesh.paint?.[f] ?? null)));
 }
 const tidy = (mesh: Mesh): Mesh => renumber(mesh).mesh;
 
@@ -168,6 +182,7 @@ export function extrude(mesh: Mesh, chosen: readonly number[], distance: number)
   const left = sides(mesh);
   const corners = [...mesh.corners];
   const faces = mesh.faces.map((ring) => [...ring]);
+  const paint = mesh.paint && [...mesh.paint]; // New faces look like the ones they come from.
   const place = new Map<string, number>(); // The new corner of a face, by "face:corner".
 
   // Around each corner, chosen faces that share an edge share one new corner. Others part from each other.
@@ -199,9 +214,10 @@ export function extrude(mesh: Mesh, chosen: readonly number[], distance: number)
       const other = left.get(`${b}>${a}`);
       if (other !== undefined && picked.has(other)) continue;
       faces.push([a, b, place.get(`${face}:${b}`)!, place.get(`${face}:${a}`)!]);
+      paint?.push(paint[face]!);
     }
   }
-  return { mesh: finish(mesh, { corners, faces }).mesh, faces: [...picked] };
+  return { mesh: finish(mesh, { corners, faces, paint }).mesh, faces: [...picked] };
 }
 
 /** Where the corners of a face go when its sides move inwards. A side set to zero stays. */
@@ -246,6 +262,7 @@ export function inset(mesh: Mesh, chosen: readonly number[], amount: number): Ma
   if (!chosen.length) throw new ShapeError('Choose a face first.');
   const corners = [...mesh.corners];
   const faces = [...mesh.faces];
+  const paint = mesh.paint && [...mesh.paint];
   for (const face of new Set(chosen)) {
     const ring = ringOf(mesh, face), normal = normalOf(mesh, face);
     const fits = (by: number) => {
@@ -259,9 +276,9 @@ export function inset(mesh: Mesh, chosen: readonly number[], amount: number): Ma
     corners.push(...shrink(ring, normal, largest(amount, fits)));
     const old = mesh.faces[face]!;
     faces[face] = old.map((_, i) => start + i);
-    old.forEach((c, i) => { const j = (i + 1) % old.length; faces.push([c, old[j]!, start + j, start + i]); });
+    old.forEach((c, i) => { const j = (i + 1) % old.length; faces.push([c, old[j]!, start + j, start + i]); paint?.push(paint[face]!); });
   }
-  return { mesh: finish(mesh, { corners, faces }).mesh, faces: [...new Set(chosen)] };
+  return { mesh: finish(mesh, { corners, faces, paint }).mesh, faces: [...new Set(chosen)] };
 }
 
 /** Cuts edges off at a width, measured along the faces beside them, or rounds them. */
@@ -339,6 +356,7 @@ function cut(mesh: Mesh, edges: ReadonlySet<Edge>, wanted: number): { mesh: Mesh
   const ringFrom = (names: string[]) => names.filter((n, i) => n !== names[(i + names.length - 1) % names.length]).map(number);
 
   const faces = parts.map((names) => ringFrom(names.flat()));
+  const paint = mesh.paint && [...mesh.paint];
   const next: [number, number][] = [];
   const strips: number[] = [];
   for (const edge of edges) {
@@ -350,6 +368,7 @@ function cut(mesh: Mesh, edges: ReadonlySet<Edge>, wanted: number): { mesh: Mesh
     next.push([number(piece(f, a, -1)), number(piece(f, b, 0))], [number(piece(g, b, -1)), number(piece(g, a, 0))]);
     strips.push(faces.length);
     faces.push(strip);
+    paint?.push(paint[f]!);
   }
   // What is left open where cut edges meet.
   for (const v of touched) {
@@ -363,10 +382,11 @@ function cut(mesh: Mesh, edges: ReadonlySet<Edge>, wanted: number): { mesh: Mesh
     for (const cap of loopsOf(ringFrom(around).reverse())) {
       next.push(...pairs(cap));
       faces.push(cap);
+      paint?.push(paint[begin]!);
     }
   }
 
-  const { mesh: done, now } = finish(mesh, { corners, faces });
+  const { mesh: done, now } = finish(mesh, { corners, faces, paint });
   const stillThere = new Set(edgesOf(done));
   const rest = next.map(([a, b]) => edgeOf(now.get(a)!, now.get(b)!)).filter((e) => stillThere.has(e));
   return { mesh: done, strips, edges: [...new Set(rest)] };
@@ -401,7 +421,7 @@ export function deleteFaces(mesh: Mesh, chosen: readonly number[]): Made {
   if (!gone.size) throw new ShapeError('Choose a face first.');
   const faces = mesh.faces.filter((_, f) => !gone.has(f));
   if (!faces.length) throw new ShapeError('A shape needs at least one face. Delete the whole object instead.');
-  return { mesh: tidy({ ...mesh, faces }), faces: [] };
+  return { mesh: tidy({ ...mesh, faces, paint: mesh.paint?.filter((_, f) => !gone.has(f)) }), faces: [] };
 }
 
 /** Closes the holes that the chosen edges or corners lie on, or every hole when nothing is chosen. */

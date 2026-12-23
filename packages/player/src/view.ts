@@ -1,6 +1,6 @@
 import {
   AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight,
-  Mesh, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
+  Mesh, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, PropertyBinding, Raycaster,
   Scene as ThreeScene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
   type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
 } from 'three';
@@ -335,10 +335,28 @@ export class SceneView {
 /** A shape, or an empty group for its model or its contents. */
 export function createObject(node: SceneNode): Object3D {
   const object = node.shape
-    ? withShadows(new Mesh(node.shape.mesh ? geometryOf(node.shape.mesh) : SHAPES[node.shape.type](), new MeshStandardMaterial()))
+    ? withShadows(new Mesh(node.shape.mesh ? geometryOf(node.shape.mesh) : SHAPES[node.shape.type](), node.shape.mesh?.paint ? paintedMaterial() : new MeshStandardMaterial()))
     : new Group();
   object.userData.veyraId = node.id;
   return object;
+}
+
+/**
+ * A material for shapes with coloured faces. A face's own colour takes the place of the shape's, which
+ * three.js cannot do by itself: its vertex colours are mixed into the shape's colour instead.
+ */
+function paintedMaterial(): MeshStandardMaterial {
+  const material = new MeshStandardMaterial();
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.paintGlow = { get value() { return material.emissiveIntensity; } };
+    shader.vertexShader = `attribute vec4 paint; varying vec4 vPaint;\n${shader.vertexShader}`
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPaint = paint;');
+    shader.fragmentShader = `uniform float paintGlow; varying vec4 vPaint;\n${shader.fragmentShader}`
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vPaint.rgb, step(.5, vPaint.a));')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance = mix(totalEmissiveRadiance, vPaint.rgb * paintGlow, step(.5, vPaint.a));');
+  };
+  material.customProgramCacheKey = () => 'painted';
+  return material;
 }
 
 export function placeObject(object: Object3D, node: SceneNode): void {
@@ -386,6 +404,8 @@ const SHAPES: Record<NonNullable<SceneNode['shape']>['type'], () => BufferGeomet
 
 function createLight(light: NonNullable<SceneNode['light']>): Object3D {
   if (light.type === 'ambient') return new Group(); // Drawn as the scene's surroundings.
+  // Without shadows, which would take six more pictures of the scene for every lamp.
+  if (light.type === 'lamp') return new PointLight(light.color, light.intensity);
   const sun = new DirectionalLight(light.color, light.intensity);
   castFrom(sun, 2048, 4);
   return sun;

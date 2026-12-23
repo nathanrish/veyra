@@ -38,6 +38,8 @@ export class Viewport {
   #shape: ShapeView;
   /** Shows where the scene's cameras stand. */
   #markers = new Map<string, Object3D>();
+  /** Shows where the scene's lamps hang, because light itself cannot be seen or pressed. */
+  #lamps = new Map<string, Mesh>();
   #tracks: { track: Track; set: Setter }[] = [];
   /** The version of the animation that #tracks belongs to. */
   #bound: readonly Track[] | null = null;
@@ -85,6 +87,8 @@ export class Viewport {
       store.subscribe(() => this.#sync(store.state)),
       store.clock.subscribe(() => { this.#pose(); this.#redraw(); }),
     ];
+    this.#syncMarkers();
+    this.#syncLamps();
     this.#sync(state);
     this.#orbit.update();
     this.#redraw();
@@ -154,7 +158,7 @@ export class Viewport {
     this.#grid.geometry.dispose();
     this.#grid.material.dispose();
     this.#outline?.dispose();
-    for (const marker of this.#markers.values()) freeMarker(marker);
+    for (const marker of [...this.#markers.values(), ...this.#lamps.values()]) freeMarker(marker);
     this.#shape.dispose();
     this.#view.dispose();
   }
@@ -166,6 +170,7 @@ export class Viewport {
     if (state.scene !== before.scene) this.#bound = null; // Objects may have been rebuilt.
     if (state.scene !== before.scene || state.timelineId !== before.timelineId) this.#pose();
     if (state.scene.cameras !== before.scene.cameras) this.#syncMarkers();
+    if (state.scene.nodes !== before.scene.nodes) this.#syncLamps();
     // Stepping out of a camera leaves the free view where it stood, ready to be adjusted from there.
     if (before.through && before.through !== CAMERA && !state.through) {
       this.#camera.position.copy(this.#view.camera.position);
@@ -242,8 +247,28 @@ export class Viewport {
     }
   }
 
+  #syncLamps(): void {
+    const lamps = this.#shown.scene.nodes.filter((n) => n.light?.type === 'lamp');
+    for (const [id, bulb] of this.#lamps) {
+      if (lamps.some((n) => n.id === id)) continue;
+      bulb.removeFromParent();
+      freeMarker(bulb);
+      this.#lamps.delete(id);
+    }
+    for (const { id, light } of lamps) {
+      let bulb = this.#lamps.get(id);
+      if (!bulb) {
+        bulb = createBulb(id);
+        this.#lamps.set(id, bulb);
+        this.#helpers.add(bulb);
+      }
+      (bulb.material as MeshBasicMaterial).color.set(light!.color);
+    }
+  }
+
   /** Stands every marker where its camera is. What a camera looks at may have moved, so this follows each drawing. */
   #placeMarkers(): void {
+    for (const [id, bulb] of this.#lamps) this.#view.object(id).getWorldPosition(bulb.position);
     let changed = false;
     for (const [id, marker] of this.#markers) {
       const { position, target } = this.#view.poseOf(id);
@@ -302,7 +327,10 @@ export class Viewport {
       if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
       const thing = this.#view.reach(e.clientX, e.clientY, this.#camera);
       const marker = this.#shown.timelineId ? null : this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#markers.values()]);
-      if (marker && marker.distance < (thing?.distance ?? Infinity)) {
+      const bulb = this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#lamps.values()]);
+      if (bulb && bulb.distance < Math.min(thing?.distance ?? Infinity, marker?.distance ?? Infinity)) {
+        this.store.select(bulb.chain.find((o) => o.userData.lamp)!.userData.lamp as string);
+      } else if (marker && marker.distance < (thing?.distance ?? Infinity)) {
         this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
       } else this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
@@ -387,6 +415,14 @@ function createMarker(id: string): Object3D {
     new Mesh(new SphereGeometry(0.4), new MeshBasicMaterial({ visible: false })), // Never drawn: something big enough to tap.
   );
   return marker;
+}
+
+/** A lit bulb, with something bigger around it to tap that is never drawn. */
+function createBulb(id: string): Mesh {
+  const bulb = new Mesh(new SphereGeometry(0.09, 16, 12), new MeshBasicMaterial({ toneMapped: false }));
+  bulb.userData.lamp = id;
+  bulb.add(new Mesh(new SphereGeometry(0.28), new MeshBasicMaterial({ visible: false })));
+  return bulb;
 }
 
 function freeMarker(marker: Object3D): void {

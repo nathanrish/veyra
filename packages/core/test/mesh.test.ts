@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bevel, deleteFaces, edgesOf, extrude, faultOf, fillHoles, inset, inSize, meshFor, moveCorners, normalOf, rimOf, ShapeError, volumeOf, type Mesh,
+  bevel, deleteFaces, edgesOf, extrude, faultOf, fillHoles, inset, inSize, meshFor, moveCorners, normalOf, paintFaces, rimOf, ShapeError, volumeOf, type Mesh,
 } from '../src/index.ts';
 
 const box = () => meshFor('box');
@@ -9,6 +9,25 @@ const sound = (mesh: Mesh) => { expect(faultOf(mesh)).toBeNull(); expect(rimOf(m
 const random = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 describe('shapes', () => {
+  it('P6-11 a coloured face keeps its colour through every operation, and what grows from it has it too', () => {
+    const RED = '#ff0000', red = (m: Mesh) => (m.paint ?? []).flatMap((c, f) => (c === RED ? [f] : []));
+    const top = paintFaces(box(), [TOP], RED);
+    expect(red(top)).toEqual([TOP]);
+    expect(red(extrude(top, [TOP], 0.5).mesh)).toEqual([TOP, 6, 7, 8, 9]);
+    expect(red(inset(top, [TOP], 0.2).mesh)).toEqual([TOP, 6, 7, 8, 9]);
+    expect(red(extrude(top, [FRONT], 0.5).mesh)).toEqual([TOP]);
+    expect(red(deleteFaces(top, [FRONT]).mesh)).toEqual([TOP - 1]);
+    expect(red(fillHoles(deleteFaces(top, [FRONT]).mesh, new Set()).mesh)).toEqual([TOP - 1]);
+    for (const round of [false, true]) {
+      const { mesh } = bevel(top, edgesOf(top), 0.1, round);
+      sound(mesh);
+      expect(mesh.paint).toHaveLength(mesh.faces.length);
+      expect(normalOf(mesh, red(mesh)[0]!)).toEqual([0, 1, 0]);
+    }
+    expect(red(inSize(top, [2, 1, 1], (m) => extrude(m, [TOP], 1)).mesh)).toHaveLength(5);
+    expect(paintFaces(top, [TOP], null)).toEqual(box());
+    expect(faultOf({ ...top, paint: [RED] })).toMatch(/colours/);
+  });
   it('P6-07 every plain shape is closed and the right way out', () => {
     for (const type of ['box', 'sphere', 'cylinder'] as const) sound(meshFor(type));
     expect(volumeOf(box())).toBeCloseTo(1);

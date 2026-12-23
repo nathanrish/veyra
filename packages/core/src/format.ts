@@ -9,6 +9,8 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+/** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
+export const MOST_LAMPS = 8;
 
 const id = z.string().check(z.regex(/^[A-Za-z0-9_-]{1,64}$/, 'use letters, digits, _ or -'));
 const finite = z.number();
@@ -40,11 +42,13 @@ const shape = z.strictObject({
   mesh: z.optional(z.strictObject({
     corners: z.array(vec3).check(z.maxLength(MOST_FACES * 4)),
     faces: z.array(z.array(z.int().check(z.gte(0))).check(z.minLength(3), z.maxLength(MOST_SIDES))).check(z.minLength(1), z.maxLength(MOST_FACES)),
+    paint: z.optional(z.array(z.nullable(color)).check(z.maxLength(MOST_FACES))),
   })),
 });
 
 const light = z.strictObject({
-  type: z.enum(['ambient', 'sun']),
+  /** All around, from far away in one direction, or from one place. */
+  type: z.enum(['ambient', 'sun', 'lamp']),
   color: z._default(color, '#ffffff'),
   /** Ambient only: light arriving from below. */
   ground: z.optional(color),
@@ -292,6 +296,7 @@ function findBrokenReferences(scene: Scene): string[] {
     if ('counter' in next && !counters.has(next.counter)) problems.push(`${where}: missing counter "${next.counter}"`);
   });
 
+  if (scene.nodes.filter((n) => n.light?.type === 'lamp').length > MOST_LAMPS) problems.push(`it has more than ${MOST_LAMPS} lamps`);
   for (const n of scene.nodes) {
     if (n.id === CAMERA) problems.push(`node id "${CAMERA}" is reserved`);
     if ([n.asset, n.shape, n.light].filter(Boolean).length > 1) {

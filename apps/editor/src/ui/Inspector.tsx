@@ -100,7 +100,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
         ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
         : 'Press a movement above, or start a new animation below to record your own.'}</p>}
       {mode === 'shape' && <>
-        {!light && (
+        {(!light || light.type === 'lamp') && (
           <Field label="Inside">
             {(id) => (
               <select id={id} value={node.parent ?? ''} onChange={(e) => {

@@ -223,7 +223,7 @@ await run({
     await page.keyboard.up('ArrowUp');
     await close();
   },
-  async 'P4-19 a page without physics leaves it out, and stays small'() {
+  async 'P4-19 P6-23 a page without physics leaves it out, and stays small'() {
     const { page, close } = await open();
     await newProject(page);
     const files = await download(page);
@@ -239,7 +239,7 @@ await run({
     assert.ok(sent.length > 3 && size < 250 * 1024, `${sent.length} files, ${size} bytes`);
     await site.close();
   },
-  async 'P4-20 a project from before games opens unchanged'() {
+  async 'P4-20 P6-23 a project from before games opens unchanged'() {
     const { page, close } = await open();
     const [old, robot] = await Promise.all([readFile('e2e/old-project.json', 'utf8'), readFile('apps/demo/public/assets/robot.glb')]);
     const buffer = Buffer.from(zipSync({ 'scene.json': strToU8(old), 'assets/robot.glb': robot }));

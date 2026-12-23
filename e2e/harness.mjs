@@ -114,3 +114,15 @@ export async function run(tests) {
 }
 /** An object in the scene list. */
 export const listed = (page, name) => page.locator('.tree .item > button:first-child').getByText(name, { exact: true });
+/** The colours of the page at some points, each from 0 to 255. */
+export async function colours(page, points) {
+  await page.waitForTimeout(150);
+  const picture = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ([data, at]) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    canvas.drawImage(image, 0, 0);
+    return at.map(({ x, y }) => [...canvas.getImageData(x, y, 1, 1).data].slice(0, 3));
+  }, [picture, points]);
+}
+export const light = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;

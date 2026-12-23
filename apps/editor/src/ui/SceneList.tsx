@@ -54,4 +54,4 @@ function Branch({ parent, store, state }: { parent: string | null; store: Editor
   );
 }
 
-const iconOf = (node: SceneNode): IconName => (node.asset ? 'box' : node.light ? 'light' : node.shape?.type ?? 'group');
+const iconOf = (node: SceneNode): IconName => (node.asset ? 'box' : node.light ? (node.light.type === 'lamp' ? 'lamp' : 'light') : node.shape?.type ?? 'group');

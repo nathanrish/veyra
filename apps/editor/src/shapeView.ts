@@ -5,7 +5,7 @@ import {
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { edgesOf, endsOf, normalOf, type Mesh } from '@veyra/core';
+import { edgeOf, edgesOf, endsOf, normalOf, type Mesh } from '@veyra/core';
 import { geometryOf } from '@veyra/player/geometry';
 import { middleIn, moved, partsIn, type Shaping, type Vec3 } from './shaping.ts';
 
@@ -134,11 +134,17 @@ export class ShapeView {
       new BufferGeometry().setAttribute('position', new Float32BufferAttribute(lines(edgesOf(mesh)), 3)), new LineBasicMaterial({ color: EDGES })));
     if (mode === 'corner') this.#overlay.add(points(partsIn(mesh, 'corner').map(Number), EDGES, 7 * devicePixelRatio));
     if (chosen.length && mode === 'corner') this.#overlay.add(points(chosen.map(Number), CHOSEN, 12 * devicePixelRatio));
-    if (chosen.length && mode === 'edge') {
-      this.#overlay.add(new LineSegments2(new LineSegmentsGeometry().setPositions(lines([...chosen])), new LineMaterial({ color: CHOSEN, linewidth: 5 })));
+    if (chosen.length && mode !== 'corner') {
+      const around = mode === 'edge' ? [...chosen] : [...new Set(chosen.flatMap((f) => {
+        const ring = mesh.faces[Number(f)]!;
+        return ring.map((c, i) => edgeOf(c, ring[(i + 1) % ring.length]!));
+      }))];
+      this.#overlay.add(new LineSegments2(new LineSegmentsGeometry().setPositions(lines(around)), new LineMaterial({ color: CHOSEN, linewidth: mode === 'edge' ? 5 : 3 })));
     }
-    if (chosen.length && mode === 'face') {
-      const faces = chosen.map((f) => mesh.faces[Number(f)]!);
+    // A face with a colour of its own only gets the outline, so the colour can be judged while it is being picked.
+    const plain = mode === 'face' ? chosen.filter((f) => !mesh.paint?.[Number(f)]) : [];
+    if (plain.length) {
+      const faces = plain.map((f) => mesh.faces[Number(f)]!);
       const cover = new Drawn(geometryOf({ corners: mesh.corners.map((_, c) => at(c) as Vec3), faces }),
         new MeshBasicMaterial({ color: CHOSEN, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
       this.#overlay.add(cover);
