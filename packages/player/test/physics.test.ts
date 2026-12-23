@@ -24,7 +24,7 @@ function world(nodes: object[], extra: object = {}, dress?: (stage: Stage) => vo
     object: (id) => objects.get(id)!, camera: { position: new Vector3(0, 3, 8) }, target: new Vector3(), moveShadows() {},
   };
   dress?.(stage);
-  const physics = new Physics(scene, stage);
+  let physics = new Physics(scene, stage);
   const touched: string[] = [];
   let falls = 0;
   const go = (seconds: number, controls = STILL, each?: () => void) => {
@@ -37,7 +37,8 @@ function world(nodes: object[], extra: object = {}, dress?: (stage: Stage) => vo
     }
   };
   const at = (id = 'hero') => objects.get(id)!.getWorldPosition(new Vector3());
-  return { physics, stage, objects, go, at, touched, get falls() { return falls; } };
+  const replace = () => { physics = new Physics(scene, stage, physics); };
+  return { get physics() { return physics; }, replace, stage, objects, go, at, touched, get falls() { return falls; } };
 }
 const touch = (node: string) => ({ when: { event: 'touch', node }, do: [{ action: 'hide', node }] });
 
@@ -180,6 +181,23 @@ describe('the player', () => {
     fixed.go(3, AHEAD);
     expect(fixed.stage.camera.position.toArray()).toEqual([0, 3, 8]);
   });
+  it('P5-03 carries on where it was when the scene is changed during play', () => {
+    const w = world([floor, hero], {});
+    w.go(1, { ...AHEAD, right: 1 });
+    const before = w.at();
+    const camera = w.stage.camera.position.clone();
+    w.replace();
+    w.go(STEP);
+    expect(w.at().distanceTo(before)).toBeLessThan(0.1);
+    expect(w.stage.camera.position.distanceTo(camera)).toBeLessThan(0.2);
+    const size = w.at().y;
+    w.go(0.5);
+    expect(w.at().y).toBeCloseTo(size, 2);
+    w.go(6, AHEAD); // Off the edge, and back to where the game began.
+    expect(w.falls).toBe(1);
+    w.go(0.1);
+    expect(Math.abs(w.at().x)).toBeLessThan(0.1);
+  });
   it('works when the player and other things are inside groups that are moved, turned and scaled', () => {
     const w = world([
       floor, { id: 'group', position: [3, 0, 0], rotation: [0, 90, 0], scale: [2, 2, 2] },
@@ -211,6 +229,21 @@ describe('things', () => {
     const wall = w.objects.get('wall')!;
     w.go(2, STILL, () => { wall.position.z -= 2 * STEP; });
     expect(w.at().z).toBeLessThan(-1.2);
+  });
+  it('P4-05 what rests on something falls when it is hidden, however long it has rested', () => {
+    const w = world([floor, { id: 'table', position: [0, 1, 0], shape: { type: 'box' }, body: 'solid' }, { id: 'ball', position: [0, 2, 0], shape: { type: 'sphere' }, body: 'falling' }], { player: undefined });
+    w.go(5);
+    expect(w.physics.active).toBe(false);
+    w.objects.get('table')!.visible = false;
+    expect(w.physics.active).toBe(true); // Or nobody would take the next step.
+    w.go(2);
+    expect(w.at('ball').y).toBeCloseTo(0.5, 1);
+  });
+  it('P4-05 what falls out of the world stops costing anything', () => {
+    const w = world([{ id: 'edge', position: [5, 0, 0], shape: { type: 'box' }, body: 'solid' }, { id: 'ball', shape: { type: 'sphere' }, body: 'falling' }], { player: undefined });
+    w.go(3);
+    expect(w.at('ball').y).toBeLessThan(-8);
+    expect(w.physics.active).toBe(false);
   });
   it('odd shapes and empty groups do not break anything', () => {
     const w = world([floor, hero,

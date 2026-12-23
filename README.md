@@ -1,6 +1,11 @@
 # Veyra
 
-An open-source, browser-based tool for turning a 3D model into an animated, interactive web page. It has no server: projects stay in the author's browser, and a project file is a plain zip.
+An open-source tool for making animated, interactive 3D in the browser. It has two parts:
+
+- **Playground** (`/`): six ready-made scenes that anyone can change and play with. No account.
+- **Studio** (`/studio/`): import models, build and light scenes, animate them on a timeline, and publish them as web pages. On the live site it opens for people who sign in with GitHub and are approved.
+
+Projects stay in their author's browser, and a project file is a plain zip. The server only knows who may open the studio.
 
 | Phase | What it adds | State |
 | --- | --- | --- |
@@ -8,7 +13,8 @@ An open-source, browser-based tool for turning a 3D model into an animated, inte
 | 1 | Scene editor: import, place, light, undo, autosave, project files | Done |
 | 2 | Timeline and interactions in the editor | Done, apart from trying it with a newcomer |
 | 3 | Publishing a site folder and to GitHub Pages, and scroll reactions | Done, apart from trying it with real people and a real repository |
-| 4 | Game layer: physics, movement, win conditions | Next |
+| 4 | Game layer: physics, movement, win conditions | The engine is done. Making games in the studio is next |
+| 5 | Open playground, and sign-in with approval for the studio | Done, apart from trying it with real people |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -18,18 +24,20 @@ Needs Node 22, from 22.18 on.
 
 ```sh
 npm install
-npm run dev        # the editor; open the address it prints
+npm run dev        # the playground; open the address it prints
+npm run dev:studio # the studio, without sign-in
 npm run dev:demo   # the player demo and speed test
 npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
-npm run build      # static sites in apps/editor/dist and apps/demo/dist
+npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist
+npm run pictures   # takes the playground's scene pictures again, after a build
 npm run size       # fails if the player passes 250 KB compressed
 npm run spec       # fails if an acceptance criterion has no test
 npm run e2e        # drives both built apps in Chrome; set CHROME to its path if needed
 npm run verify     # all of the above, which every merge must pass
 ```
 
-Every push is verified on GitHub. Vercel builds each branch, and `main` is the live editor. Push finished work to `staging`, not to `main`: when every test passes there, GitHub moves `main` to it. `vercel.json` holds the build steps and the site's security headers, and the browser tests run with those same headers.
+Every push is verified on GitHub. Vercel builds each branch, and `main` is the live site. Push finished work to `staging`, not to `main`: when every test passes there, GitHub moves `main` to it. `vercel.json` holds the build steps and the site's security headers, and the browser tests run with those same headers.
 
 ## Layout
 
@@ -37,10 +45,24 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | --- | --- | --- |
 | `packages/core` | Scene format, validation, edits, undo, keyframe playback. No 3D code | zod |
 | `packages/player` | Drawing (`view.ts`), model loading and reactions | core, three.js |
-| `apps/editor` | The editor: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, React |
+| `apps/playground` | The playground, login and admin pages. `scenes.ts` holds the ready-made scenes | core, player, React |
+| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, React |
+| `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 
 The scene format is defined in `packages/core/src/format.ts`. The editor and the player draw through the same `SceneView`, so the editor shows what visitors get. The player must never import from the editor.
+
+## Run your own copy
+
+The playground needs nothing. For sign-in, set these on the server. Without them the login page says that sign-in is not set up.
+
+| Variable | Value |
+| --- | --- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From a GitHub OAuth app whose callback address is `https://<your site>/api/auth/callback` |
+| `DATABASE_URL` | Any Postgres. The one table is made on first use |
+| `ADMIN_GITHUB_ID` | The number of the GitHub account that approves people, from `https://api.github.com/users/<name>` |
+
+Changing the client secret signs everyone out. The live site uses Supabase's free plan, and `vercel.json` asks the database a question every 4 hours so that it is not paused.
 
 ## Editor shortcuts
 
@@ -48,9 +70,9 @@ The scene format is defined in `packages/core/src/format.ts`. The editor and the
 
 ## Known limits
 
-- Models must be self-contained `.glb` files under 25 MB. Draco and KTX2 compression are not supported; meshopt is.
+- Models must be self-contained `.glb` files under 10 MB and 500,000 triangles, and 40 MB together in a project. Draco and KTX2 compression are not supported; meshopt is.
 - An open animation records every change to placement, colour and camera. Choose Done to edit the scene itself.
 - Colour and opacity can be changed and animated on basic shapes, not on models.
-- Audio and physics are not built.
+- The studio cannot edit a game's rules yet, and there is no sound.
 
 MIT licensed. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included.

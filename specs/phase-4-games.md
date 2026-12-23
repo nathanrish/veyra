@@ -1,6 +1,6 @@
 # Phase 4: a first game layer
 
-**Paused on 23 December 2026**, when the playground came first. The player runs games and is tested. Criteria marked `later` cover editing and publishing them, and are not built.
+The player runs games and is tested. Criteria marked `later` cover making and publishing them, which comes after the playground (phase 5).
 
 ## Purpose
 

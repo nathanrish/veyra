@@ -1,0 +1,23 @@
+// @ts-check
+import { rootCertificates } from 'node:tls';
+import postgres from 'postgres';
+import { Access } from './access.js';
+import { People } from './people.js';
+import { SUPABASE_CA } from './supabaseCa.js';
+
+/** The live site's settings. Whatever is missing turns sign-in off and leaves the playground alone. */
+const { DATABASE_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ADMIN_GITHUB_ID } = process.env;
+
+/** Any Postgres will do. Nothing connects before the first question. @param {string} url */
+const connect = (url) => postgres(url, {
+  max: 2, idle_timeout: 20, connect_timeout: 10,
+  prepare: false, // A shared pooler may answer each question from another connection.
+  ssl: { ca: [...rootCertificates, SUPABASE_CA] },
+  onnotice: () => {}, // "The table already exists" is no news.
+});
+
+export const access = new Access({
+  people: DATABASE_URL ? new People(connect(DATABASE_URL)) : null,
+  clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_CLIENT_SECRET,
+  adminId: ADMIN_GITHUB_ID ? Number(ADMIN_GITHUB_ID) : undefined,
+});

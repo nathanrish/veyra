@@ -87,7 +87,7 @@ await run({
     await close();
   },
   async 'P4-09 on a phone, a stick and a jump button work at the same time'() {
-    const { page, close, start, score } = await play(GAME, { viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const { page, close, start } = await play(GAME, { viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await page.getByText('Move with the stick').waitFor();
     await start.tap();
     const middle = async (selector) => { const b = await page.locator(selector).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
@@ -102,7 +102,7 @@ await run({
     await shoot(page, 'game-phone');
     assert.ok(await page.locator('.veyra-jump.veyra-held').count(), 'both are held');
     await fingers('touchEnd', up);
-    await score('Coins 1');
+    await page.locator('.veyra-score').getByText(/^Coins [1-3]$/).waitFor({ timeout: 8000 }); // The next may follow at once.
     await fingers('touchEnd');
     await close();
   },

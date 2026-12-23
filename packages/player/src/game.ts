@@ -105,9 +105,11 @@ export class GameScreen {
   end({ result, message }: { result: 'win' | 'lose'; message: string }): Promise<void> {
     const asked = this.#ask(result === 'win' ? 'You won' : 'You lost', message, 'Play again');
     // Someone still holding Space should not start again by accident.
-    setTimeout(() => this.focus(), 500);
+    setTimeout(() => { if (!this.#dialog.hidden) this.focus(); }, 500);
     return asked;
   }
+
+  close(): void { this.#dialog.hidden = true; }
 
   setPlaying(playing: boolean): void {
     this.#playing = playing;

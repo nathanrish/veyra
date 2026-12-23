@@ -14,7 +14,7 @@ export const isGame = (scene: Scene): boolean => scene.player !== undefined
 export const usesPhysics = (scene: Scene): boolean => scene.player !== undefined || scene.nodes.some((n) => n.body === 'falling');
 
 export class GameRules {
-  readonly #scene: Scene;
+  #scene: Scene;
   readonly #react: (interaction: Interaction) => void;
   #values = new Map<string, number>();
   #time = 0;
@@ -33,6 +33,9 @@ export class GameRules {
     this.#time = 0;
     this.ending = null;
   }
+
+  /** Carries on with another version of the same rules. */
+  replace(scene: Scene): void { this.#scene = scene; }
 
   value(counter: string): number { return this.#values.get(counter) ?? 0; }
 

@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Access, PASS_LASTS } from '../access.js';
+import { People, type Sql } from '../people.js';
+import { FakeSignIn } from './fakeGitHub.js';
+
+const SITE = 'https://veyra.test';
+const ADMIN = 99;
+const db = new PGlite(); // A real Postgres, in memory.
+let github: FakeSignIn, access: Access, now: number, broken: boolean;
+
+beforeEach(async () => {
+  await db.query('drop table if exists people');
+  github = new FakeSignIn('client', 'secret');
+  now = Date.UTC(2026, 11, 23);
+  broken = false;
+  const sql: Sql = async (strings, ...values) => {
+    if (broken) throw new Error('connection refused');
+    return (await db.sql(strings, ...values)).rows;
+  };
+  access = new Access({ people: new People(sql), clientId: 'client', clientSecret: 'secret', adminId: ADMIN, fetch: github.fetch as typeof fetch, now: () => now });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => { vi.restoreAllMocks(); });
+afterAll(() => db.close());
+
+/** A browser: keeps cookies, and sends them back. */
+class Browser {
+  jar = new Map<string, string>();
+  async send(path: string, { method = 'GET', body, origin = SITE as string | null }: { method?: string; body?: unknown; origin?: string | null } = {}) {
+    const headers = new Headers({ cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ') });
+    if (origin && method !== 'GET') headers.set('origin', origin);
+    const request = new Request(new URL(path, SITE), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const response = new URL(request.url).pathname.startsWith('/studio') ? access.guard(request) ?? new Response('studio') : await access.handle(request);
+    for (const c of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(c)!;
+      expect(c).toMatch(/; HttpOnly; Secure; SameSite=Lax$/);
+      if (value) this.jar.set(name!, value); else this.jar.delete(name!);
+    }
+    return response;
+  }
+  async signIn(id: number, login: string) {
+    github.user = { ...github.user, id, login };
+    const start = await this.send('/api/auth/start');
+    return this.send(github.authorize(start.headers.get('location')!));
+  }
+  me = async () => (await this.send('/api/me')).json();
+  studio = async (path = '/studio/') => { const r = await this.send(path); return r.status === 200 ? 'open' : r.headers.get('location') ?? r.status; };
+}
+const to = (r: Response) => r.headers.get('location');
+const decide = (admin: Browser, id: number, status: string) => admin.send('/api/people', { method: 'POST', body: { id, status } });
+
+describe('signing in', () => {
+  it('P5-10 P5-11 someone new waits, and asks GitHub for no permissions', async () => {
+    const ada = new Browser();
+    const asked = new URL(to(await ada.send('/api/auth/start'))!);
+    expect(asked.origin + asked.pathname).toBe('https://github.com/login/oauth/authorize');
+    expect(asked.searchParams.has('scope')).toBe(false);
+    expect(to(await ada.signIn(1, 'ada'))).toBe('/login/');
+    expect(await ada.me()).toEqual({ signedIn: true, login: 'ada', status: 'waiting', admin: false });
+    expect(await new Browser().me()).toEqual({ signedIn: false });
+  });
+  it('P5-17 a sign-in works once, in the browser that began it, for ten minutes', async () => {
+    const ada = new Browser(), eve = new Browser();
+    const begin = async (b: Browser) => github.authorize(to(await b.send('/api/auth/start'))!);
+    const back = await begin(ada);
+    expect(to(await eve.send(back))).toBe('/login/?problem=expired');
+    const copy = new Map(ada.jar);
+    expect(to(await ada.send(back))).toBe('/login/');
+    ada.jar = copy; // The same address and cookies again.
+    expect(to(await ada.send(back))).toBe('/login/?problem=expired');
+    const other = await begin(eve);
+    expect(to(await eve.send(other.replace(/state=.*/, 'state=x')))).toBe('/login/?problem=expired');
+    const late = await begin(eve);
+    now += 11 * 60_000;
+    expect(to(await eve.send(late))).toBe('/login/?problem=expired');
+    await eve.send('/api/auth/start');
+    expect((await eve.me()).signedIn).toBe(false);
+  });
+  it('P5-18 stores the ID, name, status and times, and nothing else', async () => {
+    const ada = new Browser();
+    await ada.signIn(1, 'ada');
+    const { rows } = await db.query('select * from people');
+    expect(rows).toEqual([{ id: 1, login: 'ada', status: 'waiting', asked_at: expect.any(Date), answered_at: null }]);
+    const { rows: tables } = await db.query("select table_name from information_schema.tables where table_schema = 'public'");
+    expect(tables).toHaveLength(1);
+    expect(JSON.stringify([...ada.jar].map(([, v]) => Buffer.from(v.split('.')[0]!, 'base64url').toString()))).not.toMatch(/gho_|ada/);
+  });
+  it('P5-16 signing out, and deleting an account with everything stored', async () => {
+    const ada = new Browser();
+    await ada.signIn(1, 'ada');
+    const elsewhere = new Browser();
+    await elsewhere.signIn(1, 'ada');
+    await ada.send('/api/auth/out', { method: 'POST' });
+    expect([ada.jar.size, (await ada.me()).signedIn, (await elsewhere.me()).signedIn]).toEqual([0, false, true]);
+    await elsewhere.send('/api/me', { method: 'DELETE' });
+    expect((await db.query('select * from people')).rows).toEqual([]);
+    expect((await elsewhere.me()).signedIn).toBe(false);
+  });
+});
+
+describe('the studio', () => {
+  it('P5-12 P5-14 P5-15 opens on approval, and closes within 15 minutes of losing it', async () => {
+    const ada = new Browser(), admin = new Browser();
+    expect(await ada.studio()).toBe('/api/auth/pass');
+    expect(await ada.studio('/studio/assets/index.js')).toBe(403);
+    await ada.signIn(1, 'ada');
+    expect(await ada.studio('/api/auth/pass')).toBe('/login/');
+    expect(await ada.studio()).toBe('/api/auth/pass');
+    expect(to(await admin.signIn(ADMIN, 'boss'))).toBe('/studio/');
+    expect(await admin.studio()).toBe('open');
+
+    const list = async () => (await (await admin.send('/api/people')).json()).map((p: { login: string; status: string }) => `${p.login} ${p.status}`);
+    expect(await list()).toEqual(['ada waiting', 'boss waiting']);
+    expect((await decide(admin, 1, 'approved')).status).toBe(200);
+    expect(await list()).toEqual(['boss waiting', 'ada approved']);
+    expect(await ada.studio('/api/auth/pass')).toBe('/studio/');
+    expect([await ada.studio(), await ada.studio('/studio/assets/index.js'), await ada.studio('/studio')]).toEqual(['open', 'open', '/studio/']);
+
+    await decide(admin, 1, 'declined');
+    now += PASS_LASTS - 1000; expect(await ada.studio()).toBe('open');
+    now += 2000; expect(await ada.studio()).toBe('/api/auth/pass');
+    expect(await ada.studio('/api/auth/pass')).toBe('/login/');
+    expect((await ada.me()).status).toBe('declined');
+    await ada.signIn(1, 'ada'); // Signing in again does not ask again.
+    expect((await ada.me()).status).toBe('declined');
+  });
+  it('P5-13 nobody can let themselves in', async () => {
+    const eve = new Browser(), admin = new Browser();
+    await eve.signIn(1, 'eve');
+    await admin.signIn(ADMIN, 'boss');
+    expect((await decide(eve, 1, 'approved')).status).toBe(403);
+    expect((await eve.send('/api/people')).status).toBe(403);
+    expect((await new Browser().send('/api/people')).status).toBe(403);
+    // Another site using the admin's browser.
+    for (const origin of [null, 'https://evil.test']) {
+      expect((await admin.send('/api/people', { method: 'POST', origin, body: { id: 1, status: 'approved' } })).status).toBe(403);
+      expect((await admin.send('/api/me', { method: 'DELETE', origin })).status).toBe(403);
+    }
+    // Cookies made up, changed, or used as one another.
+    const session = eve.jar.get('__Host-veyra')!;
+    const [body, signature] = session.split('.') as [string, string];
+    const changed = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), id: ADMIN })).toString('base64url');
+    for (const forged of [`${changed}.${signature}`, `${body}.`, body, 'x.y.z', '', `${changed}.AAAA`]) {
+      eve.jar.set('__Host-veyra', forged);
+      expect((await eve.me()).signedIn).toBe(false);
+    }
+    eve.jar.set('__Host-veyra-pass', session);
+    expect(await eve.studio()).toBe('/api/auth/pass');
+    // Taking the admin's name does not take their place.
+    await eve.signIn(1, 'boss');
+    expect((await eve.me()).admin).toBe(false);
+    for (const bad of [{}, { id: '1', status: 'approved' }, { id: 1, status: 'admin' }, { id: ADMIN, status: 'declined' }]) {
+      expect((await admin.send('/api/people', { method: 'POST', body: bad })).status).toBe(400);
+    }
+    expect((await decide(admin, 12345, 'approved')).status).toBe(404);
+    expect((await db.query("select * from people where status = 'approved'")).rows).toEqual([]);
+  });
+  it('P5-24 a scheduled question keeps the database from being paused', async () => {
+    const { schedules, rewrites } = JSON.parse(readFileSync('vercel.json', 'utf8'));
+    expect(schedules.awake).toEqual({ schedule: '0 */4 * * *', path: '/api/awake', requestMethod: 'GET' });
+    expect(rewrites[0].source).toBe('/api/(.*)');
+    const nobody = new Browser();
+    expect((await nobody.send('/api/awake')).status).toBe(200);
+    broken = true;
+    expect((await nobody.send('/api/awake')).status).toBe(503);
+  });
+  it('P5-09 says so when the database, GitHub or the set-up is missing, and lets nobody in', async () => {
+    const ada = new Browser();
+    github.down = true;
+    expect(to(await ada.signIn(1, 'ada'))).toBe('/login/?problem=unavailable');
+    github.down = false;
+    broken = true;
+    expect(to(await ada.signIn(1, 'ada'))).toBe('/login/?problem=unavailable');
+    broken = false; // It recovers without a restart.
+    expect(to(await ada.signIn(1, 'ada'))).toBe('/login/');
+    broken = true;
+    expect((await ada.send('/api/me')).status).toBe(503);
+    expect(to(await ada.send('/api/auth/pass'))).toBe('/login/?problem=unavailable');
+    access = new Access({ people: null });
+    expect(to(await ada.send('/api/auth/start'))).toBe('/login/?problem=setup');
+    expect((await ada.send('/api/me')).status).toBe(503);
+    expect(await ada.studio('/studio/assets/index.js')).toBe(403);
+  });
+});

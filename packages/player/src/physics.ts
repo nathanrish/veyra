@@ -50,7 +50,8 @@ export class Physics {
   #hero: Hero | null = null;
   #bottom: number;
 
-  constructor(scene: Scene, stage: Stage) {
+  /** With an earlier world, carries on in its place after the scene has changed. */
+  constructor(scene: Scene, stage: Stage, before?: Physics) {
     this.#world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.#world.timestep = STEP;
     const roles = new Set(scene.nodes.filter((n) => n.body || n.id === scene.player?.node).map((n) => n.id));
@@ -80,7 +81,7 @@ export class Physics {
       } else this.#things.push(thing);
     }
     if (scene.player) {
-      this.#hero = new Hero(this.#world, scene.player, stage, roles);
+      this.#hero = new Hero(this.#world, scene.player, stage, roles, before ? before.#hero : null);
       lowest = Math.min(lowest, this.#hero.feet);
     }
     this.#bottom = lowest - FALL_DEPTH;
@@ -88,7 +89,13 @@ export class Physics {
   }
 
   /** Whether anything still moves by itself, so drawing can stop when nothing does. */
-  get active(): boolean { return this.#hero !== null || this.#falling.some(({ body }) => body.isEnabled() && !body.isSleeping()); }
+  get active(): boolean {
+    return this.#hero !== null || this.#falling.some(({ body }) => body.isEnabled() && !body.isSleeping())
+      || [...this.#things, ...this.#falling].some((thing) => this.#changed(thing));
+  }
+
+  /** Whether something was hidden or shown since the last step. What fell out of the world stays out. */
+  #changed({ object, body, collider }: Thing): boolean { return body.isEnabled() && collider.isEnabled() !== isSeen(object); }
 
   step(controls: Controls): Happened {
     this.#syncVisible();
@@ -123,11 +130,14 @@ export class Physics {
 
   /** Hidden things cannot be bumped into or touched. */
   #syncVisible(): void {
-    for (const { object, collider } of [...this.#things, ...this.#falling]) {
-      let seen = true;
-      for (let o: Object3D | null = object; o; o = o.parent) seen &&= o.visible;
-      if (collider.isEnabled() !== seen) collider.setEnabled(seen);
+    let changed = false;
+    for (const thing of [...this.#things, ...this.#falling]) {
+      if (!this.#changed(thing)) continue;
+      thing.collider.setEnabled(!thing.collider.isEnabled());
+      changed = true;
     }
+    // What was leaning on it at rest has to notice that it is gone.
+    if (changed) for (const { body } of this.#falling) if (body.isEnabled()) body.wakeUp();
   }
 
   /** Solid things and zones go where an animation has put them, pushing what is in the way. */
@@ -161,6 +171,7 @@ class Hero {
   /** From the capsule's middle to the object's own origin, and how the object was turned. */
   #toOrigin: Vector3;
   #turned = new Quaternion();
+  #scale: Vector3;
   #facing: number;
   #heading: number;
   #headingBefore: number;
@@ -177,7 +188,7 @@ class Hero {
   #cameraRest: Vector3;
   #targetRest: Vector3;
 
-  constructor(private world: World, private player: NonNullable<Scene['player']>, private stage: Stage, roles: ReadonlySet<string>) {
+  constructor(private world: World, private player: NonNullable<Scene['player']>, private stage: Stage, roles: ReadonlySet<string>, before: Hero | null = null) {
     this.#object = stage.object(player.node);
     const box = worldBox(meshesOf(this.#object, roles));
     const origin = this.#object.getWorldPosition(new Vector3());
@@ -189,12 +200,27 @@ class Hero {
     this.#start = box.getCenter(new Vector3());
     this.position = this.#start.clone();
     this.#before = this.#start.clone();
+    const at = origin.clone();
     this.#toOrigin = origin.sub(this.#start);
     this.#object.getWorldQuaternion(this.#turned);
     const front = new Vector3(0, 0, 1).applyQuaternion(this.#turned);
     this.#facing = this.#heading = this.#headingBefore = Math.atan2(front.x, front.z);
 
-    this.#body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...this.#start.toArray()));
+    this.#scale = this.#object.getWorldScale(new Vector3());
+    if (before && before.#object === this.#object && before.#scale.distanceTo(this.#scale) < 1e-6) {
+      // Measured before it turned, when its size was plain to see.
+      this.#radius = before.#radius;
+      this.#half = before.#half;
+      this.#toOrigin = before.#toOrigin;
+      this.#turned = before.#turned;
+      this.#facing = before.#facing;
+      this.#heading = this.#headingBefore = before.#heading;
+      const by = new Quaternion().setFromAxisAngle(UP, this.#heading - this.#facing);
+      this.position.copy(at).sub(this.#toOrigin.clone().applyQuaternion(by));
+      this.#before.copy(this.position);
+    }
+
+    this.#body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...this.position.toArray()));
     world.createCollider(RAPIER.ColliderDesc.capsule(this.#half, this.#radius), this.#body);
     this.#capsule = new RAPIER.Capsule(this.#half, this.#radius);
 
@@ -202,6 +228,13 @@ class Hero {
     this.#cameraBefore = this.#start.clone();
     this.#cameraRest = stage.camera.position.clone();
     this.#targetRest = stage.target.clone();
+    if (!before) return;
+    this.#start = before.#start;
+    this.#cameraRest = before.#cameraRest;
+    this.#targetRest = before.#targetRest;
+    this.#cameraAt = before.#cameraAt;
+    this.#cameraBefore = before.#cameraBefore;
+    this.#touching = before.#touching;
   }
 
   get feet(): number { return this.position.y - this.#half - this.#radius; }
@@ -349,6 +382,11 @@ class Hero {
 
 /** The shorter way round from one heading to another. */
 const turn = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+function isSeen(object: Object3D): boolean {
+  for (let o: Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+  return true;
+}
 
 /** Puts an object at a place in the world, whatever it is inside. */
 function place(object: Object3D, position: Vector3, rotation: Quaternion): void {

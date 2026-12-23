@@ -3,9 +3,10 @@ import {
   restValues, setKeys, updateNode, valuesAt, withDescendants,
   type NewNode, type Property, type Scene, type SceneNode, type Target, type Timeline, type Values,
 } from '@veyra/core';
-import { MAX_ASSET_BYTES, readModel, type Model } from '@veyra/player/models';
+import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
 import { Clock } from './clock.ts';
+import { checkDetail, checkSize } from './limits.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
@@ -214,10 +215,11 @@ export class EditorStore {
   }
 
   async importModel(file: File, at: [number, number, number]): Promise<void> {
-    if (file.size > MAX_ASSET_BYTES) throw new Error(`${file.name} is larger than ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
+    checkSize(file.name, file.size, this.#state.scene.assets.reduce((sum, a) => sum + (this.files.get(a.file)?.byteLength ?? 0), 0));
     const project = this.#state.projectId;
     const bytes = await file.arrayBuffer();
     const model = await readModel(bytes, file.name);
+    checkDetail(file.name, model);
     if (project !== this.#state.projectId) return; // Another project opened while this one was read.
 
     const box = new Box3().setFromObject(model.root);
@@ -240,7 +242,7 @@ export class EditorStore {
     this.commit(`Import ${name}`, { ...scene, assets: [...scene.assets, { id: asset, file: path }] });
     this.select(id);
     const mb = file.size / 1024 / 1024;
-    if (mb > 10) this.notify(`${name} is ${mb.toFixed(0)} MB, which will be slow to load on a phone.`);
+    if (mb > 5) this.notify(`${name} is ${mb.toFixed(0)} MB, which will be slow to load on a phone.`);
     else if (resize) this.notify(`${name} was ${Number(size.toPrecision(2))} units across, so it was resized to fit. You can change its scale.`);
   }
 

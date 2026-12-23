@@ -1,6 +1,7 @@
 import type { AnimationClip, Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+/** The most the player opens. New imports are held to less, by the studio. */
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 export interface Model { root: Object3D; clips: AnimationClip[] }

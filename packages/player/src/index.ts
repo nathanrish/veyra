@@ -42,6 +42,14 @@ export interface Player {
   trigger(event: SceneEvent): void;
   /** Where a node's origin appears, in CSS pixels from the canvas's top left. */
   project(nodeId: string): { x: number; y: number };
+  /** What is drawn, for tools built around a playing scene. */
+  readonly view: SceneView;
+  /** How fast time passes: 1 is normal, 0 stands still. */
+  speed: number;
+  /** Shows a changed scene without starting over. The models and animations have to be the same ones. */
+  update(scene: Scene): void;
+  /** Starts over from the beginning. */
+  restart(): void;
   /** Gives the keyboard to the scene, or to the game's Start button. */
   focus(): void;
   dispose(): void;
@@ -76,11 +84,11 @@ class ScenePlayer implements Player {
   #rules: GameRules;
   #screen: GameScreen | null;
   #physics: Physics | null = null;
-  #makePhysics: (() => Physics) | null;
+  #makePhysics: ((before?: Physics) => Physics) | null;
   #steps: Steps;
 
   #options: MountOptions;
-  #view: SceneView;
+  readonly view: SceneView;
   /** Nodes that react to a pointer, so everything else can be skipped when picking. */
   #clickable = new Set<string>();
   #hoverable = new Set<string>();
@@ -91,29 +99,23 @@ class ScenePlayer implements Player {
   #scrolled: Timeline[];
   #calm: boolean;
 
+  #setters = new Map<Track, Setter>();
+  #speed = 1;
   #frame = 0;
   #last: number | null = null;
   #abort = new AbortController();
 
-  constructor(container: HTMLElement, readonly scene: Scene, models: Map<string, Model>, options: MountOptions, extras: Extras) {
+  constructor(container: HTMLElement, public scene: Scene, private models: Map<string, Model>, options: MountOptions, extras: Extras) {
     this.#options = options;
     // Resizing clears the canvas, so draw at once to avoid a flash.
-    this.#view = new SceneView(container, scene, models, () => this.#view.draw());
-    this.canvas = this.#view.canvas;
+    this.view = new SceneView(container, scene, models, () => this.view.draw());
+    this.canvas = this.view.canvas;
     this.canvas.setAttribute('role', 'img');
     this.canvas.setAttribute('aria-label', scene.name);
     this.canvas.style.touchAction = 'manipulation';
 
-    const setters = new Map<Track, Setter>();
-    for (const timeline of scene.timelines) {
-      for (const track of timeline.tracks) setters.set(track, this.#view.bind(track));
-    }
-    this.playback = new Playback(scene, (track, value) => setters.get(track)!(value));
-
-    for (const { when } of scene.interactions) {
-      if (when.event === 'click') this.#clickable.add(when.node);
-      if (when.event === 'hoverStart' || when.event === 'hoverEnd') this.#hoverable.add(when.node);
-    }
+    this.#bind();
+    this.playback = new Playback(scene, (track, value) => this.#setters.get(track)!(value));
     const follows = scene.interactions.filter((it) => it.when.event === 'scroll').flatMap((it) => it.do);
     this.#scrolled = scene.timelines.filter((t) => follows.some((a) => a.action === 'play' && a.timeline === t.id));
     this.#calm = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -124,7 +126,7 @@ class ScenePlayer implements Player {
     this.#screen = extras.screen && new extras.screen.GameScreen(container, scene);
     this.#steps = new Steps(extras.physics?.STEP ?? 1);
     // With reduced motion, things that would fall as soon as the page opens stay where they are.
-    this.#makePhysics = extras.physics && (game || !this.#calm) ? () => new extras.physics!.Physics(scene, this.#view) : null;
+    this.#makePhysics = extras.physics && (game || !this.#calm) ? (before) => new extras.physics!.Physics(this.scene, this.view, before) : null;
     this.#physics = this.#makePhysics?.() ?? null;
     this.#listen();
     this.#start();
@@ -135,19 +137,68 @@ class ScenePlayer implements Player {
 
   focus(): void { if (this.#stage === 'playing') this.canvas.focus({ preventScroll: true }); else this.#screen?.focus(); }
 
+  get speed(): number { return this.#speed; }
+  set speed(speed: number) { this.#speed = speed; this.#wake(); }
+
+  /** Finds the things that tracks and reactions refer to. */
+  #bind(): void {
+    this.#setters.clear();
+    this.#clickable.clear();
+    this.#hoverable.clear();
+    for (const { tracks } of this.scene.timelines) for (const track of tracks) this.#setters.set(track, this.view.bind(track));
+    for (const { when } of this.scene.interactions) {
+      if (when.event === 'click') this.#clickable.add(when.node);
+      if (when.event === 'hoverStart' || when.event === 'hoverEnd') this.#hoverable.add(when.node);
+    }
+  }
+
+  update(scene: Scene): void {
+    const before = new Map(this.scene.nodes.map((n) => [n.id, { node: n, object: this.view.object(n.id) }]));
+    const now = new Map([...before].map(([id, { object }]) => [id, { position: object.position.clone(), rotation: object.quaternion.clone(), scale: object.scale.clone(), visible: object.visible }]));
+    this.scene = scene;
+    this.view.update(scene, this.models);
+    // Only what was changed goes where the scene says. The rest carries on from where play has taken it.
+    let moved = scene.nodes.length !== before.size;
+    for (const node of scene.nodes) {
+      const old = before.get(node.id)?.node;
+      if (!old || old === node) { moved ||= !old; continue; }
+      const object = this.view.object(node.id);
+      const live = now.get(node.id)!;
+      if (same(old.position, node.position)) object.position.copy(live.position); else moved = true;
+      if (same(old.rotation, node.rotation)) object.quaternion.copy(live.rotation); else moved = true;
+      if (same(old.scale, node.scale)) object.scale.copy(live.scale); else moved = true;
+      if (old.visible === node.visible) object.visible = live.visible;
+    }
+    this.playback.replace(scene);
+    this.#rules.replace(scene);
+    this.#bind();
+    if (moved && this.#physics) {
+      const old = this.#physics;
+      this.#physics = this.#makePhysics!(old);
+      old.dispose();
+    }
+    this.#wake();
+  }
+
+  restart(): void {
+    if (this.#stage === 'ready') return;
+    this.#screen?.close();
+    this.#begin();
+  }
+
   /** Starts a game from scratch, the first time and every time after. */
   #begin(): void {
     this.#rules.reset();
     this.playback.reset();
-    for (const entry of this.#view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
+    for (const entry of this.view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
     this.#hovered = null;
-    this.#view.rest();
+    this.view.rest();
     this.#physics?.dispose();
     this.#physics = this.#makePhysics?.() ?? null;
     this.#steps.reset();
     this.#stage = 'playing';
-    this.#screen!.setPlaying(true);
-    this.focus();
+    this.#screen?.setPlaying(true);
+    if (isGame(this.scene)) this.focus();
     this.#start();
     this.#scrub();
     this.#showScore();
@@ -171,7 +222,7 @@ class ScenePlayer implements Player {
   }
 
   project(nodeId: string): { x: number; y: number } {
-    const p = this.#view.object(nodeId).getWorldPosition(new Vector3()).project(this.#view.camera);
+    const p = this.view.object(nodeId).getWorldPosition(new Vector3()).project(this.view.camera);
     return { x: ((p.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - p.y) / 2) * this.canvas.clientHeight };
   }
 
@@ -180,7 +231,7 @@ class ScenePlayer implements Player {
     this.#abort.abort();
     this.#screen?.dispose();
     this.#physics?.dispose();
-    this.#view.dispose();
+    this.view.dispose();
   }
 
   // Interactions
@@ -218,11 +269,11 @@ class ScenePlayer implements Player {
     switch (a.action) {
       case 'play': return this.playback.play(a.timeline);
       case 'pause': return this.playback.pause(a.timeline);
-      case 'show': this.#view.object(a.node).visible = true; return;
-      case 'hide': this.#view.object(a.node).visible = false; return;
+      case 'show': this.view.object(a.node).visible = true; return;
+      case 'hide': this.view.object(a.node).visible = false; return;
       case 'openLink': window.open(a.url, '_blank', 'noopener,noreferrer'); return;
       case 'playClip': {
-        const entry = this.#view.clips.get(a.node);
+        const entry = this.view.clips.get(a.node);
         const clip = entry?.clips.find((c) => c.name === a.clip);
         if (!entry || !clip) { console.warn(`Veyra: node "${a.node}" has no clip "${a.clip}"`); return; }
         const action = entry.mixer.clipAction(clip);
@@ -279,7 +330,7 @@ class ScenePlayer implements Player {
   /** The nearest visible thing under the pointer decides; whatever is behind it is not reachable. */
   #pick(e: PointerEvent, wanted: Set<string>): string | null {
     if (!wanted.size) return null;
-    return this.#view.pick(e.clientX, e.clientY).find((id) => wanted.has(id)) ?? null;
+    return this.view.pick(e.clientX, e.clientY).find((id) => wanted.has(id)) ?? null;
   }
 
   // Drawing
@@ -291,7 +342,7 @@ class ScenePlayer implements Player {
 
   #advance(seconds: number): void {
     this.playback.advance(seconds);
-    for (const entry of this.#view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
+    for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
     if (this.#stage === 'playing') this.#rules.advance(seconds);
   }
 
@@ -310,19 +361,21 @@ class ScenePlayer implements Player {
     this.#frame = 0;
     const gapMs = this.#last === null ? null : now - this.#last;
     // After a hidden tab, carry on from where it was instead of leaping ahead.
-    const seconds = Math.min(gapMs ?? 0, 100) / 1000;
+    const seconds = (Math.min(gapMs ?? 0, 100) / 1000) * this.#speed;
     if (this.#physics) this.#physics.show(this.#steps.run(seconds, this.#step));
     else this.#advance(seconds);
-    const moving = this.playback.active || [...this.#view.clips.values()].some((c) => c.playing > 0)
-      || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active));
+    const moving = this.#speed > 0 && (this.playback.active || [...this.view.clips.values()].some((c) => c.playing > 0)
+      || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active)));
     if (this.#stage === 'playing') this.#showScore();
-    this.#view.draw();
+    this.view.draw();
     this.#last = moving ? now : null;
-    const { calls, triangles } = this.#view.renderer.info.render;
+    const { calls, triangles } = this.view.renderer.info.render;
     this.#options.onFrame?.({ gapMs, drawCalls: calls, triangles });
     if (moving) this.#wake();
   };
 }
+
+const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => v === b[i]);
 
 function sameEvent(a: SceneEvent, b: SceneEvent): boolean {
   if (a.event !== b.event) return false;

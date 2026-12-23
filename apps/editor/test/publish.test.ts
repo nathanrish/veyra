@@ -121,6 +121,6 @@ describe('releases', () => {
     expect(release).toMatch(/git push origin "\$GITHUB_SHA:refs\/heads\/main"/);
     const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
     for (const part of ['check', 'spec', 'build', 'size', 'e2e']) expect(scripts.verify).toContain(`npm run ${part}`);
-    for (const suite of ['demo', 'editor', 'timeline', 'publish', 'monkey']) expect(scripts.e2e).toContain(`node e2e/${suite}.mjs`);
+    for (const suite of ['demo', 'editor', 'timeline', 'publish', 'game', 'site', 'monkey']) expect(scripts.e2e).toContain(`node e2e/${suite}.mjs`);
   });
 });

@@ -65,6 +65,12 @@ export class Playback {
     this.#playing.add(id);
   }
 
+  /** Carries on with another version of the same animations. */
+  replace(scene: Scene): void {
+    this.#timelines = new Map(scene.timelines.map((t) => [t.id, t]));
+    for (const id of [...this.#playing]) if (!this.#timelines.has(id)) this.#playing.delete(id);
+  }
+
   /** Forgets everything played so far. */
   reset(): void { this.#playing.clear(); this.#time.clear(); }
 
