@@ -1,1 +1,4 @@
-{ "name": "@veyra/player", "version": "0.0.0", "license": "MIT", "type": "module", "exports": "./src/index.ts" }
+{
+  "name": "@veyra/player", "version": "0.0.0", "license": "MIT", "type": "module",
+  "exports": { ".": "./src/index.ts", "./view": "./src/view.ts", "./models": "./src/models.ts" }
+}

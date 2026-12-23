@@ -1,0 +1,96 @@
+:root {
+  color-scheme: light dark;
+  --panel: light-dark(#ffffff, #1b1c26); --ink: light-dark(#15172b, #f3f2ee); --quiet: light-dark(#5d6072, #a9abba);
+  --line: light-dark(#dcdde4, #34364a); --field: light-dark(#f2f2f5, #282a3a); --blue: light-dark(#2447e8, #8fa3ff);
+  --on-blue: light-dark(#ffffff, #11131f); --pick: light-dark(#e4e9ff, #2b3568); --red: light-dark(#c42a19, #ff8d7e);
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+html, body, #app { height: 100% }
+body { margin: 0; color: var(--ink); background: var(--panel); font: 400 14px/1.4 Figtree, system-ui, sans-serif }
+button, input, select { font: inherit; color: inherit }
+button {
+  min-height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--field); font-weight: 500; cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--line) }
+button:disabled { opacity: .45; cursor: default }
+button.primary, button.primary:hover:not(:disabled), button[aria-pressed=true]:not(.tree *) { background: var(--blue); color: var(--on-blue) }
+button.danger { color: var(--red) }
+:is(button, input, select, canvas):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
+canvas:focus-visible { outline-offset: -3px }
+h1, h2, p, ul, fieldset { margin: 0; padding: 0 }
+h1 { font-size: 20px; font-weight: 700; letter-spacing: -.01em }
+h2 { font-size: 14px; font-weight: 600 }
+.quiet { color: var(--quiet) }
+.error { color: var(--red); font-weight: 500 }
+.loading { padding: 24px }
+.row { display: flex; flex-wrap: wrap; gap: 6px }
+
+.app { height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr) 272px }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--line) }
+#project-name { flex: 0 1 300px; height: 34px; padding: 0 9px; border: 0; border-radius: 7px; background: none; font-weight: 500; text-overflow: ellipsis }
+#project-name:hover, #project-name:focus { background: var(--field) }
+.save { color: var(--quiet); margin-right: auto; white-space: nowrap }
+.save-conflict, .save-off { color: var(--red); font-weight: 600 }
+
+.panel { overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 11px }
+.list { border-right: 1px solid var(--line) }
+.inspector { border-left: 1px solid var(--line) }
+.panel h2:not(:first-child) { margin-top: 10px }
+.add { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px }
+.add button { padding: 0 4px }
+.add .wide { grid-column: 1 / -1 }
+.tree { list-style: none; flex: none }
+.tree .tree { padding-left: 16px }
+.tree button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 0 8px; background: none; font-weight: 400; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.tree button:hover:not(:disabled) { background: var(--field) }
+.tree button[aria-pressed=true] { background: var(--pick); font-weight: 600 }
+.tree .hidden-node { color: var(--quiet); text-decoration: line-through }
+.tree svg { width: 16px; height: 16px; flex: none }
+
+.field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px }
+.field :is(input, select), .axis input { width: 100%; height: 34px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: var(--field) }
+.field input[type=color] { padding: 4px; cursor: pointer }
+.field input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--blue) }
+.vector { border: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
+.vector legend { padding: 0 0 4px }
+.axis { position: relative }
+.axis input { border-left: 3px solid; -moz-appearance: textfield; appearance: textfield }
+.axis input::-webkit-inner-spin-button { display: none }
+/* The same colours as the handles in the 3D view. */
+.axis-X input { border-left-color: #e5484d } .axis-Y input { border-left-color: #3aa655 } .axis-Z input { border-left-color: #3e63dd }
+
+.viewport { position: relative; overflow: hidden }
+.viewport canvas { position: absolute; inset: 0 }
+.tools { position: absolute; z-index: 1; top: 12px; left: 12px; display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--panel) }
+.notice { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: 12px; margin-inline: auto; max-width: 560px; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 10px; background: var(--panel) }
+.notice span { flex: 1 }
+.notice.bad span { color: var(--red); font-weight: 500 }
+
+dialog { width: min(560px, calc(100% - 32px)); border: 0; border-radius: 14px; padding: 20px; background: var(--panel); color: var(--ink) }
+dialog::backdrop { background: rgb(10 11 20 / .5) }
+dialog[open]:not(.preview) { display: grid; gap: 12px }
+dialog h2 { font-size: 18px }
+.projects { list-style: none; max-height: 45vh; overflow-y: auto }
+.projects li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line) }
+.projects span { flex: 1 } .projects small { display: block; color: var(--quiet) } .projects em { font-style: normal; color: var(--quiet) }
+.preview { width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border-radius: 0; overflow: hidden }
+.preview .stage { position: absolute; inset: 0 }
+.preview button { position: absolute; top: 14px; left: 14px }
+.preview .error { position: absolute; inset: 0; margin: auto; height: fit-content; text-align: center; padding: 24px }
+
+@media (max-width: 860px) {
+  /* Phones: the 3D view stays on screen while the panels scroll beneath it. */
+  .app { height: auto; min-height: 100%; grid-template: auto 52vh auto auto / minmax(0, 1fr) }
+  .viewport { grid-row: 2; position: sticky; top: 0; z-index: 2 }
+  .inspector { grid-row: 3; border: 0; border-bottom: 1px solid var(--line) }
+  .list { grid-row: 4; border: 0 }
+  .panel { overflow: visible }
+  header { gap: 6px 10px; padding: 8px 12px }
+  #project-name { flex: 1 1 0 }
+  .save { order: 1; margin: 0; font-size: 13px }
+  header .row { flex-wrap: nowrap; width: 100% }
+  header .row button { flex: auto; padding: 0 6px }
+  button, .field :is(input:not([type=checkbox]), select), .axis input, #project-name { min-height: 44px; font-size: 16px }
+}

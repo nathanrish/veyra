@@ -1,0 +1,260 @@
+import {
+  AmbientLight, AnimationMixer, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight,
+  Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
+  Scene as ThreeScene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
+  type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
+} from 'three';
+import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
+import { CAMERA, type Scene, type SceneNode, type Track } from '@veyra/core';
+import type { Model } from './models.ts';
+
+const RAD = Math.PI / 180;
+
+export type Setter = (value: number | string) => void;
+export interface ModelClips { mixer: AnimationMixer; clips: AnimationClip[]; playing: number }
+
+/**
+ * Turns a scene into pixels. The player and the editor both draw through this class, so what an
+ * author sees while editing is what a visitor gets.
+ */
+export class SceneView {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderer: WebGLRenderer;
+  readonly three = new ThreeScene();
+  /** Holds the scene's own nodes, apart from anything the editor draws around them. */
+  readonly root = new Group();
+  readonly camera = new PerspectiveCamera(40, 1, 0.05, 200);
+  readonly target = new Vector3();
+  readonly clips = new Map<string, ModelClips>();
+  fov = 40;
+  aspect = 1;
+
+  #scene: Scene;
+  #models: ReadonlyMap<string, Model>;
+  #objects = new Map<string, Object3D>();
+  #raycaster = new Raycaster();
+  #resize: ResizeObserver;
+
+  constructor(readonly container: HTMLElement, scene: Scene, models: ReadonlyMap<string, Model>, onResize: () => void) {
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    // Beyond 2x, phones pay for pixels nobody can see.
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.canvas = this.renderer.domElement;
+    this.canvas.tabIndex = 0;
+    this.canvas.style.cssText = 'display:block;width:100%;height:100%';
+    this.three.add(this.root);
+
+    this.#models = models;
+    this.#scene = { ...scene, nodes: [] };
+    this.update(scene, models);
+    container.append(this.canvas);
+    this.#resize = new ResizeObserver(() => { if (this.#fit()) onResize(); });
+    this.#resize.observe(container);
+    this.#fit();
+  }
+
+  /** Brings the picture in line with a new version of the scene, touching only what changed. */
+  update(scene: Scene, models: ReadonlyMap<string, Model>): void {
+    this.#models = models;
+    this.three.background = new Color(scene.background);
+    this.camera.position.fromArray(scene.camera.position);
+    this.target.fromArray(scene.camera.target);
+    this.fov = scene.camera.fov;
+
+    const before = new Map(this.#scene.nodes.map((n) => [n.id, n]));
+    const wanted = new Set(scene.nodes.map((n) => n.id));
+    for (const id of before.keys()) if (!wanted.has(id)) this.#remove(id);
+    for (const node of scene.nodes) {
+      const old = before.get(node.id);
+      if (old === node) continue;
+      if (!old || !sameContent(old, node)) {
+        if (old) this.#remove(node.id);
+        this.#objects.set(node.id, this.#create(node));
+      }
+      this.#place(node);
+    }
+    for (const node of scene.nodes) {
+      const parent = node.parent ? this.object(node.parent) : this.root;
+      const object = this.object(node.id);
+      if (object.parent !== parent) parent.add(object);
+    }
+    this.#scene = scene;
+  }
+
+  object(id: string): Object3D {
+    const object = this.#objects.get(id);
+    if (!object) throw new Error(`No node "${id}" in this scene`);
+    return object;
+  }
+
+  /** Resolves a track to a direct write once, so playing it needs no lookups. */
+  bind(track: Track): Setter {
+    const [group, axis] = track.property.split('.') as [string, 'x' | 'y' | 'z' | undefined];
+    if (track.node === CAMERA) {
+      if (group === 'fov') return (v) => { this.fov = v as number; };
+      const vector = group === 'target' ? this.target : this.camera.position;
+      return (v) => { vector[axis!] = v as number; };
+    }
+    let object = this.object(track.node);
+    if (track.part !== undefined) {
+      // The loader rewrites names three.js cannot address, such as those with spaces.
+      const part = object.getObjectByName(PropertyBinding.sanitizeNodeName(track.part));
+      if (!part) throw new Error(`Node "${track.node}" has no part named "${track.part}"`);
+      object = part;
+    }
+    switch (group) {
+      case 'position': return (v) => { object.position[axis!] = v as number; };
+      case 'rotation': return (v) => { object.rotation[axis!] = (v as number) * RAD; };
+      case 'scale': return axis
+        ? (v) => { object.scale[axis] = v as number; }
+        : (v) => { object.scale.setScalar(v as number); };
+    }
+    const material = (object as Mesh).material as MeshStandardMaterial;
+    if (group === 'color') return (v) => { material.color.set(v as string); };
+    return (v) => setOpacity(material, v as number);
+  }
+
+  /** Ids of the nearest visible thing at a point on the page, innermost node first. */
+  pick(clientX: number, clientY: number, camera = this.camera): string[] {
+    const box = this.canvas.getBoundingClientRect();
+    const point = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
+    this.#raycaster.setFromCamera(point, camera);
+    for (const hit of this.#raycaster.intersectObjects(this.root.children, true)) {
+      const chain: Object3D[] = [];
+      for (let o: Object3D | null = hit.object; o; o = o.parent) chain.push(o);
+      if (chain.every((o) => o.visible)) return chain.flatMap((o) => (o.userData.veyraId as string | undefined) ?? []);
+    }
+    return [];
+  }
+
+  /** Draws through the scene's own camera, or through another one such as the editor's. */
+  draw(camera?: PerspectiveCamera): void {
+    if (!camera) {
+      this.frame(this.camera, this.fov);
+      this.camera.lookAt(this.target);
+    }
+    this.renderer.render(this.three, camera ?? this.camera);
+  }
+
+  /** Applies a field of view across the shorter side, so portrait phones see the whole subject. */
+  frame(camera: PerspectiveCamera, fov: number): void {
+    camera.aspect = this.aspect;
+    camera.fov = this.aspect >= 1 ? fov : (2 * Math.atan(Math.tan((fov * RAD) / 2) / this.aspect)) / RAD;
+    camera.updateProjectionMatrix();
+  }
+
+  dispose(): void {
+    this.#resize.disconnect();
+    for (const { mixer } of this.clips.values()) mixer.stopAllAction();
+    free(this.root);
+    for (const model of this.#models.values()) free(model.root);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.canvas.remove();
+  }
+
+  #fit(): boolean {
+    const { clientWidth: width, clientHeight: height } = this.container;
+    if (!width || !height) return false;
+    this.renderer.setSize(width, height, false);
+    this.aspect = width / height;
+    return true;
+  }
+
+  #place(node: SceneNode): void {
+    const object = this.object(node.id);
+    object.visible = node.visible;
+    object.position.fromArray(node.position);
+    object.rotation.set(node.rotation[0] * RAD, node.rotation[1] * RAD, node.rotation[2] * RAD);
+    object.scale.fromArray(node.scale);
+    if (node.shape) {
+      const material = (object as Mesh).material as MeshStandardMaterial;
+      material.color.set(node.shape.color);
+      setOpacity(material, node.shape.opacity);
+    }
+  }
+
+  #create(node: SceneNode): Object3D {
+    let object: Object3D;
+    if (node.light) object = createLight(node.light);
+    else if (node.shape) object = withShadows(new Mesh(SHAPES[node.shape.type](), new MeshStandardMaterial({ roughness: 0.7 })));
+    else object = new Group();
+    if (node.asset) {
+      const model = this.#models.get(node.asset);
+      if (!model) throw new Error(`The model for "${node.name ?? node.id}" is missing`);
+      const root = cloneModel(model.root);
+      object.add(withShadows(root));
+      if (model.clips.length) {
+        const entry: ModelClips = { mixer: new AnimationMixer(root), clips: model.clips, playing: 0 };
+        entry.mixer.addEventListener('finished', () => { entry.playing--; });
+        this.clips.set(node.id, entry);
+      }
+    }
+    object.userData.veyraId = node.id;
+    return object;
+  }
+
+  #remove(id: string): void {
+    const object = this.object(id);
+    // Nodes inside it are nodes of their own: update() removes them or gives them a new parent.
+    for (const child of [...object.children]) if (child.userData.veyraId) object.remove(child);
+    object.removeFromParent();
+    // Copies of a model share its geometry, so only a shape's own parts can be freed here.
+    if (object instanceof Mesh) free(object);
+    this.clips.get(id)?.mixer.stopAllAction();
+    this.clips.delete(id);
+    this.#objects.delete(id);
+  }
+}
+
+/** Whether two versions of a node can share one object, needing only a new position or colour. */
+function sameContent(a: SceneNode, b: SceneNode): boolean {
+  return a.asset === b.asset && a.shape?.type === b.shape?.type && a.light === b.light;
+}
+
+function setOpacity(material: MeshStandardMaterial, opacity: number): void {
+  material.opacity = opacity;
+  if (material.transparent !== opacity < 1) { material.transparent = opacity < 1; material.needsUpdate = true; }
+}
+
+function free(root: Object3D): void {
+  root.traverse((o) => {
+    if (o instanceof DirectionalLight) o.dispose();
+    if (!(o instanceof Mesh)) return;
+    (o.geometry as BufferGeometry).dispose();
+    for (const m of [o.material].flat() as Material[]) {
+      for (const v of Object.values(m)) if ((v as Texture | null)?.isTexture) (v as Texture).dispose();
+      m.dispose();
+    }
+  });
+}
+
+/** Every shape fits a 1 x 1 x 1 space; a node's scale sets its real size. */
+const SHAPES: Record<NonNullable<SceneNode['shape']>['type'], () => BufferGeometry> = {
+  box: () => new BoxGeometry(),
+  sphere: () => new SphereGeometry(0.5, 32, 20),
+  cylinder: () => new CylinderGeometry(0.5, 0.5, 1, 64),
+  plane: () => new PlaneGeometry(),
+};
+
+function createLight(light: NonNullable<SceneNode['light']>): Object3D {
+  if (light.type === 'ambient') {
+    return light.ground
+      ? new HemisphereLight(light.color, light.ground, light.intensity)
+      : new AmbientLight(light.color, light.intensity);
+  }
+  const sun = new DirectionalLight(light.color, light.intensity);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -6;
+  sun.shadow.camera.right = sun.shadow.camera.top = 6;
+  sun.shadow.normalBias = 0.03;
+  return sun;
+}
+
+function withShadows<T extends Object3D>(root: T): T {
+  root.traverse((o) => { if (o instanceof Mesh) o.castShadow = o.receiveShadow = true; });
+  return root;
+}

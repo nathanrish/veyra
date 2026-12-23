@@ -9,25 +9,34 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run model && vite apps/demo --host",
+    "dev": "npm run example && vite apps/editor --host",
+    "dev:demo": "npm run model && vite apps/demo --host",
     "model": "node scripts/make-robot.mjs",
+    "example": "npm run model && node --experimental-transform-types --disable-warning=ExperimentalWarning scripts/make-example.ts",
     "check": "tsc --noEmit",
-    "test": "vitest run packages",
-    "build": "npm run model && vite build apps/demo",
+    "test": "vitest run packages apps",
+    "build": "npm run example && vite build apps/demo && vite build apps/editor",
     "size": "node scripts/size.mjs",
-    "e2e": "node e2e/demo.mjs"
+    "e2e": "node e2e/demo.mjs && node e2e/editor.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.7"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "three": "^0.188.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
+    "fake-indexeddb": "^6.2.9",
     "playwright-core": "^1.63.0",
     "typescript": "^6.0.2",
     "vite": "^8.4.5",

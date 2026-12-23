@@ -1,0 +1,78 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { parseScene, type Scene } from '@veyra/core';
+
+interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene }
+interface Schema extends DBSchema {
+  projects: { key: string; value: ProjectRow };
+  /** Keyed by [project id, file path], so a project's models can be listed and removed together. */
+  assets: { key: [string, string]; value: ArrayBuffer };
+}
+
+export interface ProjectSummary { id: string; name: string; updatedAt: number }
+
+/** Another tab saved this project after this one opened it. Saving now would erase that work. */
+export class ConflictError extends Error {
+  constructor() { super('This project was changed in another tab'); }
+}
+
+/** Projects kept in this browser. */
+export class ProjectStorage {
+  private constructor(private db: IDBPDatabase<Schema>) {}
+
+  static async open(name = 'veyra'): Promise<ProjectStorage> {
+    return new ProjectStorage(await openDB<Schema>(name, 1, {
+      upgrade(db) {
+        db.createObjectStore('projects', { keyPath: 'id' });
+        db.createObjectStore('assets');
+      },
+    }));
+  }
+
+  async list(): Promise<ProjectSummary[]> {
+    const rows = await this.db.getAll('projects');
+    return rows.map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  async load(id: string): Promise<{ scene: Scene; files: Map<string, ArrayBuffer>; revision: number }> {
+    const tx = this.db.transaction(['projects', 'assets']);
+    const row = await tx.objectStore('projects').get(id);
+    if (!row) throw new Error('That project is no longer in this browser');
+    const files = new Map<string, ArrayBuffer>();
+    for (const { file } of row.scene.assets) {
+      const bytes = await tx.objectStore('assets').get([id, file]);
+      if (!bytes) throw new Error(`${file} is missing from this browser's storage`);
+      files.set(file, bytes);
+    }
+    // Checked like any other file, so a scene saved by an older Veyra gains new defaults.
+    return { scene: parseScene(row.scene), files, revision: row.revision };
+  }
+
+  /** Writes the scene and its models together, so a crash never leaves one without the other. */
+  async save(id: string, scene: Scene, files: ReadonlyMap<string, ArrayBuffer>, revision: number): Promise<number> {
+    const tx = this.db.transaction(['projects', 'assets'], 'readwrite');
+    const projects = tx.objectStore('projects');
+    const assets = tx.objectStore('assets');
+    if (((await projects.get(id))?.revision ?? 0) !== revision) {
+      tx.abort();
+      await tx.done.catch(() => {});
+      throw new ConflictError();
+    }
+    const wanted = new Set(scene.assets.map((a) => a.file));
+    for (const [owner, file] of await assets.getAllKeys(projectRange(id))) {
+      if (!wanted.delete(file)) await assets.delete([owner, file]);
+    }
+    for (const file of wanted) await assets.put(files.get(file)!, [id, file]);
+    await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene });
+    await tx.done;
+    return revision + 1;
+  }
+
+  async remove(id: string): Promise<void> {
+    const tx = this.db.transaction(['projects', 'assets'], 'readwrite');
+    await tx.objectStore('projects').delete(id);
+    await tx.objectStore('assets').delete(projectRange(id));
+    await tx.done;
+  }
+}
+
+const projectRange = (id: string) => IDBKeyRange.bound([id, ''], [id, '\uffff']);
