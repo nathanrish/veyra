@@ -3,6 +3,7 @@ import { CAMERA, type Property, type SceneNode, type Target, type Values } from 
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { PagePanel } from './PagePanel.tsx';
 import { Reactions } from './Reactions.tsx';
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
@@ -131,7 +132,7 @@ function ScenePanel({ store, state, viewport }: Props) {
       </Field>
       <button disabled={state.visitorView} onClick={() => { if (viewport) store.setValues(target, viewport.currentCamera(), 'Move camera'); }}>Use the current view</button>
       <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select an object to change it.'}</p>
-      {!animating && <Reactions {...{ store, state }} />}
+      {!animating && <><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>}
     </>
   );
 }

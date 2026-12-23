@@ -1,6 +1,6 @@
 # Specs
 
-Each phase starts here. The order is: write the spec, write the code, prove every criterion, then merge.
+Each phase starts here. The order is: write the spec, write the code, prove every criterion, then release.
 
 1. A phase has one file, `phase-N-name.md`, saying what it is for, what it leaves out, and its acceptance criteria.
 2. A criterion has an ID, such as `P2-07`, and describes something a person or a test can observe. It never describes code.
@@ -8,6 +8,6 @@ Each phase starts here. The order is: write the spec, write the code, prove ever
 4. Criteria marked `person` need a human. They are listed as open until someone has done them.
 5. When behaviour changes, the spec changes in the same commit.
 
-`npm run verify` runs everything a merge needs: types, specs, unit tests, builds, the player's size budget and both browser suites. The same steps run on GitHub for every push.
+`npm run verify` runs everything a release needs: types, specs, unit tests, builds, the player's size budget and the browser suites. The same steps run on GitHub for every push. Work goes to `staging`, and `main` moves to it only when they pass.
 
 Phases 0 and 1 were built before this process. Their behaviour is covered by the tests, not by a spec. Known limits are in the main README.

@@ -1,6 +1,6 @@
 import { LoopOnce, LoopRepeat, Vector3 } from 'three';
 import {
-  parseScene, Playback, type Action, type Scene, type SceneEvent, type Track,
+  parseScene, Playback, type Action, type Scene, type SceneEvent, type Timeline, type Track,
 } from '@veyra/core';
 import { download, readModel, type Model } from './models.ts';
 import { SceneView, type Setter } from './view.ts';
@@ -15,6 +15,8 @@ export interface MountOptions {
   baseUrl?: string | URL;
   /** Supplies a model's bytes instead of downloading them, for example from browser storage. */
   loadAsset?: (file: string) => Promise<ArrayBuffer>;
+  /** The element that scrolls. Defaults to the page itself. */
+  scroller?: HTMLElement;
   /** Overrides the visitor's system setting. */
   reducedMotion?: boolean;
   onFrame?: (info: FrameInfo) => void;
@@ -63,6 +65,10 @@ class ScenePlayer implements Player {
   #hovered: string | null = null;
   #down: { id: number; x: number; y: number } | null = null;
 
+  /** Animations that follow the page instead of the clock. */
+  #scrolled: Timeline[];
+  #calm: boolean;
+
   #frame = 0;
   #last: number | null = null;
   #abort = new AbortController();
@@ -86,8 +92,12 @@ class ScenePlayer implements Player {
       if (when.event === 'click') this.#clickable.add(when.node);
       if (when.event === 'hoverStart' || when.event === 'hoverEnd') this.#hoverable.add(when.node);
     }
+    const follows = scene.interactions.filter((it) => it.when.event === 'scroll').flatMap((it) => it.do);
+    this.#scrolled = scene.timelines.filter((t) => follows.some((a) => a.action === 'play' && a.timeline === t.id));
+    this.#calm = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.#listen();
     this.#start();
+    this.#scrub();
   }
 
   trigger(event: SceneEvent): void {
@@ -112,7 +122,7 @@ class ScenePlayer implements Player {
 
   /** Load events respect reduced motion: jump to the end of a timeline, and leave loops still. */
   #start(): void {
-    const calm = this.#options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const calm = this.#calm;
     for (const it of this.scene.interactions) {
       if (it.when.event !== 'load') continue;
       for (const action of it.do) {
@@ -123,6 +133,19 @@ class ScenePlayer implements Player {
         } else if (!(calm && action.action === 'playClip')) this.#run(action);
       }
     }
+    this.#wake();
+  }
+
+  /** Puts animations that follow the page at the moment the visitor has scrolled to. */
+  #scrub(): void {
+    if (!this.#scrolled.length) return;
+    const page = this.#options.scroller ?? document.scrollingElement!;
+    const length = page.scrollHeight - page.clientHeight;
+    let progress = length > 0 ? Math.min(Math.max(page.scrollTop / length, 0), 1) : 0;
+    // Reduced motion: one still picture for each section, with nothing moving in between.
+    const steps = Math.max(this.scene.page.sections.length - 1, 1);
+    if (this.#calm) progress = Math.round(progress * steps) / steps;
+    for (const { id, duration } of this.#scrolled) this.playback.seek(id, progress * duration);
     this.#wake();
   }
 
@@ -150,6 +173,10 @@ class ScenePlayer implements Player {
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) =>
       this.canvas.addEventListener(type, fn, { signal });
 
+    if (this.#scrolled.length) {
+      (this.#options.scroller ?? window).addEventListener('scroll', () => this.#scrub(), { signal, passive: true });
+      window.addEventListener('resize', () => this.#scrub(), { signal });
+    }
     on('pointerdown', (e) => { if (e.isPrimary && e.button === 0) this.#down = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
     on('pointercancel', () => { this.#down = null; });
     on('pointerup', (e) => {

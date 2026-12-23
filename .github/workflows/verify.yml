@@ -1,3 +1,4 @@
+# The live editor is built from main. Push work to staging: when every test passes, main moves to it.
 name: Verify
 on:
   push:
@@ -19,3 +20,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run verify
+  release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Never forced, so main can only move forward to a tested commit.
+      - run: git push origin "$GITHUB_SHA:refs/heads/main"

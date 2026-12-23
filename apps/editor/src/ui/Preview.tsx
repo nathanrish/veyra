@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { mount, type Player } from '@veyra/player';
+import { PAGE_CSS, pageHtml } from '@veyra/player/site';
 import { messageOf, type EditorStore } from '../store.ts';
 
-/** Runs the real player on the current scene, exactly as a published page would. */
+/** Runs the real player inside the same HTML a published page has. */
 export function Preview({ store, onClose }: { store: EditorStore; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -11,7 +12,10 @@ export function Preview({ store, onClose }: { store: EditorStore; onClose: () =>
     dialog.current?.showModal();
     let player: Player | undefined;
     let closed = false;
-    mount(stage.current!, store.state.scene, { loadAsset: async (file) => store.files.get(file)! }).then(
+    const { scene } = store.state;
+    const page = stage.current!;
+    page.innerHTML = pageHtml(scene); // Everything the author typed is escaped there.
+    mount(page.querySelector<HTMLElement>('.veyra-scene')!, scene, { scroller: page.parentElement!, loadAsset: async (file) => store.files.get(file)! }).then(
       (p) => { if (closed) p.dispose(); else { player = p; p.canvas.focus(); } },
       (e) => setError(messageOf(e)),
     );
@@ -19,7 +23,8 @@ export function Preview({ store, onClose }: { store: EditorStore; onClose: () =>
   }, [store]);
   return (
     <dialog ref={dialog} className="preview" onClose={onClose} aria-label="Preview">
-      <div ref={stage} className="stage" />
+      <style>{PAGE_CSS}</style>
+      <div className="stage" style={{ background: store.state.scene.background }}><div ref={stage} className="veyra-page" /></div>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary" onClick={() => dialog.current?.close()}>Back to editing</button>
     </dialog>

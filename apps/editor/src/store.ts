@@ -269,9 +269,12 @@ export class EditorStore {
   }
 
   projectFile(): { name: string; bytes: Uint8Array<ArrayBuffer> } {
-    const { scene } = this.#state;
-    const slug = scene.name.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'scene';
-    return { name: slug + PROJECT_FILE_SUFFIX, bytes: packProject(scene, this.files) };
+    return { name: this.fileName(PROJECT_FILE_SUFFIX), bytes: packProject(this.#state.scene, this.files) };
+  }
+
+  /** The project's name as a file name. */
+  fileName(ending: string): string {
+    return (this.#state.scene.name.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'scene') + ending;
   }
 
   async #open(id: string, scene: Scene, files: Map<string, ArrayBuffer>, revision: number): Promise<void> {

@@ -89,6 +89,8 @@ const event = z.discriminatedUnion('event', [
   z.strictObject({ event: z.literal('hoverEnd'), node: id }),
   /** A KeyboardEvent.code, such as "Space" or "KeyA". */
   z.strictObject({ event: z.literal('key'), key: z.string() }),
+  /** Ties animations to the page: its top is their start and its bottom is their end. Only for "play". */
+  z.strictObject({ event: z.literal('scroll') }),
 ]);
 
 const action = z.discriminatedUnion('action', [
@@ -99,6 +101,19 @@ const action = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('hide'), node: id }),
   z.strictObject({ action: z.literal('openLink'), url: httpsUrl }),
 ]);
+
+const text = (max: number) => z._default(z.string().check(z.maxLength(max)), '');
+
+/** What a published page says around the scene. Plain text, never markup. */
+const page = z.strictObject({
+  description: text(300),
+  /** Each fills one screen. The visitor scrolls through them while the scene stays in place. */
+  sections: z._default(z.array(z.strictObject({
+    heading: text(120),
+    text: text(2000),
+    side: z._default(z.enum(['left', 'center', 'right']), 'left'),
+  })).check(z.maxLength(20)), []),
+});
 
 const sceneSchema = z.strictObject({
   formatVersion: z.literal(FORMAT_VERSION),
@@ -113,6 +128,7 @@ const sceneSchema = z.strictObject({
     }),
     { position: [0, 2, 6], target: [0, 0.5, 0], fov: 40 },
   ),
+  page: z._default(page, { description: '', sections: [] }),
   assets: z._default(z.array(z.strictObject({ id, file: assetPath })), []),
   nodes: z.array(node),
   timelines: z._default(z.array(timeline), []),
@@ -122,6 +138,7 @@ const sceneSchema = z.strictObject({
 });
 
 export type Scene = z.output<typeof sceneSchema>;
+export type Section = Scene['page']['sections'][number];
 export type SceneNode = Scene['nodes'][number];
 export type Timeline = Scene['timelines'][number];
 export type Track = Timeline['tracks'][number];
@@ -217,6 +234,7 @@ function findBrokenReferences(scene: Scene): string[] {
     const where = `interaction ${i + 1}`;
     if ('node' in it.when && !nodes.has(it.when.node)) problems.push(`${where}: missing node "${it.when.node}"`);
     for (const a of it.do) {
+      if (it.when.event === 'scroll' && a.action !== 'play') problems.push(`${where}: scrolling can only play animations`);
       if ('timeline' in a && !timelines.has(a.timeline)) problems.push(`${where}: missing timeline "${a.timeline}"`);
       if ('node' in a) {
         if (!nodes.has(a.node)) problems.push(`${where}: missing node "${a.node}"`);

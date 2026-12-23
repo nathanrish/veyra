@@ -5,6 +5,7 @@ import { Viewport } from '../viewport.ts';
 import { Inspector } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
 import { Projects } from './Projects.tsx';
+import { Publish } from './Publish.tsx';
 import { SceneList } from './SceneList.tsx';
 import { TimelinePanel } from './TimelinePanel.tsx';
 
@@ -20,7 +21,7 @@ const SAVE_TEXT: Record<SaveState, string> = {
 export function App({ store }: { store: EditorStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const [open, setOpen] = useState<'projects' | 'preview' | null>(null);
+  const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | null>(null);
   const stage = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -67,8 +68,9 @@ export function App({ store }: { store: EditorStore }) {
           <button onClick={() => store.undo()} disabled={!state.undoLabel} title={state.undoLabel ? `Undo: ${state.undoLabel}` : undefined}>Undo</button>
           <button onClick={() => store.redo()} disabled={!state.redoLabel} title={state.redoLabel ? `Redo: ${state.redoLabel}` : undefined}>Redo</button>
           <button onClick={() => setOpen('projects')}>Projects</button>
-          <button onClick={download}>Download</button>
-          <button className="primary" onClick={() => setOpen('preview')}>Preview</button>
+          <button onClick={download} title="Download the project file">Download</button>
+          <button onClick={() => setOpen('preview')}>Preview</button>
+          <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
       <SceneList {...{ store, state, viewport }} />
@@ -91,6 +93,7 @@ export function App({ store }: { store: EditorStore }) {
       <Inspector {...{ store, state, viewport }} />
       <TimelinePanel {...{ store, state }} />
       {open === 'projects' && <Projects store={store} onClose={() => setOpen(null)} />}
+      {open === 'publish' && <Publish store={store} onClose={() => setOpen(null)} />}
       {open === 'preview' && <Preview store={store} onClose={() => setOpen(null)} />}
     </div>
   );

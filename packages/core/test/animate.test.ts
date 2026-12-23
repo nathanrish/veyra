@@ -156,3 +156,12 @@ describe('any series of edits', () => {
     }
   });
 });
+
+describe('the page', () => {
+  it('P3-03 lets scrolling play animations and nothing else', () => {
+    const scene = robot();
+    const scroll = (action: object) => () => parseScene({ ...scene, interactions: [{ when: { event: 'scroll' }, do: [action] }] });
+    expect(scroll({ action: 'play', timeline: 'jump' })).not.toThrow();
+    expect(scroll({ action: 'hide', node: 'stage' })).toThrow(/scrolling can only play/);
+  });
+});

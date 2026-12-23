@@ -17,7 +17,7 @@
     "test": "vitest run packages apps",
     "build": "npm run example && vite build apps/demo && vite build apps/editor",
     "size": "node scripts/size.mjs",
-    "e2e": "node e2e/demo.mjs && node e2e/editor.mjs && node e2e/timeline.mjs && node e2e/monkey.mjs",
+    "e2e": "node e2e/demo.mjs && node e2e/editor.mjs && node e2e/timeline.mjs && node e2e/publish.mjs && node e2e/monkey.mjs",
     "spec": "node scripts/spec.mjs",
     "verify": "npm run check && npm run spec && npm test && npm run build && npm run size && npm run e2e"
   },

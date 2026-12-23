@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { setReaction, type Action, type Reaction, type SceneEvent, type SceneNode } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
-import { keyName } from './TimelinePanel.tsx';
+import { canScroll, keyName, NOTHING_TO_SCROLL } from './TimelinePanel.tsx';
 
 const NODE_EVENTS = [
   { event: 'click', name: 'Clicked or tapped' }, { event: 'hoverStart', name: 'Mouse moves over' }, { event: 'hoverEnd', name: 'Mouse leaves' },
@@ -12,16 +12,17 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
   const { scene } = state;
   const mine = scene.interactions
     .map((reaction, index) => ({ reaction, index }))
-    .filter(({ reaction: { when } }) => (node ? 'node' in when && when.node === node.id : when.event === 'load' || when.event === 'key'));
+    .filter(({ reaction: { when } }) => (node ? 'node' in when && when.node === node.id : !('node' in when)));
   const save = (label: string, index: number, reaction: Reaction | null) => store.commit(label, setReaction(scene, index, reaction));
   const add = (when: SceneEvent) => {
     const step = firstAction(store, state, node);
-    if (step) save('Add reaction', scene.interactions.length, { when, do: [step] });
+    if (when.event === 'scroll' && step?.action !== 'play') store.notify('Make an animation first, so there is something for scrolling to move.');
+    else if (step) save('Add reaction', scene.interactions.length, { when, do: [step] });
     else store.notify('Make an animation or add an object first, so there is something to react with.');
   };
   return (
     <>
-      <h2>{node ? 'Reactions' : 'When the page opens or a key is pressed'}</h2>
+      <h2>{node ? 'Reactions' : 'Page reactions'}</h2>
       {mine.map(({ reaction, index }) => (
         <div className="reaction" key={index}>
           <div className="when">
@@ -32,15 +33,16 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
               </select>
             ) : reaction.when.event === 'key' ? (
               <KeyPicker code={reaction.when.key} onPick={(key) => save('Change key', index, { ...reaction, when: { event: 'key', key } })} />
-            ) : <strong>Page opens</strong>}
+            ) : <strong>{reaction.when.event === 'load' ? 'Page opens' : 'Page scrolls'}</strong>}
             <button className="mini" aria-label="Remove reaction" title="Remove" onClick={() => save('Remove reaction', index, null)}>×</button>
           </div>
           {reaction.do.map((action, i) => (
             <ActionEditor key={i} {...{ store, state, action }}
-              inLoad={reaction.when.event === 'load'}
+              event={reaction.when.event}
               onChange={(next) => save('Change reaction', index, { ...reaction, do: reaction.do.map((a, j) => (j === i ? next : a)) })}
               onRemove={reaction.do.length > 1 ? () => save('Remove step', index, { ...reaction, do: reaction.do.filter((_, j) => j !== i) }) : undefined} />
           ))}
+          {reaction.when.event === 'scroll' && !canScroll(scene) && <p className="error">{NOTHING_TO_SCROLL}</p>}
           <button onClick={() => {
             const step = firstAction(store, state, node);
             if (step) save('Add step', index, { ...reaction, do: [...reaction.do, step] });
@@ -51,6 +53,7 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
         {node ? <button onClick={() => add({ event: 'click', node: node.id })}>Add a reaction</button> : <>
           <button onClick={() => add({ event: 'load' })}>When the page opens</button>
           <button onClick={() => add({ event: 'key', key: 'Space' })}>When a key is pressed</button>
+          <button onClick={() => add({ event: 'scroll' })}>When the page scrolls</button>
         </>}
       </div>
     </>
@@ -66,8 +69,8 @@ function firstAction(store: EditorStore, { scene }: EditorState, node?: SceneNod
   return clip ? { action: 'playClip', node: target.id, clip, loop: false } : { action: 'hide', node: target.id };
 }
 
-function ActionEditor({ store, state, action, inLoad, onChange, onRemove }: {
-  store: EditorStore; state: EditorState; action: Action; inLoad: boolean; onChange: (a: Action) => void; onRemove?: () => void;
+function ActionEditor({ store, state, action, event, onChange, onRemove }: {
+  store: EditorStore; state: EditorState; action: Action; event: SceneEvent['event']; onChange: (a: Action) => void; onRemove?: () => void;
 }) {
   const { timelines, nodes } = state.scene;
   const things = nodes.filter((n) => !n.light);
@@ -83,13 +86,15 @@ function ActionEditor({ store, state, action, inLoad, onChange, onRemove }: {
     { value: 'show', name: 'Show', make: node ? () => ({ action: 'show', node }) : null },
     { value: 'hide', name: 'Hide', make: node ? () => ({ action: 'hide', node }) : null },
     // Browsers and visitors both object to a page that opens links by itself.
-    { value: 'openLink', name: 'Open a link', make: inLoad ? null : () => ({ action: 'openLink', url: 'https://example.com/' }) },
+    { value: 'openLink', name: 'Open a link', make: event === 'load' ? null : () => ({ action: 'openLink', url: 'https://example.com/' }) },
   ];
+  // Scrolling sets how far an animation has got, which only makes sense for playing one.
+  const allowed = (k: (typeof kinds)[number]) => k.make && (event !== 'scroll' || k.value === 'play');
   return (
     <div className="action">
       <div className="when">
         <select aria-label="Do" value={action.action} onChange={(e) => onChange(kinds.find((k) => k.value === e.target.value)!.make!())}>
-          {kinds.map((k) => <option key={k.value} value={k.value} disabled={!k.make && k.value !== action.action}>{k.name}</option>)}
+          {kinds.map((k) => <option key={k.value} value={k.value} disabled={!allowed(k) && k.value !== action.action}>{k.name}</option>)}
         </select>
         {onRemove && <button className="mini" aria-label="Remove step" title="Remove step" onClick={onRemove}>×</button>}
       </div>

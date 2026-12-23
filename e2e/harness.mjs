@@ -11,7 +11,7 @@ const { headers: [{ headers }] } = JSON.parse(await readFile('vercel.json', 'utf
 const server = await preview({ root: 'apps/editor', logLevel: 'error', preview: { port: 0, host: '127.0.0.1', headers: Object.fromEntries(headers.map((h) => [h.key, h.value])) } });
 /** Tests the built files here, or a live copy when SITE is set. */
 export const url = process.env.SITE ?? `http://127.0.0.1:${server.httpServer.address().port}/`;
-const browser = await chromium.launch({
+export const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });

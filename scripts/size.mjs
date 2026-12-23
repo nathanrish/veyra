@@ -5,7 +5,7 @@ import { build } from 'vite';
 const BUDGET_KB = 250;
 const { output } = [await build({
   configFile: false, logLevel: 'error',
-  build: { write: false, target: 'es2022', lib: { entry: 'packages/player/src/index.ts', formats: ['es'] } },
+  build: { write: false, target: 'es2022', lib: { fileName: 'veyra', entry: 'packages/player/src/boot.ts', formats: ['es'] } },
 })].flat()[0];
 let first = 0;
 for (const chunk of output.filter((c) => c.type === 'chunk')) {

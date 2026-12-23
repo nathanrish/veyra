@@ -1,7 +1,7 @@
 import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   CAMERA, easeAt, lastKeyTime, moveKeys, removeKeys, removeRow, rowsOf, setEase, setReaction, updateTimeline, valuesAt,
-  type Key, type Property, type Row, type SceneEvent, type Timeline, type Values,
+  type Key, type Property, type Row, type Scene, type SceneEvent, type Timeline, type Values,
 } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
 import { Field, NumberInput } from './fields.tsx';
@@ -150,20 +150,31 @@ function Starters({ store, state, timeline }: { store: EditorStore; state: Edito
     setReaction(state.scene, state.scene.interactions.length, { when, do: [{ action: 'play', timeline: timeline.id }] }));
   const node = state.scene.nodes.find((n) => n.id === state.selection && !n.light);
   if (starters.length) {
-    return <p className="starters quiet">Plays when {starters.map((s) => describe(store, s.when)).join(', or when ')}.</p>;
+    const stuck = starters.some((s) => s.when.event === 'scroll') && !canScroll(state.scene);
+    return (
+      <p className="starters quiet">
+        Plays when {starters.map((s) => describe(store, s.when)).join(', or when ')}.{stuck && ` ${NOTHING_TO_SCROLL}`}
+      </p>
+    );
   }
   return (
     <p className="starters">
       <span>Nothing plays this yet.</span>
       <button onClick={() => start({ event: 'load' }, 'Play when the page opens')}>Play when the page opens</button>
+      <button onClick={() => start({ event: 'scroll' }, 'Play when the page scrolls')}>Play when the page scrolls</button>
       {node && <button onClick={() => start({ event: 'click', node: node.id }, 'Play on click')}>Play when {store.nameOf(node.id)} is clicked</button>}
     </p>
   );
 }
 
+/** One section fits on one screen, so it takes two before there is anything to scroll. */
+export const canScroll = (scene: Scene) => scene.page.sections.length > 1;
+export const NOTHING_TO_SCROLL = 'The page is too short to scroll: add at least two sections under Page.';
+
 export function describe(store: EditorStore, when: SceneEvent): string {
   switch (when.event) {
     case 'load': return 'the page opens';
+    case 'scroll': return 'the page scrolls';
     case 'click': return `${store.nameOf(when.node)} is clicked`;
     case 'hoverStart': return `the mouse is over ${store.nameOf(when.node)}`;
     case 'hoverEnd': return `the mouse leaves ${store.nameOf(when.node)}`;
