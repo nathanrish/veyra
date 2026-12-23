@@ -29,6 +29,9 @@ export interface Controls {
 /** What the physics needs from the picture. */
 export interface Stage {
   object(id: string): Object3D;
+  /** The scene's own camera, which can follow the player. */
+  own: { position: Vector3; target: Vector3 };
+  /** What the picture is taken with now, which "forwards" is seen from. */
   camera: { position: Vector3 };
   target: Vector3;
   moveShadows(x: number, y: number, z: number): void;
@@ -226,8 +229,8 @@ class Hero {
 
     this.#cameraAt = this.#start.clone();
     this.#cameraBefore = this.#start.clone();
-    this.#cameraRest = stage.camera.position.clone();
-    this.#targetRest = stage.target.clone();
+    this.#cameraRest = stage.own.position.clone();
+    this.#targetRest = stage.own.target.clone();
     if (!before) return;
     this.#start = before.#start;
     this.#cameraRest = before.#cameraRest;
@@ -374,8 +377,8 @@ class Hero {
     place(this.#object, middle.add(this.#toOrigin.clone().applyQuaternion(by)), by.multiply(this.#turned));
     if (this.player.camera !== 'follow') return;
     const gone = new Vector3().lerpVectors(this.#cameraBefore, this.#cameraAt, share).sub(this.#start);
-    this.stage.camera.position.copy(this.#cameraRest).add(gone);
-    this.stage.target.copy(this.#targetRest).add(gone);
+    this.stage.own.position.copy(this.#cameraRest).add(gone);
+    this.stage.own.target.copy(this.#targetRest).add(gone);
     this.stage.moveShadows(...(gone.round().toArray() as [number, number, number])); // Whole steps, so edges do not shimmer.
   }
 }

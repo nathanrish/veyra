@@ -1,6 +1,6 @@
 import { LoopOnce, LoopRepeat, Vector3 } from 'three';
 import {
-  GameRules, isGame, parseScene, Playback, usesPhysics, type Action, type Scene, type SceneEvent, type Timeline, type Track,
+  Director, GameRules, isGame, Journey, parseScene, Playback, usesPhysics, type Action, type Arrival, type Scene, type SceneEvent, type Timeline, type Track,
 } from '@veyra/core';
 import { download, readModel, type Model } from './models.ts';
 import type { GameScreen } from './game.ts';
@@ -15,6 +15,9 @@ const STILL = { right: 0, ahead: 0, jump: false };
 /** A finger that moves further than this was scrolling or dragging, not tapping. */
 const TAP_SLOP_PX = 10;
 
+/** From the end of a game's opening to where it is played from. */
+const TO_THE_PLAYER: Arrival = { seconds: 1, ease: 'inOut' };
+
 export interface MountOptions {
   /** Where the scene's relative asset paths start. Defaults to the page's address. */
   baseUrl?: string | URL;
@@ -24,6 +27,8 @@ export interface MountOptions {
   scroller?: HTMLElement;
   /** Overrides the visitor's system setting. */
   reducedMotion?: boolean;
+  /** The stop of the journey to begin at, counted from zero. */
+  firstStop?: number;
   onFrame?: (info: FrameInfo) => void;
 }
 
@@ -79,8 +84,11 @@ class ScenePlayer implements Player {
   readonly canvas: HTMLCanvasElement;
   readonly playback: Playback;
 
-  /** A game is ready until Start, and ended until Play again. Everything else plays from the beginning. */
-  #stage: 'ready' | 'playing' | 'ended';
+  /**
+   * A game is ready until Start, and ended until Play again. A journey is its opening, during
+   * which nothing can be won or lost. Everything else plays from the beginning.
+   */
+  #stage: 'ready' | 'opening' | 'playing' | 'ended';
   #rules: GameRules;
   #screen: GameScreen | null;
   #physics: Physics | null = null;
@@ -94,6 +102,10 @@ class ScenePlayer implements Player {
   #hoverable = new Set<string>();
   #hovered: string | null = null;
   #down: { id: number; x: number; y: number } | null = null;
+
+  /** What the picture shows: the scene's own camera, a stop of the journey, or a camera that a reaction chose. */
+  #director: Director;
+  #journey: Journey | null = null;
 
   /** Animations that follow the page instead of the clock. */
   #scrolled: Timeline[];
@@ -123,19 +135,41 @@ class ScenePlayer implements Player {
     const game = isGame(scene);
     this.#stage = game ? 'ready' : 'playing';
     this.#rules = new GameRules(scene, (it) => this.#react(it.do));
+    this.#director = this.#direct();
     this.#screen = extras.screen && new extras.screen.GameScreen(container, scene);
     this.#steps = new Steps(extras.physics?.STEP ?? 1);
     // With reduced motion, things that would fall as soon as the page opens stay where they are.
     this.#makePhysics = extras.physics && (game || !this.#calm) ? (before) => new extras.physics!.Physics(this.scene, this.view, before) : null;
     this.#physics = this.#makePhysics?.() ?? null;
     this.#listen();
+    if (!game) this.#setOff();
     this.#start();
     this.#scrub();
     this.#showScore();
-    if (game) void this.#screen!.start().then(() => this.#begin());
+    if (game) void this.#screen!.start().then(() => this.#begin(true));
   }
 
-  focus(): void { if (this.#stage === 'playing') this.canvas.focus({ preventScroll: true }); else this.#screen?.focus(); }
+  #direct(): Director { return new Director(() => this.view.poseOf(null), this.#calm); }
+
+  /** Begins the journey, if there is one. In a game it is the opening. */
+  #setOff(onEnd?: () => void): void {
+    const { journey: stops } = this.scene;
+    if (!stops.length) return;
+    const first = this.#options.firstStop ?? 0;
+    this.#journey = new Journey({
+      stops, director: this.#director, look: (id) => this.view.poseOf(id), calm: this.#calm,
+      value: (counter) => this.#rules.value(counter), onEnd,
+    }, first);
+    const page = this.#page;
+    if (first) page.scrollTop = this.#journey.pageAt(first) * (page.scrollHeight - page.clientHeight);
+  }
+
+  get #page(): Element { return this.#options.scroller ?? document.scrollingElement!; }
+
+  focus(): void { if (this.#stage === 'playing') this.#takeKeys(); else this.#screen?.focus(); }
+
+  /** Takes the keyboard without a ring around the picture, which nobody asked for by pressing a key. */
+  #takeKeys(): void { this.canvas.focus({ preventScroll: true, focusVisible: false } as FocusOptions); }
 
   get speed(): number { return this.#speed; }
   set speed(speed: number) { this.#speed = speed; this.#wake(); }
@@ -150,6 +184,7 @@ class ScenePlayer implements Player {
       if (when.event === 'click') this.#clickable.add(when.node);
       if (when.event === 'hoverStart' || when.event === 'hoverEnd') this.#hoverable.add(when.node);
     }
+    for (const { next } of this.scene.journey) if (next.event === 'click') this.#clickable.add(next.node);
   }
 
   update(scene: Scene): void {
@@ -186,8 +221,8 @@ class ScenePlayer implements Player {
     this.#begin();
   }
 
-  /** Starts a game from scratch, the first time and every time after. */
-  #begin(): void {
+  /** Starts a game from scratch, the first time and every time after. Its opening is shown only once. */
+  #begin(opening = false): void {
     this.#rules.reset();
     this.playback.reset();
     for (const entry of this.view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
@@ -196,12 +231,25 @@ class ScenePlayer implements Player {
     this.#physics?.dispose();
     this.#physics = this.#makePhysics?.() ?? null;
     this.#steps.reset();
-    this.#stage = 'playing';
-    this.#screen?.setPlaying(true);
-    if (isGame(this.scene)) this.focus();
+    this.#director = this.#direct();
+    this.#journey = null;
+    const game = isGame(this.scene);
+    if (!game) this.#setOff();
+    else if (opening) this.#setOff(() => this.#play());
+    if (game && this.#journey) this.#stage = 'opening'; else this.#play();
+    if (game) this.#takeKeys();
     this.#start();
     this.#scrub();
     this.#showScore();
+  }
+
+  /** The visitor takes over. */
+  #play(): void {
+    if (this.#stage === 'opening') this.#director.settle(() => this.view.poseOf(null), TO_THE_PLAYER);
+    this.#journey = isGame(this.scene) ? null : this.#journey;
+    this.#stage = 'playing';
+    this.#screen?.setPlaying(true);
+    this.#react([]); // The game may have been decided as it opened.
   }
 
   #showScore(): void { this.#screen?.show((counter) => this.#rules.value(counter), this.#rules.secondsLeft); }
@@ -210,6 +258,7 @@ class ScenePlayer implements Player {
     for (const it of this.scene.interactions) {
       if (this.#stage === 'playing' && sameEvent(it.when, event)) this.#react(it.do);
     }
+    this.#journey?.trigger(event);
     this.#wake();
   }
 
@@ -254,10 +303,11 @@ class ScenePlayer implements Player {
 
   /** Puts animations that follow the page at the moment the visitor has scrolled to. */
   #scrub(): void {
-    if (!this.#scrolled.length) return;
-    const page = this.#options.scroller ?? document.scrollingElement!;
+    if (!this.#followsPage) return;
+    const page = this.#page;
     const length = page.scrollHeight - page.clientHeight;
     let progress = length > 0 ? Math.min(Math.max(page.scrollTop / length, 0), 1) : 0;
+    this.#journey?.scroll(progress);
     // Reduced motion: one still picture for each section, with nothing moving in between.
     const steps = Math.max(this.scene.page.sections.length - 1, 1);
     if (this.#calm) progress = Math.round(progress * steps) / steps;
@@ -265,8 +315,20 @@ class ScenePlayer implements Player {
     this.#wake();
   }
 
+  get #followsPage(): boolean { return this.#scrolled.length > 0 || this.scene.journey.some((s) => s.next.event === 'scroll'); }
+
+  /** A press on the picture itself, whatever it hit. An opening can always be hurried along. */
+  #tap(): void {
+    if (this.#stage === 'opening') this.#journey?.skip(); else this.#journey?.trigger({ event: 'tap' });
+    this.#wake();
+  }
+
   #run(a: Action): void {
     switch (a.action) {
+      case 'view':
+        if (a.camera === null) this.#director.showHome(a.arrive);
+        else this.#director.show(() => this.view.poseOf(a.camera), a.arrive, a.back);
+        return;
       case 'play': return this.playback.play(a.timeline);
       case 'pause': return this.playback.pause(a.timeline);
       case 'show': this.view.object(a.node).visible = true; return;
@@ -289,7 +351,7 @@ class ScenePlayer implements Player {
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) =>
       this.canvas.addEventListener(type, fn, { signal });
 
-    if (this.#scrolled.length) {
+    if (this.#followsPage) {
       (this.#options.scroller ?? window).addEventListener('scroll', () => this.#scrub(), { signal, passive: true });
       window.addEventListener('resize', () => this.#scrub(), { signal });
     }
@@ -300,14 +362,22 @@ class ScenePlayer implements Player {
       if (!down || down.id !== e.pointerId) return;
       this.#down = null;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP_PX) return;
-      const node = this.#pick(e, this.#clickable);
+      const node = this.#stage === 'opening' ? null : this.#pick(e, this.#clickable);
+      const tapped = !node || this.#journey?.next?.event === 'tap'; // Asked first: the click may lead on by itself.
       if (node) this.trigger({ event: 'click', node });
+      if (tapped) this.#tap();
     });
     // Touch has no hover: a finger resting on something is about to tap it.
     on('pointermove', (e) => { if (e.pointerType === 'mouse') this.#hover(e); });
     on('pointerleave', () => this.#setHovered(null));
     on('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const { next } = this.#journey ?? {};
+      if ((e.code === 'Enter' || e.code === 'Space') && (this.#stage === 'opening' || next?.event === 'tap')) {
+        e.preventDefault();
+        return this.#tap();
+      }
+      if (next?.event === 'key' && next.key === e.code) { e.preventDefault(); return this.trigger({ event: 'key', key: e.code }); }
       if (!this.scene.interactions.some((i) => i.when.event === 'key' && i.when.key === e.code)) return;
       e.preventDefault(); // Space would scroll the page.
       this.trigger({ event: 'key', key: e.code });
@@ -315,7 +385,9 @@ class ScenePlayer implements Player {
   }
 
   #hover(e: PointerEvent): void {
-    if (this.#clickable.size) this.canvas.style.cursor = this.#pick(e, this.#clickable) ? 'pointer' : '';
+    if (this.#clickable.size || this.#journey) {
+      this.canvas.style.cursor = this.#journey?.next?.event === 'tap' || this.#pick(e, this.#clickable) ? 'pointer' : '';
+    }
     if (this.#hoverable.size) this.#setHovered(this.#pick(e, this.#hoverable));
   }
 
@@ -364,7 +436,10 @@ class ScenePlayer implements Player {
     const seconds = (Math.min(gapMs ?? 0, 100) / 1000) * this.#speed;
     if (this.#physics) this.#physics.show(this.#steps.run(seconds, this.#step));
     else this.#advance(seconds);
-    const moving = this.#speed > 0 && (this.playback.active || [...this.view.clips.values()].some((c) => c.playing > 0)
+    this.#director.advance(seconds);
+    this.#journey?.advance(seconds);
+    this.view.aim(this.#director.pose());
+    const moving = this.#speed > 0 && (this.playback.active || this.#director.active || this.#journey?.active || [...this.view.clips.values()].some((c) => c.playing > 0)
       || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active)));
     if (this.#stage === 'playing') this.#showScore();
     this.view.draw();

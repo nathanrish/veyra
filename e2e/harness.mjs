@@ -1,6 +1,8 @@
 // What the editor's browser tests share. Run "npm run build" first. Pass a folder to also save screenshots there.
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { unzipSync } from 'fflate';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 
@@ -38,6 +40,53 @@ export const button = (page, name) => page.getByRole('button', { name, exact: tr
 export const newProject = async (page) => {
   await button(page, 'Projects').click(); await button(page, 'New project').click();
   await page.waitForFunction(() => window.veyraEditor.viewport && window.veyraEditor.store.state.scene.name === 'Untitled scene');
+};
+
+/** Any static host: the files under a folder of the site, with ordinary types and no special headers. */
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', json: 'application/json', glb: 'model/gltf-binary' };
+export async function host(files) {
+  const server = createServer((request, response) => {
+    let path = request.url.replace('/some/folder/', '');
+    if (path === '') path = 'index.html';
+    const file = files.get(path);
+    if (!file) return response.writeHead(404).end();
+    response.writeHead(200, { 'Content-Type': TYPES[path.split('.').at(-1)] ?? 'text/plain' }).end(file);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  return { url: `http://127.0.0.1:${server.address().port}/some/folder/`, close: () => server.close() };
+}
+
+/** Opens a published page as a visitor would. Fails if it calls anywhere else or logs an error. */
+export async function visit(files, options = {}) {
+  const site = await host(files);
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...options });
+  const page = await context.newPage();
+  const problems = [];
+  page.on('request', (r) => { if (!r.url().startsWith(site.url) && !/^(blob|data):/.test(r.url())) problems.push(`called ${r.url()}`); });
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.location().url)) problems.push(m.text()); });
+  page.on('response', (r) => { if (r.status() >= 400 && !/favicon/.test(r.url())) problems.push(`${r.status()} ${r.url()}`); });
+  await page.goto(site.url);
+  await page.locator('.veyra-message').waitFor({ state: 'detached' });
+  await page.waitForTimeout(300);
+  return { page, async close() { assert.deepEqual(problems, []); await context.close(); site.close(); } };
+}
+/** The files of the site that the editor publishes. */
+export async function download(page) {
+  await button(page, 'Publish').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Download the site').click()]);
+  assert.match(file.suggestedFilename(), /-site\.zip$/);
+  await button(page, 'Close').click();
+  return new Map(Object.entries(unzipSync(await readFile(await file.path()))));
+}
+
+const axe = await readFile('node_modules/axe-core/axe.min.js', 'utf8');
+export const accessible = async (page, what) => {
+  await page.evaluate(axe);
+  assert.deepEqual(await page.evaluate(async () => {
+    const { violations } = await window.axe.run(document, { preload: false, runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] });
+    return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  }), [], what);
 };
 
 /** Runs named tests three at a time, then exits with 1 if any failed. A second argument runs only matching names. */

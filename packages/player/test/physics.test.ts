@@ -21,7 +21,7 @@ function world(nodes: object[], extra: object = {}, dress?: (stage: Stage) => vo
   const objects = new Map(scene.nodes.map((n) => { const o = createObject(n); placeObject(o, n); return [n.id, o]; }));
   for (const n of scene.nodes) (n.parent ? objects.get(n.parent)! : root).add(objects.get(n.id)!);
   const stage: Stage = {
-    object: (id) => objects.get(id)!, camera: { position: new Vector3(0, 3, 8) }, target: new Vector3(), moveShadows() {},
+    object: (id) => objects.get(id)!, camera: { position: new Vector3(0, 3, 8) }, target: new Vector3(), own: { position: new Vector3(0, 3, 8), target: new Vector3() }, moveShadows() {},
   };
   dress?.(stage);
   let physics = new Physics(scene, stage);
@@ -175,21 +175,21 @@ describe('the player', () => {
   it('P4-08 the camera follows, or stays', () => {
     const follow = world([floor, hero]);
     follow.go(3, AHEAD); follow.go(1.5);
-    expect(follow.stage.camera.position.z - 8).toBeCloseTo(follow.at().z, 1);
-    expect(follow.stage.target.z).toBeCloseTo(follow.at().z, 1);
+    expect(follow.stage.own.position.z - 8).toBeCloseTo(follow.at().z, 1);
+    expect(follow.stage.own.target.z).toBeCloseTo(follow.at().z, 1);
     const fixed = world([floor, hero], { player: { node: 'hero', camera: 'fixed' } });
     fixed.go(3, AHEAD);
-    expect(fixed.stage.camera.position.toArray()).toEqual([0, 3, 8]);
+    expect(fixed.stage.own.position.toArray()).toEqual([0, 3, 8]);
   });
   it('P5-03 carries on where it was when the scene is changed during play', () => {
     const w = world([floor, hero], {});
     w.go(1, { ...AHEAD, right: 1 });
     const before = w.at();
-    const camera = w.stage.camera.position.clone();
+    const camera = w.stage.own.position.clone();
     w.replace();
     w.go(STEP);
     expect(w.at().distanceTo(before)).toBeLessThan(0.1);
-    expect(w.stage.camera.position.distanceTo(camera)).toBeLessThan(0.2);
+    expect(w.stage.own.position.distanceTo(camera)).toBeLessThan(0.2);
     const size = w.at().y;
     w.go(0.5);
     expect(w.at().y).toBeCloseTo(size, 2);

@@ -1,11 +1,11 @@
 import {
-  AmbientLight, AnimationMixer, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight,
+  AmbientLight, AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Group, HemisphereLight,
   Mesh, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
   Scene as ThreeScene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
   type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
 } from 'three';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
-import { CAMERA, type Scene, type SceneNode, type Track } from '@veyra/core';
+import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
 import type { Model } from './models.ts';
 
 const RAD = Math.PI / 180;
@@ -23,10 +23,13 @@ export class SceneView {
   readonly three = new ThreeScene();
   /** Holds the scene's own nodes, apart from anything the editor draws around them. */
   readonly root = new Group();
+  /** What the picture is taken with. aim() decides where it stands. */
   readonly camera = new PerspectiveCamera(40, 1, 0.05, 200);
   readonly target = new Vector3();
-  readonly clips = new Map<string, ModelClips>();
   fov = 40;
+  /** The scene's own camera, as animations and the player have moved it, whether or not it is the one in use. */
+  readonly own = { position: new Vector3(), target: new Vector3(), fov: 40 };
+  readonly clips = new Map<string, ModelClips>();
   aspect = 1;
 
   #scene: Scene;
@@ -34,6 +37,8 @@ export class SceneView {
   #objects = new Map<string, Object3D>();
   /** How model parts stood before any animation moved them. */
   #partsAtRest = new Map<Object3D, Object3D>();
+  /** The middle of each thing a camera looks at, in its own space. */
+  #middles = new Map<Object3D, Vector3>();
   #raycaster = new Raycaster();
   #resize: ResizeObserver;
 
@@ -51,6 +56,7 @@ export class SceneView {
     this.#models = models;
     this.#scene = { ...scene, nodes: [] };
     this.update(scene, models);
+    this.aim(this.poseOf(null));
     container.append(this.canvas);
     this.#resize = new ResizeObserver(() => { if (this.#fit()) onResize(); });
     this.#resize.observe(container);
@@ -79,6 +85,7 @@ export class SceneView {
       if (object.parent !== parent) parent.add(object);
     }
     this.#scene = scene;
+    this.#middles.clear();
     this.#placeCamera();
   }
 
@@ -107,9 +114,35 @@ export class SceneView {
 
   #placeCamera(): void {
     const { position, target, fov } = this.#scene.camera;
-    this.camera.position.fromArray(position);
-    this.target.fromArray(target);
+    this.own.position.fromArray(position);
+    this.own.target.fromArray(target);
+    this.own.fov = fov;
+  }
+
+  /** Where one of the scene's cameras stands now, or the scene's own camera for null. */
+  poseOf(camera: string | null): Pose {
+    const shot = this.#scene.cameras.find((c) => c.id === camera);
+    if (!shot) return { position: this.own.position.toArray(), target: this.own.target.toArray(), fov: this.own.fov };
+    return { position: shot.position, target: shot.lookAt ? this.#middleOf(shot.lookAt) : shot.target, fov: shot.fov };
+  }
+
+  aim({ position, target, fov }: Pose): void {
+    this.camera.position.set(...position);
+    this.target.set(...target);
     this.fov = fov;
+  }
+
+  /** The middle of a thing, wherever it has moved to. Measured once, because that takes long for a detailed model. */
+  #middleOf(id: string): [number, number, number] {
+    const object = this.object(id);
+    object.updateWorldMatrix(true, true);
+    let middle = this.#middles.get(object);
+    if (!middle) {
+      const box = new Box3().setFromObject(object);
+      middle = box.isEmpty() ? new Vector3() : object.worldToLocal(box.getCenter(new Vector3()));
+      this.#middles.set(object, middle);
+    }
+    return object.localToWorld(middle.clone()).toArray();
   }
 
   /** A named part of a node's model, if it has one. */
@@ -130,8 +163,8 @@ export class SceneView {
   bind(track: Track): Setter {
     const [group, axis] = track.property.split('.') as [string, 'x' | 'y' | 'z' | undefined];
     if (track.node === CAMERA) {
-      if (group === 'fov') return (v) => { this.fov = v as number; };
-      const vector = group === 'target' ? this.target : this.camera.position;
+      if (group === 'fov') return (v) => { this.own.fov = v as number; };
+      const vector = this.own[group as 'position' | 'target'];
       return (v) => { vector[axis!] = v as number; };
     }
     let object = this.object(track.node);
@@ -154,18 +187,24 @@ export class SceneView {
 
   /** Ids of the nearest visible thing at a point on the page, innermost node first. */
   pick(clientX: number, clientY: number, camera = this.camera): string[] {
+    const chain = this.reach(clientX, clientY, camera)?.chain ?? [];
+    return chain.flatMap((o) => (o.userData.veyraId as string | undefined) ?? []);
+  }
+
+  /** The nearest visible thing at a point on the page: itself and all it is inside of, and how far away it is. */
+  reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number } | null {
     const box = this.canvas.getBoundingClientRect();
     const point = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
     this.#raycaster.setFromCamera(point, camera);
-    for (const hit of this.#raycaster.intersectObjects(this.root.children, true)) {
+    for (const hit of this.#raycaster.intersectObjects(among, true)) {
       const chain: Object3D[] = [];
       for (let o: Object3D | null = hit.object; o; o = o.parent) chain.push(o);
-      if (chain.every((o) => o.visible)) return chain.flatMap((o) => (o.userData.veyraId as string | undefined) ?? []);
+      if (chain.every((o) => o.visible)) return { chain, distance: hit.distance };
     }
-    return [];
+    return null;
   }
 
-  /** Draws through the scene's own camera, or through another one such as the editor's. */
+  /** Draws from where aim() put the camera, or through another one such as the editor's. */
   draw(camera?: PerspectiveCamera): void {
     if (!camera) {
       this.frame(this.camera, this.fov);

@@ -1,8 +1,11 @@
-import { Box3, BoxHelper, GridHelper, Group, Matrix4, Mesh, PerspectiveCamera, Quaternion, Euler, Vector3, type Object3D } from 'three';
+import {
+  Box3, BoxGeometry, BoxHelper, BufferGeometry, Euler, Float32BufferAttribute, GridHelper, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh,
+  MeshBasicMaterial, PerspectiveCamera, Quaternion, SphereGeometry, Vector3, type Object3D,
+} from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SceneView, type Setter } from '@veyra/player/view';
-import { flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Track, type Values } from '@veyra/core';
+import { CAMERA, flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore, type Tool } from './store.ts';
 
 const DEG = 180 / Math.PI;
@@ -10,6 +13,9 @@ const TAP_SLOP_PX = 6;
 type Placement = Pick<SceneNode, 'position' | 'rotation' | 'scale'>;
 const LABELS: Record<Tool, string> = { translate: 'Move', rotate: 'Turn', scale: 'Resize' };
 const GROUPS: Record<Tool, string> = { translate: 'position', rotate: 'rotation', scale: 'scale' };
+
+/** Closer than this to the free camera, a camera in the scene would only fill the picture with its own lines. */
+const TOO_CLOSE = 0.8;
 
 /** The 3D editing view: the shared scene drawing, plus a free camera, handles and a selection box. */
 export class Viewport {
@@ -19,6 +25,8 @@ export class Viewport {
   #handles: TransformControls;
   #outline: BoxHelper | null = null;
   #helpers = new Group();
+  /** Shows where the scene's cameras stand. */
+  #markers = new Map<string, Object3D>();
   #tracks: { track: Track; set: Setter }[] = [];
   /** The version of the animation that #tracks belongs to. */
   #bound: readonly Track[] | null = null;
@@ -67,9 +75,18 @@ export class Viewport {
     this.#redraw();
   }
 
-  /** The free camera as scene camera values. */
-  currentCamera(): Values {
-    return flatten({ position: rounded(this.#camera.position), target: rounded(this.#orbit.target) });
+  /** What is on screen now, as a camera of the scene. */
+  currentView(): Pick<Shot, 'position' | 'target' | 'fov'> {
+    return this.#shown.through
+      ? { position: rounded(this.#view.camera.position), target: rounded(this.#view.target), fov: this.#view.fov }
+      : { position: rounded(this.#camera.position), target: rounded(this.#orbit.target), fov: this.#fov };
+  }
+
+  /** While a camera is being set up, the free view is as wide as that camera's, so taking it over changes nothing. */
+  get #fov(): number {
+    const { scene, panel } = this.#shown;
+    const chosen = panel && panel !== 'journey' ? scene.cameras.find((c) => c.id === panel.camera) : null;
+    return (chosen ?? scene.camera).fov;
   }
 
   /** Where a new object should land: the middle of the view, or beside whatever already stands there. */
@@ -89,7 +106,7 @@ export class Viewport {
     const center = box.isEmpty() ? this.#view.object(id).getWorldPosition(new Vector3()) : box.getCenter(new Vector3());
     const radius = box.isEmpty() ? 1 : Math.min(box.getSize(new Vector3()).length() / 2, 15);
     const away = this.#camera.position.clone().sub(this.#orbit.target).normalize();
-    const shorterFov = this.#shown.scene.camera.fov / DEG;
+    const shorterFov = this.#fov / DEG;
     this.#orbit.target.copy(center);
     this.#camera.position.copy(center).addScaledVector(away, Math.max(radius, 0.2) * 1.2 / Math.sin(shorterFov / 2));
     this.#orbit.update();
@@ -105,9 +122,10 @@ export class Viewport {
     return placement(position, new Euler().setFromQuaternion(turn), scale);
   }
 
-  /** Where a node appears on the page. Used by the browser tests. */
+  /** Where a node or a camera appears on the page. Used by the browser tests. */
   pagePosition(id: string): { x: number; y: number } {
-    const p = this.#view.object(id).getWorldPosition(new Vector3()).project(this.#shown.visitorView ? this.#view.camera : this.#camera);
+    const object = this.#markers.get(id) ?? this.#view.object(id);
+    const p = object.getWorldPosition(new Vector3()).project(this.#shown.through ? this.#view.camera : this.#camera);
     const box = this.#view.canvas.getBoundingClientRect();
     return { x: box.left + ((p.x + 1) / 2) * box.width, y: box.top + ((1 - p.y) / 2) * box.height };
   }
@@ -119,6 +137,7 @@ export class Viewport {
     this.#handles.dispose();
     this.#orbit.dispose();
     this.#outline?.dispose();
+    for (const marker of this.#markers.values()) freeMarker(marker);
     this.#view.dispose();
   }
 
@@ -128,8 +147,16 @@ export class Viewport {
     if (state.scene !== before.scene) this.#view.update(state.scene, this.store.models);
     if (state.scene !== before.scene) this.#bound = null; // Objects may have been rebuilt.
     if (state.scene !== before.scene || state.timelineId !== before.timelineId) this.#pose();
-    this.#handles.setMode(state.tool);
-    if (!this.#handles.dragging) this.#orbit.enabled = !state.visitorView;
+    if (state.scene.cameras !== before.scene.cameras) this.#syncMarkers();
+    // Stepping out of a camera leaves the free view where it stood, ready to be adjusted from there.
+    if (before.through && before.through !== CAMERA && !state.through) {
+      this.#camera.position.copy(this.#view.camera.position);
+      this.#orbit.target.copy(this.#view.target);
+      this.#orbit.update();
+    }
+    this.#handles.setMode(state.selection ? state.tool : 'translate');
+    if (!this.#handles.dragging) this.#orbit.enabled = !state.through;
+    this.#placeMarkers();
     this.#showSelection();
     this.#redraw();
   }
@@ -152,17 +179,19 @@ export class Viewport {
   }
 
   #showSelection(): void {
-    const { selection, part, visitorView } = this.#shown;
-    // Seen through the visitor's camera, the picture should be what a visitor sees.
-    const object = selection && !visitorView
-      ? (part && this.#view.part(selection, part)) || this.#view.object(selection) : null;
+    const { selection, part, panel, through } = this.#shown;
+    const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
+    // Seen through one of the scene's cameras, the picture should be what a visitor sees.
+    const object = through ? null
+      : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
+        : marker?.visible ? marker : null;
     if (object !== (this.#handles.object ?? null)) {
       this.#outline?.removeFromParent();
       this.#outline?.dispose();
       this.#outline = null;
       if (object) {
         this.#handles.attach(object);
-        if (hasMesh(object)) {
+        if (selection && hasMesh(object)) {
           this.#outline = new BoxHelper(object, 0x2447e8);
           this.#view.three.add(this.#outline);
         }
@@ -171,9 +200,47 @@ export class Viewport {
     this.#outline?.update();
   }
 
+  #syncMarkers(): void {
+    const { cameras } = this.#shown.scene;
+    for (const [id, marker] of this.#markers) {
+      if (cameras.some((c) => c.id === id)) continue;
+      if (this.#handles.object === marker) this.#handles.detach();
+      marker.removeFromParent();
+      freeMarker(marker);
+      this.#markers.delete(id);
+    }
+    for (const { id } of cameras) {
+      if (this.#markers.has(id)) continue;
+      const marker = createMarker(id);
+      this.#markers.set(id, marker);
+      this.#helpers.add(marker);
+    }
+  }
+
+  /** Stands every marker where its camera is. What a camera looks at may have moved, so this follows each drawing. */
+  #placeMarkers(): void {
+    let changed = false;
+    for (const [id, marker] of this.#markers) {
+      const { position, target } = this.#view.poseOf(id);
+      const held = this.#handles.dragging && this.#handles.object === marker;
+      if (!held) marker.position.set(...position);
+      marker.lookAt(...target);
+      const visible = held || marker.position.distanceTo(this.#camera.position) > TOO_CLOSE;
+      changed ||= visible !== marker.visible;
+      marker.visible = visible;
+    }
+    if (changed) this.#showSelection();
+  }
+
   #commitDrag(): void {
-    const { selection: id, part, tool } = this.#shown;
+    const { selection: id, part, panel, tool } = this.#shown;
     const object = this.#handles.object;
+    if (!id && object && panel && panel !== 'journey') {
+      const position = rounded(object.position);
+      const { position: before } = this.#view.poseOf(panel.camera);
+      if (position.some((v, i) => Math.abs(v - before[i]!) >= 5e-4)) this.store.changeCamera(panel.camera, 'Move', { position });
+      return;
+    }
     if (!id || !object) return;
     const target = part ? { node: id, part } : { node: id };
     const before = this.store.valuesOf(target);
@@ -196,8 +263,12 @@ export class Viewport {
     canvas.addEventListener('pointerup', (e) => {
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP_PX) return;
       down = null;
-      if (this.#shown.visitorView) return;
-      this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
+      if (this.#shown.through) return;
+      const thing = this.#view.reach(e.clientX, e.clientY, this.#camera);
+      const marker = this.#shown.timelineId ? null : this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#markers.values()]);
+      if (marker && marker.distance < (thing?.distance ?? Infinity)) {
+        this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
+      } else this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
   }
 
@@ -208,9 +279,14 @@ export class Viewport {
   };
 
   #render(): void {
-    this.#helpers.visible = !this.#shown.visitorView;
-    if (this.#shown.visitorView) return this.#view.draw();
-    this.#view.frame(this.#camera, this.#shown.scene.camera.fov);
+    const { through } = this.#shown;
+    this.#helpers.visible = !through;
+    if (through) {
+      this.#view.aim(this.#view.poseOf(through === CAMERA ? null : through));
+      return this.#view.draw();
+    }
+    this.#placeMarkers();
+    this.#view.frame(this.#camera, this.#fov);
     this.#view.draw(this.#camera);
   }
 }
@@ -222,6 +298,30 @@ function placement(position: Vector3, rotation: Euler, scale: Vector3): Placemen
     scale: rounded(scale),
   };
 }
+/** A small camera with the edges of its picture in front of it. Looks along +Z, as lookAt() turns things. */
+function createMarker(id: string): Object3D {
+  const marker = new Group();
+  marker.userData.camera = id;
+  const [w, h, d] = [0.3, 0.2, 0.5];
+  const corners = [[-w, -h, d], [w, -h, d], [w, h, d], [-w, h, d]];
+  const lines = corners.flatMap((corner, i) => [0, 0, 0, ...corner, ...corner, ...corners[(i + 1) % 4]!]);
+  const edges = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(lines, 3));
+  marker.add(
+    new LineSegments(edges, new LineBasicMaterial({ color: 0x2447e8 })),
+    new Mesh(new BoxGeometry(0.16, 0.16, 0.26).translate(0, 0, -0.13), new MeshBasicMaterial({ color: 0x2447e8 })),
+    new Mesh(new SphereGeometry(0.4), new MeshBasicMaterial({ visible: false })), // Never drawn: something big enough to tap.
+  );
+  return marker;
+}
+
+function freeMarker(marker: Object3D): void {
+  marker.traverse((o) => {
+    if (!(o instanceof Mesh || o instanceof LineSegments)) return;
+    o.geometry.dispose();
+    (o.material as LineBasicMaterial).dispose();
+  });
+}
+
 const rounded = (v: Vector3): [number, number, number] => [round(v.x), round(v.y), round(v.z)];
 
 function hasMesh(root: Object3D): boolean {

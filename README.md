@@ -3,7 +3,7 @@
 An open-source tool for making animated, interactive 3D in the browser. It has two parts:
 
 - **Playground** (`/`): six ready-made scenes that anyone can change and play with. No account.
-- **Studio** (`/studio/`): import models, build and light scenes, animate them on a timeline, and publish them as web pages. On the live site it opens for people who sign in with GitHub and are approved.
+- **Studio** (`/studio/`): import models, build and light scenes, animate them on a timeline, order cameras into a journey, and publish them as web pages. On the live site it opens for people who sign in with GitHub and are approved.
 
 Projects stay in their author's browser, and a project file is a plain zip. The server only knows who may open the studio.
 
@@ -15,6 +15,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 3 | Publishing a site folder and to GitHub Pages, and scroll reactions | Done, apart from trying it with real people and a real repository |
 | 4 | Game layer: physics, movement, win conditions | The engine is done. Making games in the studio is next |
 | 5 | Open playground, and sign-in with approval for the studio | Done, apart from trying it with real people |
+| 6 | The whole loop in one scene: shape, look, cameras, play | Cameras and the journey are done. Shaping is next |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -72,6 +73,7 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 
 - Models must be self-contained `.glb` files under 10 MB and 500,000 triangles, and 40 MB together in a project. Draco and KTX2 compression are not supported; meshopt is.
 - An open animation records every change to placement, colour and camera. Choose Done to edit the scene itself.
+- While a journey has stops, it decides what visitors see, and a recorded camera move is not shown. Shadows reach only about 6 units from the middle of the scene, so a camera far from there sees none.
 - Colour and opacity can be changed and animated on basic shapes, not on models.
 - The studio cannot edit a game's rules yet, and there is no sound.
 

@@ -1,6 +1,6 @@
 import type { Key, Scene, Timeline, Track } from './format.ts';
 
-const EASE: Record<Key['ease'], (x: number) => number> = {
+export const EASE: Record<Key['ease'], (x: number) => number> = {
   linear: (x) => x,
   in: (x) => x * x * x,
   out: (x) => 1 - (1 - x) ** 3,

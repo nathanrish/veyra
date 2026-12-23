@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { setReaction, type Action, type Reaction, type SceneEvent, type SceneNode } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
+import { NumberInput } from './fields.tsx';
+import { ArrivalFields } from './JourneyPanel.tsx';
 import { canScroll, keyName, NOTHING_TO_SCROLL } from './TimelinePanel.tsx';
 
 const NODE_EVENTS = [
@@ -13,7 +15,8 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
   const mine = scene.interactions
     .map((reaction, index) => ({ reaction, index }))
     .filter(({ reaction: { when } }) => (node ? 'node' in when && when.node === node.id : !('node' in when)));
-  const save = (label: string, index: number, reaction: Reaction | null) => store.commit(label, setReaction(scene, index, reaction));
+  const save = (label: string, index: number, reaction: Reaction | null, key?: string) =>
+    store.commit(label, setReaction(scene, index, reaction), key && `reaction.${index}.${key}`);
   const add = (when: SceneEvent) => {
     const step = firstAction(store, state, node);
     if (when.event === 'scroll' && step?.action !== 'play') store.notify('Make an animation first, so there is something for scrolling to move.');
@@ -39,7 +42,7 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
           {reaction.do.map((action, i) => (
             <ActionEditor key={i} {...{ store, state, action }}
               event={reaction.when.event}
-              onChange={(next) => save('Change reaction', index, { ...reaction, do: reaction.do.map((a, j) => (j === i ? next : a)) })}
+              onChange={(next, key) => save('Change reaction', index, { ...reaction, do: reaction.do.map((a, j) => (j === i ? next : a)) }, key && `${i}.${key}`)}
               onRemove={reaction.do.length > 1 ? () => save('Remove step', index, { ...reaction, do: reaction.do.filter((_, j) => j !== i) }) : undefined} />
           ))}
           {reaction.when.event === 'scroll' && !canScroll(scene) && <p className="error">{NOTHING_TO_SCROLL}</p>}
@@ -70,9 +73,9 @@ function firstAction(store: EditorStore, { scene }: EditorState, node?: SceneNod
 }
 
 function ActionEditor({ store, state, action, event, onChange, onRemove }: {
-  store: EditorStore; state: EditorState; action: Action; event: SceneEvent['event']; onChange: (a: Action) => void; onRemove?: () => void;
+  store: EditorStore; state: EditorState; action: Action; event: SceneEvent['event']; onChange: (a: Action, key?: string) => void; onRemove?: () => void;
 }) {
-  const { timelines, nodes } = state.scene;
+  const { timelines, nodes, cameras } = state.scene;
   const things = nodes.filter((n) => !n.light);
   const withClips = things.filter((n) => store.clipsOf(n).length);
   const node = ('node' in action ? action.node : undefined) ?? things[0]?.id;
@@ -85,6 +88,7 @@ function ActionEditor({ store, state, action, event, onChange, onRemove }: {
     } : null },
     { value: 'show', name: 'Show', make: node ? () => ({ action: 'show', node }) : null },
     { value: 'hide', name: 'Hide', make: node ? () => ({ action: 'hide', node }) : null },
+    { value: 'view', name: 'Show a camera', make: cameras.length ? () => ({ action: 'view', camera: cameras[0]!.id, arrive: { seconds: 1, ease: 'inOut' } }) : null },
     // Browsers and visitors both object to a page that opens links by itself.
     { value: 'openLink', name: 'Open a link', make: event === 'load' ? null : () => ({ action: 'openLink', url: 'https://example.com/' }) },
   ];
@@ -108,6 +112,24 @@ function ActionEditor({ store, state, action, event, onChange, onRemove }: {
           {things.map((n) => <option key={n.id} value={n.id}>{n.name || n.id}</option>)}
         </select>
       )}
+      {action.action === 'view' && <>
+        <select aria-label="Camera" value={action.camera ?? ''} onChange={(e) => {
+          const { back, ...rest } = action;
+          onChange({ ...rest, camera: e.target.value || null, ...(e.target.value && back ? { back } : {}) });
+        }}>
+          {cameras.map((c) => <option key={c.id} value={c.id}>{c.name || c.id}</option>)}
+          <option value="">The usual view again</option>
+        </select>
+        <ArrivalFields name="Camera" arrive={action.arrive} onDone={() => store.seal()} onChange={(arrive, key) => onChange({ ...action, arrive }, key)} />
+        {action.camera !== null && (
+          <label className="check"><input type="checkbox" checked={action.back !== undefined} onChange={(e) => {
+            const { back: _, ...rest } = action;
+            onChange(e.target.checked ? { ...rest, back: 2 } : rest);
+          }} />Go back after a while</label>
+        )}
+        {action.back !== undefined && <NumberInput label="Seconds before going back" value={action.back} min={0.1} max={600} step={0.5} onDone={() => store.seal()}
+          onChange={(back) => onChange({ ...action, back }, 'back')} />}
+      </>}
       {action.action === 'playClip' && <>
         <select aria-label="Clip" value={JSON.stringify([action.node, action.clip])} onChange={(e) => {
           const [owner, clip] = JSON.parse(e.target.value) as [string, string];
@@ -146,7 +168,7 @@ function LinkInput({ url, onChange }: { url: string; onChange: (url: string) => 
   );
 }
 
-function KeyPicker({ code, onPick }: { code: string; onPick: (code: string) => void }) {
+export function KeyPicker({ code, onPick }: { code: string; onPick: (code: string) => void }) {
   const [listening, setListening] = useState(false);
   return (
     <button className="key-picker" onClick={() => setListening(true)} onBlur={() => setListening(false)}

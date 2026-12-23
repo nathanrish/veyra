@@ -3,3 +3,4 @@ export * from './playback.ts';
 export * from './edit.ts';
 export * from './animate.ts';
 export * from './game.ts';
+export * from './journey.ts';

@@ -70,6 +70,7 @@ header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: cente
 
 
 .recording { position: absolute; z-index: 1; top: 12px; right: 12px; padding: 9px 12px; border-radius: 10px; background: #c42a19; color: #fff; font-weight: 600 }
+.looking { position: absolute; z-index: 1; top: 12px; right: 12px; padding: 9px 12px; border-radius: 10px; background: var(--panel); font-weight: 600 }
 .timeline { grid-column: 1 / -1; border-top: 1px solid var(--line) }
 .timeline.open { height: 264px; display: flex; flex-direction: column }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 14px }
@@ -105,7 +106,7 @@ button.key[aria-pressed=true]::before { background: var(--blue); box-shadow: 0 0
 .action { display: grid; gap: 6px; padding-left: 10px; border-left: 2px solid var(--line) }
 .when { display: flex; align-items: center; gap: 4px }
 .when > :first-child { flex: 1 }
-.reaction :is(select, input[type=url]) { width: 100%; height: 34px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--field) }
+.reaction :is(select, input:is([type=url], [type=number])) { width: 100%; height: 34px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--field) }
 
 dialog { width: min(560px, calc(100% - 32px)); border: 0; border-radius: 14px; padding: 20px; background: var(--panel); color: var(--ink) }
 dialog::backdrop { background: rgb(10 11 20 / .5) }
@@ -141,7 +142,7 @@ textarea { resize: vertical }
   .lane-row { grid-template-columns: minmax(0, 1fr); gap: 0; padding-inline: 14px }
   .lane-row > span:empty { display: none }
   .lane, button.key { height: 44px; min-height: 44px } button.key { width: 36px; margin-left: -18px }
-  .recording { top: auto; bottom: 12px }
+  .recording, .looking { top: auto; bottom: 12px }
   html { scroll-padding-top: 54vh } /* The 3D view stays put, so never scroll something focused beneath it. */
   .inspector { grid-row: 4; border: 0; border-bottom: 1px solid var(--line) }
   .list { grid-row: 5; border: 0 }

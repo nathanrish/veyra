@@ -8,41 +8,11 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
 import { FakeGitHub, TOKEN } from '../apps/editor/test/fakeGitHub.ts';
-import { browser, button, newProject, open, run, saved, shoot } from './harness.mjs';
+import { accessible, browser, button, download, host, newProject, open, run, saved, shoot, visit } from './harness.mjs';
 
 const scene = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
-const axe = await readFile('node_modules/axe-core/axe.min.js', 'utf8');
 const listed = (page, name) => page.locator('.list').getByRole('list').getByRole('button', { name, exact: true });
 
-/** Any static host: the files under a folder of the site, with ordinary types and no special headers. */
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', json: 'application/json', glb: 'model/gltf-binary' };
-async function host(files) {
-  const server = createServer((request, response) => {
-    let path = request.url.replace('/some/folder/', '');
-    if (path === '') path = 'index.html';
-    const file = files.get(path);
-    if (!file) return response.writeHead(404).end();
-    response.writeHead(200, { 'Content-Type': TYPES[path.split('.').at(-1)] ?? 'text/plain' }).end(file);
-  });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  return { url: `http://127.0.0.1:${server.address().port}/some/folder/`, close: () => server.close() };
-}
-
-/** Opens a published page as a visitor would. Fails if it calls anywhere else or logs an error. */
-async function visit(files, options = {}) {
-  const site = await host(files);
-  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...options });
-  const page = await context.newPage();
-  const problems = [];
-  page.on('request', (r) => { if (!r.url().startsWith(site.url) && !/^(blob|data):/.test(r.url())) problems.push(`called ${r.url()}`); });
-  page.on('pageerror', (e) => problems.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.location().url)) problems.push(m.text()); });
-  page.on('response', (r) => { if (r.status() >= 400 && !/favicon/.test(r.url())) problems.push(`${r.status()} ${r.url()}`); });
-  await page.goto(site.url);
-  await page.locator('.veyra-message').waitFor({ state: 'detached' });
-  await page.waitForTimeout(300);
-  return { page, async close() { assert.deepEqual(problems, []); await context.close(); site.close(); } };
-}
 const picture = (page) => page.locator('.veyra-scene canvas').screenshot();
 const scrollTo = async (page, share) => {
   await page.evaluate((share) => scrollTo(0, share * (document.documentElement.scrollHeight - innerHeight)), share);
@@ -67,13 +37,6 @@ async function writePage(page) {
     await page.getByLabel(`Section ${i + 1} text`).fill(`Words for ${heading}`);
   }
 }
-async function download(page) {
-  await button(page, 'Publish').click();
-  const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Download the site').click()]);
-  assert.match(file.suggestedFilename(), /-site\.zip$/);
-  await button(page, 'Close').click();
-  return new Map(Object.entries(unzipSync(await readFile(await file.path()))));
-}
 /** Sends the editor's calls to a stand-in for GitHub. */
 async function withGitHub(page) {
   const github = new FakeGitHub();
@@ -89,14 +52,6 @@ async function withGitHub(page) {
   });
   return { github, seen };
 }
-const accessible = async (page, what) => {
-  await page.evaluate(axe);
-  assert.deepEqual(await page.evaluate(async () => {
-    const { violations } = await window.axe.run(document, { preload: false, runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] });
-    return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
-  }), [], what);
-};
-
 await run({
   async 'P3-01 P3-05 P3-06 a page is written, undone, and previewed as visitors get it'() {
     const { page, close } = await open();

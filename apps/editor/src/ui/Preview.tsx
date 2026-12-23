@@ -4,7 +4,7 @@ import { PAGE_CSS, pageHtml } from '@veyra/player/site';
 import { messageOf, type EditorStore } from '../store.ts';
 
 /** Runs the real player inside the same HTML a published page has. */
-export function Preview({ store, onClose }: { store: EditorStore; onClose: () => void }) {
+export function Preview({ store, firstStop, onClose }: { store: EditorStore; firstStop: number; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
@@ -15,12 +15,12 @@ export function Preview({ store, onClose }: { store: EditorStore; onClose: () =>
     const { scene } = store.state;
     const page = stage.current!;
     page.innerHTML = pageHtml(scene); // Everything the author typed is escaped there.
-    mount(page.querySelector<HTMLElement>('.veyra-scene')!, scene, { scroller: page.parentElement!, loadAsset: async (file) => store.files.get(file)! }).then(
+    mount(page.querySelector<HTMLElement>('.veyra-scene')!, scene, { scroller: page.parentElement!, firstStop, loadAsset: async (file) => store.files.get(file)! }).then(
       (p) => { if (closed) p.dispose(); else { player = p; p.focus(); } },
       (e) => setError(messageOf(e)),
     );
     return () => { closed = true; player?.dispose(); };
-  }, [store]);
+  }, [store, firstStop]);
   return (
     <dialog ref={dialog} className="preview" onClose={onClose} aria-label="Preview">
       <style>{PAGE_CSS}</style>

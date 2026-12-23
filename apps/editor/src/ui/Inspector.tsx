@@ -1,20 +1,27 @@
 import { useSyncExternalStore } from 'react';
-import { CAMERA, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
+import { CAMERA, flatten, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
+import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { JourneyPanel } from './JourneyPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
 import { Reactions } from './Reactions.tsx';
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
 
-export function Inspector({ store, state, viewport }: Props) {
+export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: (stop: number) => void }) {
   // While animating, the fields show the values at the playhead.
   useSyncExternalStore(store.clock.subscribe, store.clock.snapshot);
-  const node = state.scene.nodes.find((n) => n.id === state.selection);
+  const { scene, selection, panel } = state;
+  const node = scene.nodes.find((n) => n.id === selection);
+  const camera = panel && panel !== 'journey' ? scene.cameras.find((c) => c.id === panel.camera) : undefined;
   return (
     <section className="panel inspector" aria-label="Properties">
-      {node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} /> : <ScenePanel {...{ store, state, viewport }} />}
+      {node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
+        : camera ? <CameraPanel key={camera.id} {...{ store, state, viewport, camera }} />
+          : panel === 'journey' ? <JourneyPanel {...{ store, state, viewport, onPlay }} />
+            : <ScenePanel {...{ store, state, viewport }} />}
     </section>
   );
 }
@@ -124,13 +131,20 @@ function ScenePanel({ store, state, viewport }: Props) {
           onChange={(background) => store.commit('Change background', { ...scene, background }, 'background')} />
       </>}
       <h2>Visitor's camera</h2>
+      {scene.journey.length > 0 && <p>{animating
+        ? 'Visitors will not see a move recorded here, because the journey decides what they see.'
+        : 'The journey decides what visitors see, so this camera is used only by a game, once its opening is over.'}</p>}
       <Vector {...camera} group="position" label="Position" />
       <Vector {...camera} group="target" label="Looks at" />
       <Field label="Field of view">
         {(id) => <NumberInput id={id} value={round(store.valuesOf(target).fov as number)} min={5} max={120} step={1} onDone={done}
           onChange={(fov) => store.setValues(target, { fov }, 'Zoom camera', 'fov')} />}
       </Field>
-      <button disabled={state.visitorView} onClick={() => { if (viewport) store.setValues(target, viewport.currentCamera(), 'Move camera'); }}>Use the current view</button>
+      <button disabled={state.through !== null} onClick={() => {
+        if (!viewport) return;
+        const { position, target: at } = viewport.currentView();
+        store.setValues(target, flatten({ position, target: at }), 'Move camera');
+      }}>Use the current view</button>
       <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select an object to change it.'}</p>
       {!animating && <><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>}
     </>

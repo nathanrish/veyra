@@ -1,4 +1,4 @@
-import { parseScene, type Action, type Counter, type Scene, type SceneNode } from './format.ts';
+import { parseScene, type Action, type Counter, type Scene, type SceneNode, type Shot, type Stop } from './format.ts';
 
 /**
  * Edits are pure functions from one valid scene to the next. Untouched parts keep their identity,
@@ -55,6 +55,9 @@ export function removeNode(scene: Scene, id: string): Scene {
     timelines: scene.timelines.map((t) => (
       t.tracks.some((track) => gone.has(track.node)) ? { ...t, tracks: t.tracks.filter((track) => !gone.has(track.node)) } : t
     )),
+    cameras: scene.cameras.some((c) => c.lookAt && gone.has(c.lookAt))
+      ? scene.cameras.map((c) => (c.lookAt && gone.has(c.lookAt) ? lookingAhead(c) : c)) : scene.cameras,
+    journey: stillLeading(scene.journey, (next) => 'node' in next && gone.has(next.node)),
     interactions: scene.interactions
       .filter((it) => !('node' in it.when && gone.has(it.when.node)))
       .flatMap((it) => without(it, (a) => 'node' in a && gone.has(a.node))),
@@ -67,6 +70,13 @@ function without<T extends { do: Action[] }>(it: T, drop: (a: Action) => boolean
   const rest = it.do.filter((a) => !drop(a));
   return rest.length ? [{ ...it, do: rest }] : [];
 }
+
+/** Stops whose way on has gone wait for a tap instead, so the journey can still be finished. */
+function stillLeading(journey: Stop[], gone: (next: Stop['next']) => boolean): Stop[] {
+  return journey.some((s) => gone(s.next)) ? journey.map((s) => (gone(s.next) ? { ...s, next: { event: 'tap' } } : s)) : journey;
+}
+
+function lookingAhead({ lookAt: _, ...shot }: Shot): Shot { return shot; }
 
 function withoutPlayer({ player: _, ...scene }: Scene): Scene { return scene; }
 
@@ -106,10 +116,51 @@ export function removeCounter(scene: Scene, id: string): Scene {
   return {
     ...scene,
     counters: scene.counters.filter((c) => c.id !== id),
+    journey: stillLeading(scene.journey, (next) => 'counter' in next && next.counter === id),
     interactions: scene.interactions
       .filter((it) => !('counter' in it.when && it.when.counter === id))
       .flatMap((it) => without(it, (a) => 'counter' in a && a.counter === id)),
   };
+}
+
+export function addCamera(scene: Scene, camera: Omit<Shot, 'id'>): { scene: Scene; id: string } {
+  const id = freeId(scene.cameras, 'camera');
+  return { id, scene: { ...scene, cameras: [...scene.cameras, { ...camera, name: camera.name ?? freeName(scene.cameras, 'Camera'), id }] } };
+}
+
+export function updateCamera(scene: Scene, id: string, change: Partial<Omit<Shot, 'id'>>): Scene {
+  return {
+    ...scene,
+    cameras: scene.cameras.map((c) => {
+      if (c.id !== id) return c;
+      const next = { ...c, ...change };
+      return next.lookAt === undefined ? lookingAhead(next) : next;
+    }),
+  };
+}
+
+/** Where a camera is used: the numbers of its stops as an author counts them, and how many reaction steps show it. */
+export function usesOfCamera(scene: Scene, id: string): { stops: number[]; steps: number } {
+  return {
+    stops: scene.journey.flatMap((s, i) => (s.camera === id ? [i + 1] : [])),
+    steps: scene.interactions.flatMap((it) => it.do).filter((a) => a.action === 'view' && a.camera === id).length,
+  };
+}
+
+/** Removes a camera, its stops, and the reaction steps that show it. */
+export function removeCamera(scene: Scene, id: string): Scene {
+  return {
+    ...scene,
+    cameras: scene.cameras.filter((c) => c.id !== id),
+    journey: scene.journey.filter((s) => s.camera !== id),
+    interactions: scene.interactions.flatMap((it) => without(it, (a) => a.action === 'view' && a.camera === id)),
+  };
+}
+
+/** The first name of its kind that is free, such as "Camera 2". */
+function freeName(taken: Iterable<{ name?: string }>, kind: string): string {
+  const names = new Set([...taken].map((x) => x.name));
+  for (let n = 1; ; n++) if (!names.has(`${kind} ${n}`)) return `${kind} ${n}`;
 }
 
 /** Copies a node, its contents and their reactions, one unit to the side. Animations stay with the original. */

@@ -6,6 +6,9 @@ export const FORMAT_VERSION = 1;
 /** A track or camera move targets this id instead of a node. */
 export const CAMERA = 'camera';
 
+export const MOST_CAMERAS = 20;
+export const MOST_STOPS = 40;
+
 const id = z.string().check(z.regex(/^[A-Za-z0-9_-]{1,64}$/, 'use letters, digits, _ or -'));
 const finite = z.number();
 const vec3 = z.tuple([finite, finite, finite]);
@@ -84,18 +87,55 @@ const timeline = z.strictObject({
   tracks: z.array(track),
 });
 
+const fov = z._default(z.number().check(z.gt(1), z.lt(170)), 40);
+
+/** One place to look from. The scene's own camera is where a visitor starts. */
+const shot = z.strictObject({
+  id,
+  name: z.optional(z.string()),
+  position: vec3,
+  target: vec3,
+  /** Something to keep in the middle of the picture, instead of the fixed target. */
+  lookAt: z.optional(id),
+  fov,
+});
+
+/** How the picture gets to a camera: zero seconds is a cut. */
+const arrival = z.strictObject({
+  seconds: z._default(z.number().check(z.gte(0), z.lte(60)), 0),
+  ease: z._default(z.enum(['linear', 'in', 'out', 'inOut']), 'inOut'),
+});
+
+const clicked = z.strictObject({ event: z.literal('click'), node: id });
+/** A KeyboardEvent.code, such as "Space" or "KeyA". */
+const pressed = z.strictObject({ event: z.literal('key'), key: z.string() });
+const counted = z.strictObject({ event: z.literal('counter'), counter: id, is: z.enum(['atLeast', 'atMost']), value: finite });
+/** The page's own scrolling, from its top to its bottom. */
+const scrolled = z.strictObject({ event: z.literal('scroll') });
+
+const stop = z.strictObject({
+  camera: id,
+  arrive: z._default(arrival, { seconds: 0, ease: 'inOut' }),
+  /** What leads on to the next stop. */
+  next: z.discriminatedUnion('event', [
+    z.strictObject({ event: z.literal('after'), seconds: z.number().check(z.gte(0), z.lte(3600)) }),
+    /** A click or tap anywhere in the picture. */
+    z.strictObject({ event: z.literal('tap') }),
+    scrolled, clicked, pressed, counted,
+  ]),
+});
+
 const event = z.discriminatedUnion('event', [
   z.strictObject({ event: z.literal('load') }),
-  z.strictObject({ event: z.literal('click'), node: id }),
+  clicked,
   z.strictObject({ event: z.literal('hoverStart'), node: id }),
   z.strictObject({ event: z.literal('hoverEnd'), node: id }),
-  /** A KeyboardEvent.code, such as "Space" or "KeyA". */
-  z.strictObject({ event: z.literal('key'), key: z.string() }),
+  pressed,
   /** Ties animations to the page: its top is their start and its bottom is their end. Only for "play". */
-  z.strictObject({ event: z.literal('scroll') }),
+  scrolled,
   z.strictObject({ event: z.literal('touch'), node: id }),
   z.strictObject({ event: z.literal('fall') }),
-  z.strictObject({ event: z.literal('counter'), counter: id, is: z.enum(['atLeast', 'atMost']), value: finite }),
+  counted,
   z.strictObject({ event: z.literal('timer'), seconds: z.number().check(z.gt(0), z.lte(3600)) }),
 ]);
 
@@ -107,6 +147,11 @@ const action = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('hide'), node: id }),
   z.strictObject({ action: z.literal('openLink'), url: httpsUrl }),
   z.strictObject({ action: z.literal('count'), counter: id, by: finite }),
+  /** Shows a camera, or the usual view again when it is null. "back" returns by itself after that many seconds. */
+  z.strictObject({
+    action: z.literal('view'), camera: z.nullable(id), arrive: z._default(arrival, { seconds: 0, ease: 'inOut' }),
+    back: z.optional(z.number().check(z.gt(0), z.lte(600))),
+  }),
   z.strictObject({ action: z.literal('end'), result: z.enum(['win', 'lose']), message: z._default(z.string().check(z.maxLength(200)), '') }),
 ]);
 
@@ -148,10 +193,13 @@ const sceneSchema = z.strictObject({
       position: z._default(vec3, [0, 2, 6]),
       target: z._default(vec3, [0, 0.5, 0]),
       /** Degrees across the shorter side of the screen, so portrait phones see the whole subject. */
-      fov: z._default(z.number().check(z.gt(1), z.lt(170)), 40),
+      fov,
     }),
     { position: [0, 2, 6], target: [0, 0.5, 0], fov: 40 },
   ),
+  cameras: z._default(z.array(shot).check(z.maxLength(MOST_CAMERAS)), []),
+  /** The cameras in the order a visitor sees them. While it has stops, it takes the place of the scene's own camera. */
+  journey: z._default(z.array(stop).check(z.maxLength(MOST_STOPS)), []),
   page: z._default(page, { description: '', sections: [] }),
   assets: z._default(z.array(z.strictObject({ id, file: assetPath })), []),
   nodes: z.array(node),
@@ -168,6 +216,9 @@ export type Scene = z.output<typeof sceneSchema>;
 export type Player = NonNullable<Scene['player']>;
 export type Counter = Scene['counters'][number];
 export type Section = Scene['page']['sections'][number];
+export type Shot = Scene['cameras'][number];
+export type Stop = Scene['journey'][number];
+export type Arrival = Stop['arrive'];
 export type SceneNode = Scene['nodes'][number];
 export type Timeline = Scene['timelines'][number];
 export type Track = Timeline['tracks'][number];
@@ -215,7 +266,19 @@ function findBrokenReferences(scene: Scene): string[] {
   const timelines = unique('timeline', scene.timelines);
   unique('node', scene.nodes);
   const counters = unique('counter', scene.counters);
+  const cameras = unique('camera', scene.cameras);
   const nodes = new Map(scene.nodes.map((n) => [n.id, n]));
+
+  for (const c of scene.cameras) {
+    if (c.id === CAMERA) problems.push(`camera id "${CAMERA}" is reserved`);
+    if (c.lookAt !== undefined && !nodes.has(c.lookAt)) problems.push(`camera "${c.id}" looks at missing node "${c.lookAt}"`);
+  }
+  scene.journey.forEach(({ camera, next }, i) => {
+    const where = `journey stop ${i + 1}`;
+    if (!cameras.has(camera)) problems.push(`${where}: missing camera "${camera}"`);
+    if ('node' in next && !nodes.has(next.node)) problems.push(`${where}: missing node "${next.node}"`);
+    if ('counter' in next && !counters.has(next.counter)) problems.push(`${where}: missing counter "${next.counter}"`);
+  });
 
   for (const n of scene.nodes) {
     if (n.id === CAMERA) problems.push(`node id "${CAMERA}" is reserved`);
@@ -273,6 +336,7 @@ function findBrokenReferences(scene: Scene): string[] {
     if ('node' in it.when && !nodes.has(it.when.node)) problems.push(`${where}: missing node "${it.when.node}"`);
     for (const a of it.do) {
       if (it.when.event === 'scroll' && a.action !== 'play') problems.push(`${where}: scrolling can only play animations`);
+      if (a.action === 'view' && a.camera !== null && !cameras.has(a.camera)) problems.push(`${where}: missing camera "${a.camera}"`);
       if ('counter' in a && !counters.has(a.counter)) problems.push(`${where}: missing counter "${a.counter}"`);
       if ('timeline' in a && !timelines.has(a.timeline)) problems.push(`${where}: missing timeline "${a.timeline}"`);
       if ('node' in a) {

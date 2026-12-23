@@ -1,7 +1,7 @@
 import {
-  addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, parseScene, removeNode, removeTimeline,
-  restValues, setKeys, updateNode, valuesAt, withDescendants,
-  type NewNode, type Property, type Scene, type SceneNode, type Target, type Timeline, type Values,
+  addCamera, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeNode, removeTimeline,
+  restValues, setKeys, updateCamera, updateNode, usesOfCamera, valuesAt, withDescendants,
+  type NewNode, type Property, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
@@ -22,8 +22,10 @@ export interface EditorState {
   part: string | null;
   /** The animation being edited. While one is open, changes are recorded into it at the playhead. */
   timelineId: string | null;
-  /** Looking through the visitor's camera instead of the free one. */
-  visitorView: boolean;
+  /** What the properties are about when no object is selected: one camera, the journey, or the scene itself. */
+  panel: { camera: string } | 'journey' | null;
+  /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
+  through: string | null;
   tool: Tool;
   save: SaveState;
   undoLabel: string | null;
@@ -68,7 +70,7 @@ export class EditorStore {
     this.#history = new History(parseScene(STARTER));
     this.#state = {
       projectId: '', scene: this.#history.scene, selection: null, part: null, timelineId: null,
-      visitorView: false, tool: 'translate',
+      panel: null, through: null, tool: 'translate',
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
   }
@@ -98,13 +100,59 @@ export class EditorStore {
   notify(text: string, bad = false): void { this.#set({ notice: { text, bad } }); }
   dismissNotice(): void { this.#set({ notice: null }); }
   select(selection: string | null): void {
-    if (selection === this.#state.selection) return;
+    if (selection === this.#state.selection && !this.#state.panel) return;
     this.#history.seal();
-    this.#set({ selection, part: null });
+    this.#set({ selection, part: null, panel: null, through: this.#state.timelineId ? this.#state.through : null });
   }
   setTool(tool: Tool): void { this.#set({ tool }); }
   selectPart(part: string | null): void { this.#history.seal(); this.#set({ part }); }
-  setVisitorView(visitorView: boolean): void { this.#set({ visitorView }); }
+  lookThrough(through: string | null): void { this.#set({ through }); }
+
+  // Cameras and the journey
+
+  openPanel(panel: EditorState['panel']): void {
+    this.#history.seal();
+    this.#set({ panel, selection: null, part: null, through: null });
+  }
+  addCamera(view: Omit<Shot, 'id'>): void {
+    if (this.#state.scene.cameras.length >= MOST_CAMERAS) return this.notify(`A scene can have up to ${MOST_CAMERAS} cameras.`);
+    const { scene, id } = addCamera(this.#state.scene, view);
+    this.commit('Add camera', scene);
+    this.openPanel({ camera: id });
+  }
+  changeCamera(id: string, label: string, change: Partial<Omit<Shot, 'id'>>, mergeKey?: string): void {
+    this.commit(`${label} ${this.cameraName(id)}`, updateCamera(this.#state.scene, id, change), mergeKey && `${id}.${mergeKey}`);
+  }
+  duplicateCamera(id: string): void {
+    const { id: _, ...shot } = this.#state.scene.cameras.find((c) => c.id === id)!;
+    const [x, y, z] = shot.position;
+    this.addCamera({ ...shot, name: `${this.cameraName(id)} copy`.slice(0, 80), position: [round(x + 0.5), y, z] });
+  }
+  removeCamera(id: string): void {
+    const { scene } = this.#state;
+    const { stops, steps } = usesOfCamera(scene, id);
+    const name = this.cameraName(id);
+    this.commit(`Delete ${name}`, removeCamera(scene, id));
+    const uses = [
+      ...(stops.length ? [`${stops.length > 1 ? 'stops' : 'stop'} ${listed(stops)} of the journey`] : []),
+      ...(steps ? [`${steps} reaction ${steps > 1 ? 'steps' : 'step'}`] : []),
+    ];
+    if (uses.length) this.notify(`${name} was used by ${uses.join(' and ')}, which went with it. Undo brings everything back.`);
+  }
+  cameraName(id: string): string { return this.#state.scene.cameras.find((c) => c.id === id)?.name || id; }
+
+  setJourney(label: string, journey: Stop[], mergeKey?: string): void {
+    this.commit(label, { ...this.#state.scene, journey }, mergeKey && `journey.${mergeKey}`);
+  }
+  /** Adds a stop at a camera, or at the first one the journey has not been to. */
+  addStop(camera?: string): void {
+    const { cameras, journey } = this.#state.scene;
+    if (journey.length >= MOST_STOPS) return this.notify(`A journey can have up to ${MOST_STOPS} stops.`);
+    const at = camera ?? (cameras.find((c) => !journey.some((s) => s.camera === c.id)) ?? cameras[0])?.id;
+    if (!at) return;
+    this.setJourney('Add stop', [...journey, { camera: at, arrive: { seconds: 1.5, ease: 'inOut' }, next: { event: 'after', seconds: 2 } }]);
+    this.openPanel('journey');
+  }
 
   // Animating
 
@@ -115,7 +163,7 @@ export class EditorStore {
   openTimeline(id: string | null): void {
     this.#history.seal();
     this.clock.pause();
-    this.#set({ timelineId: id, part: null, ...(id ? {} : { visitorView: false }) });
+    this.#set({ timelineId: id, part: null, panel: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
     this.clock.seek(0);
   }
 
@@ -293,7 +341,7 @@ export class EditorStore {
     this.#revision = revision;
     this.#savedScene = revision ? scene : null;
     this.#set({
-      projectId: id, scene, selection: null, part: null, timelineId: null, visitorView: false, undoLabel: null, redoLabel: null, notice: null,
+      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, through: null, undoLabel: null, redoLabel: null, notice: null,
       save: this.#storage ? 'saved' : 'off',
     });
     if (!revision) this.#scheduleSave();
@@ -340,14 +388,16 @@ export class EditorStore {
 
   #afterHistory(): void {
     const { scene, undoLabel, redoLabel } = this.#history;
-    const { selection, part, timelineId } = this.#state;
+    const { selection, part, panel, through, timelineId } = this.#state;
+    const exists = (id: string) => scene.cameras.some((c) => c.id === id);
     const selected = selection && scene.nodes.some((n) => n.id === selection) ? selection : null;
     const open = timelineId && scene.timelines.some((t) => t.id === timelineId) ? timelineId : null;
     if (!open) this.clock.pause();
     this.#set({
       scene, undoLabel, redoLabel,
       selection: selected, part: selected && open ? part : null, timelineId: open,
-      visitorView: open ? this.#state.visitorView : false,
+      panel: panel && panel !== 'journey' && !exists(panel.camera) ? null : panel,
+      through: through && (through === CAMERA ? open : exists(through)) ? through : null,
     });
     this.#scheduleSave();
   }
@@ -384,6 +434,9 @@ function withValues(scene: Scene, id: string, values: Values): Scene {
     } : {}),
   });
 }
+
+/** "1", "1 and 2", "1, 2 and 3". */
+const listed = (items: number[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : String(items[0]));
 
 export const round = (n: number): number => Math.round(n * 1000) / 1000 || 0;
 export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));

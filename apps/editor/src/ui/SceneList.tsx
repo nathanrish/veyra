@@ -34,7 +34,34 @@ export function SceneList({ store, state, viewport }: { store: EditorStore; stat
       </div>
       <h2>Objects</h2>
       {state.scene.nodes.length ? <Branch parent={null} {...{ store, state }} /> : <p className="quiet">Nothing here yet. Add a shape or import a model.</p>}
+      {!state.timelineId && <Cameras {...{ store, state, viewport }} />}
     </section>
+  );
+}
+
+function Cameras({ store, state: { scene: { cameras, journey }, panel }, viewport }: { store: EditorStore; state: EditorState; viewport: Viewport | null }) {
+  return (
+    <>
+      <h2>Cameras</h2>
+      {cameras.length > 0 && (
+        <ul className="tree" aria-label="Cameras">
+          {cameras.map((c) => (
+            <li key={c.id}>
+              <button aria-pressed={panel !== null && panel !== 'journey' && panel.camera === c.id} onClick={() => store.openPanel({ camera: c.id })}>
+                <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25"><path d="M2 4.5h8v7H2zM10 7l4-2.2v6.4L10 9z" /></svg>
+                {c.name || c.id}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="add">
+        <button className="wide" disabled={!viewport} onClick={() => store.addCamera(viewport!.currentView())}>Add camera</button>
+        <button className="wide" aria-pressed={panel === 'journey'} onClick={() => store.openPanel('journey')}>
+          Journey{journey.length > 0 && `, ${journey.length} ${journey.length > 1 ? 'stops' : 'stop'}`}
+        </button>
+      </div>
+    </>
   );
 }
 

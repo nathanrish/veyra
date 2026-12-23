@@ -39,7 +39,7 @@ async function play(game, options) {
   await newProject(page);
   await page.evaluate((scene) => {
     const { store } = window.veyraEditor;
-    store.commit('Make a game', { page: { description: '', sections: [] }, assets: [], timelines: [], ...scene,
+    store.commit('Make a game', { page: { description: '', sections: [] }, assets: [], timelines: [], cameras: [], journey: [], ...scene,
       nodes: scene.nodes.map((n) => ({ parent: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], visible: true, ...n, ...(n.shape ? { shape: { opacity: 1, ...n.shape } } : {}) })),
       player: scene.player && { speed: 4, jump: 1.2, camera: 'follow', ...scene.player }, counters: scene.counters.map((c) => ({ start: 0, show: true, ...c })) });
   }, game);
@@ -101,9 +101,8 @@ await run({
     await page.waitForTimeout(200);
     await shoot(page, 'game-phone');
     assert.ok(await page.locator('.veyra-jump.veyra-held').count(), 'both are held');
-    await fingers('touchEnd', up);
     await page.locator('.veyra-score').getByText(/^Coins [1-3]$/).waitFor({ timeout: 8000 }); // The next may follow at once.
-    await fingers('touchEnd');
+    await fingers('touchEnd'); // Always lifts every finger, so only once the coin is there.
     await close();
   },
 });

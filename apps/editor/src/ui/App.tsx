@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { saveFile } from '../host.ts';
+import { CAMERA } from '@veyra/core';
 import { messageOf, type EditorStore, type SaveState, type Tool } from '../store.ts';
 import { Viewport } from '../viewport.ts';
 import { Inspector } from './Inspector.tsx';
@@ -22,7 +23,9 @@ export function App({ store }: { store: EditorStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | null>(null);
+  const [firstStop, setFirstStop] = useState(0);
   const stage = useRef<HTMLElement>(null);
+  const play = (stop: number) => { setFirstStop(stop); setOpen('preview'); };
 
   useEffect(() => {
     let created: Viewport | null = null;
@@ -69,7 +72,7 @@ export function App({ store }: { store: EditorStore }) {
           <button onClick={() => store.redo()} disabled={!state.redoLabel} title={state.redoLabel ? `Redo: ${state.redoLabel}` : undefined}>Redo</button>
           <button onClick={() => setOpen('projects')}>Projects</button>
           <button onClick={download} title="Download the project file">Download</button>
-          <button onClick={() => setOpen('preview')}>Preview</button>
+          <button onClick={() => play(0)}>Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
@@ -80,21 +83,22 @@ export function App({ store }: { store: EditorStore }) {
             <button key={tool} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}>{name}</button>
           ))}
           {state.timelineId && (
-            <button aria-pressed={state.visitorView} onClick={() => store.setVisitorView(!state.visitorView)}>Visitor's view</button>
+            <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
           )}
         </div>
         {state.timelineId && <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>}
+        {state.through && state.through !== CAMERA && <p className="looking">Looking through {store.cameraName(state.through)}</p>}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
           </div>
         )}
       </main>
-      <Inspector {...{ store, state, viewport }} />
+      <Inspector {...{ store, state, viewport }} onPlay={play} />
       <TimelinePanel {...{ store, state }} />
       {open === 'projects' && <Projects store={store} onClose={() => setOpen(null)} />}
       {open === 'publish' && <Publish store={store} onClose={() => setOpen(null)} />}
-      {open === 'preview' && <Preview store={store} onClose={() => setOpen(null)} />}
+      {open === 'preview' && <Preview store={store} firstStop={firstStop} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -107,12 +111,14 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
       const target = e.target as HTMLElement;
       const typing = target.matches('input:not([type=checkbox]), select, textarea');
       const key = e.key.toLowerCase();
-      const { selection } = store.state;
+      const { selection, panel } = store.state;
+      const camera = panel && panel !== 'journey' ? panel.camera : null;
       const run = (work: () => void) => { e.preventDefault(); work(); };
       if (e.ctrlKey || e.metaKey) {
         // A field being typed in has its own undo.
         if (key === 'z' && !typing) run(() => (e.shiftKey ? store.redo() : store.undo()));
         else if (key === 'y' && !typing) run(() => store.redo());
+        else if (key === 'd' && camera) run(() => store.duplicateCamera(camera));
         else if (key === 'd' && selection && !store.state.timelineId) run(() => store.duplicate(selection));
         return;
       }
@@ -120,6 +126,7 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
       const tool = TOOLS.find((t) => t.key === key);
       if (tool) run(() => store.setTool(tool.tool));
       else if ((key === 'delete' || key === 'backspace') && selection) run(() => store.remove(selection));
+      else if ((key === 'delete' || key === 'backspace') && camera) run(() => store.removeCamera(camera));
       else if (key === ' ' && store.state.timelineId && !target.matches('button, input')) run(() => store.togglePlay());
       else if (key === 'f' && selection) run(() => viewport?.focus(selection));
       else if (key === 'escape') store.select(null);

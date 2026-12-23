@@ -24,6 +24,8 @@ It is a thin version of each step, joined up. It does not try to match either pr
 | What do edited shapes bump with? | Standing still: their real surface. Falling: the tightest outline without hollows. | Hollow falling things act as if they were filled. |
 | Is a journey part of the timeline? | No. It is its own list of stops. A stop names a camera, how to get there, and what moves on to the next one. | A timeline has one clock, and a journey may wait for a click. A scene uses a journey or an animated camera, not both. |
 | Who has the camera in a game? | The journey runs first, as an opening. Then the player's camera takes over, unless a rule shows another. | One owner at a time, so they never fight. |
+| Can a visitor hurry the opening? | Yes. A tap, Enter or Space goes to its next stop, and Play again skips it. | Nobody should wait through it twice, and a stop that waits for something impossible can never trap a visitor. |
+| How does scrolling lead a journey? | The page's length is shared evenly between the stops that wait for it, and scrolling back goes back. | With one section for each stop, every section gets its own picture without any settings. |
 
 ### Libraries looked at on 23 December 2026
 
@@ -74,15 +76,15 @@ Sculpting, curves, joining and cutting solids, skeletons, painted textures, film
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P6-13 | later | "Add camera" keeps the present view as a new camera. Each one can be named, looked through, moved, copied and deleted, and shows in the scene where it stands. |
-| P6-14 | later | A camera can look at a thing, and keeps it in view while the thing moves. |
-| P6-15 | later | Cameras can be ordered into a journey. Each stop has a way to arrive, either a cut or a smooth move with its length and pace. |
-| P6-16 | later | Each stop says what leads on to the next: a time, a click, the page's scroll, or something happening in the scene. The same camera can be used by several stops. |
-| P6-17 | later | A smooth move never flips, tips over or jumps, even between cameras that face opposite ways. |
-| P6-18 | later | The journey can be played from any stop in the studio, and looks the same on a published page. |
-| P6-19 | later | A rule can show a camera, such as when a coin is touched. |
-| P6-20 | later | With reduced motion, smooth moves become cuts. On a phone held upright, each camera still shows its whole subject. |
-| P6-21 | later | Deleting a camera that is in use says where, and undo brings back its stops too. |
+| P6-13 | auto | "Add camera" keeps the present view as a new camera. Each one can be named, looked through, moved, copied and deleted, and shows in the scene where it stands. |
+| P6-14 | auto | A camera can look at a thing, and keeps it in view while the thing moves. |
+| P6-15 | auto | Cameras can be ordered into a journey. Each stop has a way to arrive, either a cut or a smooth move with its length and pace. |
+| P6-16 | auto | Each stop says what leads on to the next: a time, a click, the page's scroll, or something happening in the scene. The same camera can be used by several stops. |
+| P6-17 | auto | A smooth move never flips, tips over or jumps, even between cameras that face opposite ways. |
+| P6-18 | auto | The journey can be played from any stop in the studio, and looks the same on a published page. |
+| P6-19 | auto | A rule can show a camera, such as when a coin is touched. |
+| P6-20 | auto | With reduced motion, smooth moves become cuts. On a phone held upright, each camera still shows its whole subject. |
+| P6-21 | auto | Deleting a camera that is in use says where, and undo brings back its stops too. |
 
 ### Play
 
