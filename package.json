@@ -1,0 +1,36 @@
+{
+  "name": "veyra",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run model && vite apps/demo --host",
+    "model": "node scripts/make-robot.mjs",
+    "check": "tsc --noEmit",
+    "test": "vitest run packages",
+    "build": "npm run model && vite build apps/demo",
+    "size": "node scripts/size.mjs",
+    "e2e": "node e2e/demo.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "three": "^0.188.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "playwright-core": "^1.63.0",
+    "typescript": "^6.0.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

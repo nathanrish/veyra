@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Veyra player demo</title>
+<meta name="claude:search" content="An interactive 3D demo: a blue and white toy robot on a red round stage against a yellow ground. Tapping the robot makes it jump, spin and wave, and tapping the stage changes its colour. A button runs a frame rate test with 200 moving objects. Also called a WebGL scene player or 3D web animation prototype.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light;--ground:#ffc62e;--ink:#15172b;--blue:#2447e8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 16px/1.45 Fredoka,ui-rounded,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+header{padding:20px 20px 0}
+h1{margin:0;font-size:clamp(32px,6vw,48px);line-height:1.05;font-weight:600}
+header p{margin:6px 0 0;max-width:34em}
+#stage{position:relative}
+#message{position:absolute;inset:0;display:grid;place-content:center;padding:24px;text-align:center;white-space:pre-line;font-size:18px}
+#message:empty{display:none}
+footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;padding:12px 20px 18px}
+footer p{margin:0;flex:1 1 220px;font-variant-numeric:tabular-nums}
+button{min-height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--ink);color:#fff;font:500 16px Fredoka,ui-rounded,system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+canvas:focus-visible,button:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+canvas:focus-visible{outline-offset:-6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tap the robot</h1>
+  <p id="hint">Tap the red stage too. On a keyboard, select the scene and press space.</p>
+</header>
+<main id="stage"><div id="message" role="status">Loading the scene</div></main>
+<footer>
+  <p id="readout" role="status">Run the speed test to see how your device copes with 200 moving objects.</p>
+  <button id="speed" disabled>Run speed test</button>
+</footer>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>
