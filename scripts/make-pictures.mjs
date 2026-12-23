@@ -5,6 +5,7 @@ import { preview } from 'vite';
 const server = await preview({ root: 'apps/playground', logLevel: 'error', preview: { port: 0 } });
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1012, height: 640 } });
+await page.addInitScript(() => { window.veyraFullLight = true; });
 await page.goto(server.resolvedUrls.local[0]);
 for (const name of await page.locator('.gallery button').allTextContents()) {
   await page.getByRole('button', { name, exact: true }).dispatchEvent('click');

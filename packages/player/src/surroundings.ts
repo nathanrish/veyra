@@ -14,6 +14,14 @@ const PANELS: { at: [number, number, number]; size: [number, number]; bright: nu
   { at: [-7, 1, -1], size: [1, 7], bright: 3 },
 ];
 
+/** Several soft lights as one. */
+export function blend(lights: Light[]): { sky: Color; ground: Color; intensity: number } {
+  const intensity = lights.reduce((sum, l) => sum + l.intensity, 0);
+  const mix = (colour: (l: Light) => string) => lights.reduce(
+    (sum, l) => sum.add(new Color(colour(l)).multiplyScalar(l.intensity / (intensity || 1))), new Color(0, 0, 0));
+  return { sky: mix((l) => l.color), ground: mix((l) => l.ground ?? l.color), intensity };
+}
+
 /**
  * Turns a scene's soft light into a small photo studio around it: a sky, a ground and a few light panels.
  * Its reflection in things is what gives them form, which an even light from everywhere cannot.
@@ -27,11 +35,8 @@ export class Surroundings {
 
   /** The studio for these lights, made anew only when their colours change, and how bright it is. */
   of(lights: Light[]): { texture: Texture | null; intensity: number } {
-    const intensity = lights.reduce((sum, l) => sum + l.intensity, 0);
+    const { sky, ground, intensity } = blend(lights);
     if (!intensity) return { texture: null, intensity: 0 };
-    const mix = (colour: (l: Light) => string) => lights.reduce(
-      (sum, l) => sum.add(new Color(colour(l)).multiplyScalar(l.intensity / intensity)), new Color(0, 0, 0));
-    const sky = mix((l) => l.color), ground = mix((l) => l.ground ?? l.color);
     const key = [...sky.toArray(), ...ground.toArray()].map((v) => v.toFixed(4)).join();
     if (key !== this.#key) {
       this.#made?.dispose();
@@ -54,7 +59,7 @@ export class Surroundings {
       panel.lookAt(new Vector3());
       studio.add(panel);
     }
-    const made = this.#maker.fromScene(studio, 0.03);
+    const made = this.#maker.fromScene(studio, 0, 0.1, 100, { size: 128 });
     for (const o of studio.children as Mesh[]) { o.geometry.dispose(); (o.material as MeshBasicMaterial).dispose(); }
     return made;
   }

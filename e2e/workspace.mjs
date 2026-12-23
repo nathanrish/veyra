@@ -34,7 +34,7 @@ const share = (page) => page.evaluate(() => {
 
 await run({
   async 'P7-01 P7-03 soft light has a direction, makes highlights, and can be hidden'() {
-    const { page, close } = await open();
+    const { page, close } = await open({ fullLight: true });
     let at = await ball(page, { roughness: 0.95 });
     const column = (p) => [-90, 0, 90].map((y) => ({ x: p.x + 30, y: p.y + y }));
     const [top, middle, bottom] = (await colours(page, column(at))).map(light);
@@ -54,7 +54,7 @@ await run({
   },
 
   async 'P7-02 a shape in bright light keeps its colour'() {
-    const { page, close } = await open();
+    const { page, close } = await open({ fullLight: true });
     const at = await ball(page, { color: '#e02010' });
     await page.evaluate(() => window.veyraEditor.store.add({ name: 'Bright', position: [0, 3, 6], light: { type: 'sun', intensity: 4 } }));
     await page.evaluate(() => window.veyraEditor.store.select(null));

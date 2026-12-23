@@ -1,6 +1,7 @@
 // What the editor's browser tests share. Run "npm run build" first. Pass a folder to also save screenshots there.
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { createServer } from 'node:http';
 import { unzipSync } from 'fflate';
 import { chromium } from 'playwright-core';
@@ -19,8 +20,10 @@ export const browser = await chromium.launch({
 });
 const desktop = { viewport: { width: 1200, height: 760 } };
 
-export async function open(options = desktop) {
-  const context = await browser.newContext(options);
+/** Chrome draws without a graphics chip here, so the scene gets the simpler light unless a test asks for the full one. */
+export async function open({ fullLight = false, ...options } = desktop) {
+  const context = await browser.newContext({ ...desktop, ...options });
+  if (fullLight) await context.addInitScript(() => { window.veyraFullLight = true; });
   await context.route(/fonts\.googleapis/, (r) => r.abort());
   const page = await context.newPage();
   const errors = [];
@@ -91,12 +94,14 @@ export const accessible = async (page, what) => {
   }), [], what);
 };
 
-/** Runs named tests three at a time, then exits with 1 if any failed. A second argument runs only matching names. */
+/** As many as the machine can draw for at once. More only make each other late. */
+const LANES = availableParallelism() >= 4 ? 3 : 2;
+/** Runs named tests a few at a time, then exits with 1 if any failed. A second argument runs only matching names. */
 export async function run(tests) {
   const wanted = Object.entries(tests).filter(([name]) => name.includes(process.argv[3] ?? ''));
-  const results = await Promise.all([0, 1, 2].map(async (lane) => {
+  const results = await Promise.all(Array.from({ length: LANES }, async (_, lane) => {
     let failed = 0;
-    for (const [name, run] of wanted.filter((_, i) => i % 3 === lane)) {
+    for (const [name, run] of wanted.filter((_, i) => i % LANES === lane)) {
       try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!harness)/.test(l)) ?? ''}`); }
     }
     return failed;

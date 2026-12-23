@@ -1,5 +1,5 @@
 import {
-  AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group,
+  AnimationMixer, Box3, BoxGeometry, Color, CylinderGeometry, DirectionalLight, Fog, Group, HemisphereLight,
   Mesh, MeshStandardMaterial, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PropertyBinding, Raycaster,
   Scene as ThreeScene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
   type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
@@ -8,7 +8,7 @@ import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
 import { geometryOf } from './geometry.ts';
 import type { Model } from './models.ts';
-import { Surroundings } from './surroundings.ts';
+import { blend, Surroundings } from './surroundings.ts';
 
 const RAD = Math.PI / 180;
 /** How far shadows reach from where a light aims. */
@@ -47,6 +47,9 @@ export class SceneView {
   #middles = new Map<Object3D, Vector3>();
   #raycaster = new Raycaster();
   #surroundings: Surroundings;
+  /** Stands in for the surroundings on a computer without a graphics chip, where they would make every picture slow. */
+  #plain = new HemisphereLight();
+  #slow: boolean;
   #above = new DirectionalLight();
   /** Far away, everything dissolves into the background, so a floor has no edge. */
   #haze = new Fog(0);
@@ -58,7 +61,8 @@ export class SceneView {
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.toneMapping = NeutralToneMapping; // Keeps the colours people choose.
     // Beyond 2x, phones pay for pixels nobody can see.
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.#slow = drawsInSoftware(this.renderer);
+    this.renderer.setPixelRatio(this.#slow ? 1 : Math.min(devicePixelRatio, 2));
     this.canvas = this.renderer.domElement;
     this.canvas.tabIndex = 0;
     this.canvas.style.cssText = 'display:block;width:100%;height:100%';
@@ -67,7 +71,7 @@ export class SceneView {
     this.three.fog = this.#haze;
     this.#above.position.set(0, 20, 0);
     castFrom(this.#above, 512, 3); // Few pixels spread wide make a soft edge.
-    this.three.add(this.#above, this.#above.target);
+    this.three.add(this.#above, this.#above.target, this.#plain);
 
     this.#models = models;
     this.#scene = { ...scene, nodes: [] };
@@ -108,7 +112,19 @@ export class SceneView {
 
   /** Soft light is all around a scene, so it is not an object in it. */
   #surround(scene: Scene): void {
-    const { texture, intensity } = this.#surroundings.of(scene.nodes.flatMap((n) => (n.light?.type === 'ambient' && n.visible ? n.light : [])));
+    const lights = scene.nodes.flatMap((n) => (n.light?.type === 'ambient' && n.visible ? n.light : []));
+    // Metal is black without something to reflect.
+    if (this.#slow && !scene.nodes.some((n) => n.shape?.metalness)) {
+      const { sky, ground, intensity } = blend(lights);
+      this.three.environment = null;
+      this.#above.visible = false;
+      this.#plain.color.copy(sky);
+      this.#plain.groundColor.copy(ground);
+      this.#plain.intensity = intensity;
+      return;
+    }
+    this.#plain.intensity = 0;
+    const { texture, intensity } = this.#surroundings.of(lights);
     this.three.environment = texture;
     this.three.environmentIntensity = intensity * (1 - FROM_ABOVE);
     this.#above.visible = intensity > 0;
@@ -373,6 +389,14 @@ function createLight(light: NonNullable<SceneNode['light']>): Object3D {
   const sun = new DirectionalLight(light.color, light.intensity);
   castFrom(sun, 2048, 4);
   return sun;
+}
+
+/** Such as a virtual machine, or a browser with its graphics acceleration turned off. */
+function drawsInSoftware(renderer: WebGLRenderer): boolean {
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  return /swiftshader|llvmpipe|softpipe|basic render/i.test(name) && !(globalThis as { veyraFullLight?: boolean }).veyraFullLight; // Set by tests of the light itself.
 }
 
 function castFrom(light: DirectionalLight, pixels: number, blur: number): void {

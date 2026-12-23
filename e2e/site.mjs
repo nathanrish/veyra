@@ -2,6 +2,7 @@
 // Vercel's part is played by a small server here, with the real sign-in code, an in-memory Postgres and a stand-in for GitHub.
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { PGlite } from '@electric-sql/pglite';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
@@ -359,8 +360,9 @@ const tests = {
 };
 let failed = 0;
 const wanted = Object.entries(tests).filter(([name]) => name.includes(process.argv[3] ?? ''));
-await Promise.all([0, 1, 2].map(async (lane) => {
-  for (const [name, run] of wanted.filter((_, i) => i % 3 === lane)) {
+const LANES = availableParallelism() >= 4 ? 3 : 2;
+await Promise.all(Array.from({ length: LANES }, async (_, lane) => {
+  for (const [name, run] of wanted.filter((_, i) => i % LANES === lane)) {
     try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/site/.test(l)) ?? ''}`); }
   }
 }));

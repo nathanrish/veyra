@@ -165,8 +165,8 @@ await run({
     await page.goto(`file://${folder}/index.html`);
     const message = page.getByText('browsers block 3D pages there');
     assert.equal(await message.evaluate((el) => getComputedStyle(el).opacity), '0', 'not at first, since a slow connection is more likely');
-    await page.waitForTimeout(5300);
-    assert.equal(await message.evaluate((el) => getComputedStyle(el).opacity), '1');
+    const element = await message.elementHandle();
+    await page.waitForFunction((el) => getComputedStyle(el).opacity === '1', element, { timeout: 20_000 });
     await page.close();
   },
   async 'P3-13 P3-16 P3-17 P3-18 P3-19 publishing to GitHub, from the first mistake to a working page'() {

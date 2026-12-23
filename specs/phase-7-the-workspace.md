@@ -14,6 +14,8 @@ The direction is an Unreal-style dark workspace with the simplicity of Spline. I
 - **Colours are kept.** The picture is tone mapped with the neutral curve made for product pictures, so a chosen colour stays that colour, and only very bright light is rolled off.
 - **What a visitor sees is what an author sees.** The new light is in the shared drawing code, so the playground and published pages get it too. Pages that are already published keep the look they were published with.
 
+- **A computer without a graphics chip gets simpler light.** There the surroundings would make each picture take three times as long, so soft light falls back to a plain one from above and below. Scenes with metal keep the surroundings, since metal is black without them.
+
 ## Not in this phase
 
 Panels that can be moved or torn off, a light theme for the studio, and several 3D views at once.
