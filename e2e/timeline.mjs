@@ -332,7 +332,7 @@ await run({
     await page.evaluate(await readFile('node_modules/axe-core/axe.min.js', 'utf8')); // Allowed by the content rules, unlike a script tag.
     const check = async (what) => {
       const found = await page.evaluate(async () => {
-        const { violations } = await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] });
+        const { violations } = await window.axe.run(document, { preload: false, runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] });
         return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
       });
       assert.deepEqual(found, [], what);
