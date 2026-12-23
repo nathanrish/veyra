@@ -60,6 +60,7 @@ The playground needs nothing. For sign-in, set these on the server. Without them
 | Variable | Value |
 | --- | --- |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From a GitHub OAuth app whose callback address is `https://<your site>/api/auth/callback` |
+| `SITE_ADDRESS` | `https://<your site>`, if the site can be opened at more than one address. GitHub accepts only one, so signing in moves there |
 | `DATABASE_URL` | Any Postgres. The one table is made on first use |
 | `ADMIN_GITHUB_ID` | The number of the GitHub account that approves people, from `https://api.github.com/users/<name>` |
 

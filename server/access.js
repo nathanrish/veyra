@@ -8,7 +8,7 @@ import { Seal } from './seal.js';
  *
  * @typedef {import('./people.js').People} People
  * @typedef {import('./people.js').Person} Person
- * @typedef {{ people: People | null, clientId?: string, clientSecret?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
+ * @typedef {{ people: People | null, clientId?: string, clientSecret?: string, site?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
  */
 
 const MINUTE = 60_000;
@@ -68,7 +68,9 @@ export class Access {
     if (request.method !== 'GET' && request.headers.get('origin') !== url.origin) return answer(403, { problem: 'origin' });
     try {
       switch (route) {
-        case 'GET /api/auth/start': return this.#start(url);
+        case 'GET /api/auth/start':
+          // GitHub accepts one address only, and the cookies of a sign-in stay with the address it began at.
+          return this.#setup.site && this.#setup.site !== url.origin ? go(`${this.#setup.site}/api/auth/start`) : this.#start(url);
         case 'GET /api/auth/callback': return await this.#finish(request, url);
         case 'GET /api/auth/pass': return await this.#pass(request);
         case 'POST /api/auth/out': return answer(200, {}, this.#signedOut());

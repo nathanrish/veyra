@@ -6,7 +6,7 @@ import { patient, People } from './people.js';
 import { SUPABASE_CA } from './supabaseCa.js';
 
 /** The live site's settings. Whatever is missing turns sign-in off and leaves the playground alone. */
-const { DATABASE_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ADMIN_GITHUB_ID } = process.env;
+const { DATABASE_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ADMIN_GITHUB_ID, SITE_ADDRESS } = process.env;
 
 /** Any Postgres will do. Nothing connects before the first question. @param {string} url */
 const connect = (url) => postgres(url, {
@@ -19,5 +19,6 @@ const connect = (url) => postgres(url, {
 export const access = new Access({
   people: DATABASE_URL ? new People(patient(connect(DATABASE_URL))) : null,
   clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_CLIENT_SECRET,
+  site: SITE_ADDRESS ? new URL(SITE_ADDRESS).origin : undefined,
   adminId: ADMIN_GITHUB_ID ? Number(ADMIN_GITHUB_ID) : undefined,
 });

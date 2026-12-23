@@ -61,6 +61,14 @@ describe('signing in', () => {
     expect(await ada.me()).toEqual({ signedIn: true, login: 'ada', status: 'waiting', admin: false });
     expect(await new Browser().me()).toEqual({ signedIn: false });
   });
+  it('P5-10 from any other address of the site, signing in begins at the one GitHub knows', async () => {
+    const at = (site?: string) => new Access({ people: new People(async () => []), clientId: 'client', clientSecret: 'secret', site })
+      .handle(new Request(`${SITE}/api/auth/start`));
+    const moved = await at('https://main.test');
+    expect(to(moved)).toBe('https://main.test/api/auth/start');
+    expect(moved.headers.getSetCookie()).toEqual([]);
+    for (const site of [SITE, undefined]) expect(new URL(to(await at(site))!).searchParams.get('redirect_uri')).toBe(`${SITE}/api/auth/callback`);
+  });
   it('P5-17 a sign-in works once, in the browser that began it, for ten minutes', async () => {
     const ada = new Browser(), eve = new Browser();
     const begin = async (b: Browser) => github.authorize(to(await b.send('/api/auth/start'))!);
