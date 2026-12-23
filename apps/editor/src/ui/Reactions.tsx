@@ -58,8 +58,8 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
       <div className="row">
         {node ? <>
           <button onClick={() => add({ event: 'click', node: node.id })}>When it is clicked</button>
-          {player && player.node !== node.id && <button onClick={() => add({ event: 'touch', node: node.id }, [
-            { action: 'hide', node: node.id }, ...(counters[0] ? [{ action: 'count', counter: counters[0].id, by: 1 } as const] : []),
+          {player && player.node !== node.id && <button className="on-touch" onClick={() => add({ event: 'touch', node: node.id }, [
+            { action: 'hide', node: node.id }, counters[0] ? { action: 'count', counter: counters[0].id, by: 1 } : { action: 'end', result: 'win', message: 'You did it!' },
           ])}>When the player touches it</button>}
         </> : <>
           <button onClick={() => add({ event: 'load' })}>When the page opens</button>

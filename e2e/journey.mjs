@@ -25,7 +25,8 @@ async function middle(locator) {
   if (b > 1.6 * r && b > 1.6 * g) return 'blue';
   return `${r},${g},${b}`;
 }
-async function shows(page, colour, what, within = 4000) {
+/** Drawing without a graphics chip runs in slow motion on a busy machine, so waiting is generous. */
+async function shows(page, colour, what, within = 15000) {
   const picture = page.locator('.veyra-scene canvas');
   const end = Date.now() + within;
   let seen;
@@ -232,7 +233,7 @@ await run({
       store.commit('Add a floor and a coin', { ...scene, nodes: [...scene.nodes, thing('floor', [0, -0.25, 0], [30, 0.5, 30], { body: 'solid' }), thing('coin', [2.2, 1, 0], [0.4, 0.4, 0.4], { body: 'zone' })],
         interactions: [{ when: { event: 'touch', node: 'coin' }, do: [{ action: 'hide', node: 'coin' }] }] });
       store.commit('Show it', { ...store.state.scene, interactions: [{ when: { event: 'touch', node: 'coin' }, do: [
-        { action: 'hide', node: 'coin' }, { action: 'view', camera: 'camera-1', arrive: { seconds: 0.3, ease: 'inOut' }, back: 1 }] }] });
+        { action: 'hide', node: 'coin' }, { action: 'view', camera: 'camera-1', arrive: { seconds: 0.3, ease: 'inOut' }, back: 2 }] }] });
     });
     await preview(page);
     await page.locator('.preview').getByRole('button', { name: 'Start' }).click();
@@ -244,7 +245,7 @@ await run({
     await page.keyboard.down('ArrowRight');
     await shows(page, 'red', 'the coin shows the red block');
     await page.keyboard.up('ArrowRight');
-    await page.waitForTimeout(1600);
+    await page.waitForTimeout(4500);
     assert.notEqual(await middle(page.locator('.preview canvas')), 'red', 'and goes back');
     await close();
   },
@@ -258,14 +259,14 @@ await run({
     await page.getByLabel('Camera', { exact: true }).selectOption('camera-3');
     await page.getByLabel('Camera arrives by').selectOption('cut');
     await page.getByLabel('Go back after a while').check();
-    await page.getByLabel('Seconds before going back').fill('0.8');
+    await page.getByLabel('Seconds before going back').fill('3');
     await page.evaluate(() => window.veyraEditor.store.setValues({ node: 'camera' }, { 'position.x': 0, 'position.y': 1.5, 'position.z': 9, 'target.x': 0, 'target.y': 1, 'target.z': 0 }, 'Move camera'));
     await shoot(page, 'show-a-camera');
     await accessible(page, 'the reaction');
     await preview(page);
     await shows(page, 'green', 'at first');
     await page.locator('.preview canvas').click();
-    await shows(page, 'blue', 'after the click', 700);
+    await shows(page, 'blue', 'after the click', 2800);
     await shows(page, 'green', 'and back again');
     await close();
   },

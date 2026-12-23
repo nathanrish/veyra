@@ -39,7 +39,7 @@ function Branch({ parent, store, state }: { parent: string | null; store: Editor
         return (
           <li key={n.id}>
             <div className={n.visible ? 'item' : 'item hidden-node'}>
-              <button aria-pressed={state.selection === n.id} onClick={() => store.select(n.id)}>
+              <button data-node={n.id} aria-pressed={state.selection === n.id} onClick={() => store.select(n.id)}>
                 <Icon name={iconOf(n)} fill={n.shape?.color} />{name}
               </button>
               <button className="mini" aria-label={`${verb} ${name}`} title={verb} onClick={() => store.change(n.id, `${verb} ${name}`, { visible: !n.visible })}>

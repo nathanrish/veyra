@@ -76,6 +76,27 @@ export function addTimeline(scene: Scene): { scene: Scene; id: string } {
 }
 
 /** Changes a timeline's settings. A new length never cuts off keys. */
+export type Movement = 'spin' | 'bob' | 'pulse';
+const MOVEMENT_SECONDS: Record<Movement, number> = { spin: 4, bob: 2, pulse: 1.2 };
+
+/** Adds an animation of a common movement, around where the node is now, that plays when the page opens. */
+export function addMovement(scene: Scene, node: string, movement: Movement): { scene: Scene; id: string } {
+  const { position: [, y], rotation: [, turn], scale } = scene.nodes.find((n) => n.id === node)!;
+  const seconds = MOVEMENT_SECONDS[movement];
+  const thereAndBack = (from: number, to: number): Key[] => [{ t: 0, v: from, ease: 'inOut' }, { t: seconds / 2, v: to, ease: 'inOut' }, { t: seconds, v: from, ease: 'inOut' }];
+  const tracks: Track[] = movement === 'spin' ? [{ node, property: 'rotation.y', keys: [{ t: 0, v: turn, ease: 'linear' }, { t: seconds, v: turn + 360, ease: 'linear' }] }]
+    : movement === 'bob' ? [{ node, property: 'position.y', keys: thereAndBack(y, y + 0.4) }]
+      : (['x', 'y', 'z'] as const).map((axis, i) => ({ node, property: `scale.${axis}` as const, keys: thereAndBack(scale[i]!, scale[i]! * 1.2) }));
+  const { scene: next, id } = addTimeline(scene);
+  return {
+    id,
+    scene: {
+      ...updateTimeline(next, id, { duration: seconds, loop: true, tracks }),
+      interactions: [...scene.interactions, { when: { event: 'load' }, do: [{ action: 'play', timeline: id }] }],
+    },
+  };
+}
+
 export function updateTimeline(scene: Scene, id: string, change: Partial<Omit<Timeline, 'id'>>): Scene {
   return {
     ...scene,

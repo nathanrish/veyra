@@ -21,9 +21,11 @@ export const browser = await chromium.launch({
 const desktop = { viewport: { width: 1200, height: 760 } };
 
 /** Chrome draws without a graphics chip here, so the scene gets the simpler light unless a test asks for the full one. */
-export async function open({ fullLight = false, ...options } = desktop) {
+export async function open({ fullLight = false, firstVisit = false, ...options } = desktop) {
   const context = await browser.newContext({ ...desktop, ...options });
   if (fullLight) await context.addInitScript(() => { window.veyraFullLight = true; });
+  // Most tests are about someone who has been here before, and likes exact numbers.
+  if (!firstVisit) await context.addInitScript(() => { try { localStorage['veyra-welcomed'] = 'yes'; localStorage['veyra-exact-numbers'] ??= 'open'; } catch { /* No storage here. */ } });
   await context.route(/fonts\.googleapis/, (r) => r.abort());
   const page = await context.newPage();
   const errors = [];
@@ -43,7 +45,7 @@ export const button = (page, name) => page.getByRole('button', { name, exact: tr
 /** Goes to one of the four steps: Shape, Look, Animate or Play. */
 export const mode = (page, name) => button(page, `${name} mode`).click();
 export const newProject = async (page) => {
-  await button(page, 'Projects').click(); await button(page, 'New project').click();
+  await button(page, 'Projects').click(); await button(page, 'Empty stage').click();
   await page.waitForFunction(() => window.veyraEditor.viewport && window.veyraEditor.store.state.scene.name === 'Untitled scene');
 };
 
@@ -110,3 +112,5 @@ export async function run(tests) {
   await server.close();
   process.exit(results.some(Boolean) ? 1 : 0);
 }
+/** An object in the scene list. */
+export const listed = (page, name) => page.locator('.tree .item > button:first-child').getByText(name, { exact: true });

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { CAMERA, flatten, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
+import { CAMERA, flatten, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { CameraPanel } from './CameraPanel.tsx';
-import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { ColorField, ExactNumbers, Field, NumberInput, VectorField } from './fields.tsx';
 import { CountersPanel, RolePanel } from './GamePanel.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
 import { MaterialPanel } from './MaterialPanel.tsx';
@@ -74,13 +74,18 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
           )}
         </Field>
       )}
-      {(mode === 'shape' || animating) && <>
+      {mode === 'animate' && !light && (
+        <div className="row moves" role="group" aria-label="Ready-made movement">
+          {MOVEMENTS.map((m) => <button key={m.movement} title={m.hint} onClick={() => store.addMovement(node.id, m.movement, m.name)}>{m.name}</button>)}
+        </div>
+      )}
+      {(mode === 'shape' || animating) && <ExactNumbers>
         <Vector {...placing} group="position" label="Position" verb="Move" />
         {!light && <>
           <Vector {...placing} group="rotation" label="Rotation" verb="Turn" step={5} />
           <Vector {...placing} group="scale" label="Scale" verb="Resize" />
         </>}
-      </>}
+      </ExactNumbers>}
       {(mode === 'look' || animating) && shape && <MaterialPanel {...{ store, node, values, set }} />}
       {mode === 'look' && light && <>
         <ColorField label="Colour" value={light.color} onDone={done} onChange={(color) => change('Colour', { light: { ...light, color } }, 'color')} />
@@ -93,7 +98,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
       {mode === 'look' && !shape && !light && <p className="quiet">{node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
       {mode === 'animate' && <p className="quiet">{animating
         ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
-        : 'Start a new animation below to record changes.'}</p>}
+        : 'Press a movement above, or start a new animation below to record your own.'}</p>}
       {mode === 'shape' && <>
         {!light && (
           <Field label="Inside">
@@ -120,6 +125,9 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
   );
 }
 
+const MOVEMENTS: { movement: Movement; name: string; hint: string }[] = [
+  { movement: 'spin', name: 'Spin', hint: 'Turns round and round' }, { movement: 'bob', name: 'Bob', hint: 'Floats up and down' }, { movement: 'pulse', name: 'Pulse', hint: 'Grows and shrinks' },
+];
 const SHORTCUTS_AT_FIRST: [string, string][] = [['Drag', 'Turn the view'], ['Right drag', 'Slide the view'], ['Scroll', 'Zoom'], ['?', 'All shortcuts']];
 
 function ScenePanel({ store, state, viewport }: Props) {
@@ -140,6 +148,9 @@ function ScenePanel({ store, state, viewport }: Props) {
   if (mode === 'play') return <><CountersPanel {...{ store, state }} /><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>;
   return (
     <>
+      <p className="quiet">{animating ? 'Select something to record how it moves. To record a camera move, turn the view and press Use the current view.'
+        : mode === 'animate' ? 'Select something, then make it spin, bob or pulse with one press. Or start a new animation below and record your own.'
+          : 'Select a shape to give it a material, or a light to change it.'}</p>
       {!animating && <>
         <h2>Surroundings</h2>
         <ColorField label="Background" value={scene.background} onDone={done}
@@ -149,18 +160,19 @@ function ScenePanel({ store, state, viewport }: Props) {
       {scene.journey.length > 0 && <p>{animating
         ? 'Visitors will not see a move recorded here, because the journey decides what they see.'
         : 'The journey decides what visitors see, so this camera is used only by a game, once its opening is over.'}</p>}
-      <Vector {...camera} group="position" label="Position" />
-      <Vector {...camera} group="target" label="Looks at" />
-      <Field label="Field of view">
-        {(id) => <NumberInput id={id} value={round(store.valuesOf(target).fov as number)} min={5} max={120} step={1} onDone={done}
-          onChange={(fov) => store.setValues(target, { fov }, 'Zoom camera', 'fov')} />}
-      </Field>
+      <ExactNumbers>
+        <Vector {...camera} group="position" label="Position" />
+        <Vector {...camera} group="target" label="Looks at" />
+        <Field label="Field of view">
+          {(id) => <NumberInput id={id} value={round(store.valuesOf(target).fov as number)} min={5} max={120} step={1} onDone={done}
+            onChange={(fov) => store.setValues(target, { fov }, 'Zoom camera', 'fov')} />}
+        </Field>
+      </ExactNumbers>
       <button disabled={state.through !== null} onClick={() => {
         if (!viewport) return;
         const { position, target: at } = viewport.currentView();
         store.setValues(target, flatten({ position, target: at }), 'Move camera');
       }}>Use the current view</button>
-      <p className="quiet">{animating ? 'Turn the view, then press the button to record a camera move. Select an object to animate it.' : 'Select a shape to give it a material, or a light to change it.'}</p>
     </>
   );
 }

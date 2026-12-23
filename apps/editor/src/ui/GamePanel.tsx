@@ -20,7 +20,7 @@ export function RolePanel({ store, state: { scene }, node }: { store: EditorStor
     <>
       <Field label="In a game">
         {(id) => (
-          <select id={id} value={role} onChange={(e) => store.setRole(node.id, e.target.value as Role)}>
+          <select id={id} className="role" value={role} onChange={(e) => store.setRole(node.id, e.target.value as Role)}>
             {ROLES.map((r) => <option key={r.role} value={r.role}>{r.name}</option>)}
           </select>
         )}

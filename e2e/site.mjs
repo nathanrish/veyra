@@ -333,6 +333,7 @@ const tests = {
     await ada.goto(`${s.url}/login/`);
     await button(ada, 'Open the studio', 'link').click();
     await ada.waitForFunction(() => window.veyraEditor?.viewport);
+    await button(ada, 'Close').click(); // The start window, on a first visit.
     await button(ada, 'Animate mode').click();
     await button(ada, 'New animation').click();
     await button(ada, 'Shape mode').click();

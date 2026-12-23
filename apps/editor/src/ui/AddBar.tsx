@@ -1,14 +1,15 @@
 import { useRef } from 'react';
 import type { NewNode, SceneNode } from '@veyra/core';
+import { NEW_COLORS } from '../guide.ts';
 import { messageOf, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { Icon } from './icons.tsx';
 
 const SHAPES: { name: string; type: NonNullable<SceneNode['shape']>['type']; color: string }[] = [
-  { name: 'Box', type: 'box', color: '#3f63f0' },
-  { name: 'Ball', type: 'sphere', color: '#f0412e' },
-  { name: 'Cylinder', type: 'cylinder', color: '#ffc62e' },
-  { name: 'Plane', type: 'plane', color: '#ffffff' },
+  { name: 'Box', type: 'box', color: NEW_COLORS.box },
+  { name: 'Ball', type: 'sphere', color: NEW_COLORS.sphere },
+  { name: 'Cylinder', type: 'cylinder', color: NEW_COLORS.cylinder },
+  { name: 'Plane', type: 'plane', color: NEW_COLORS.plane },
 ];
 
 /** Everything that can be put into a scene, in one place at the foot of the picture. */

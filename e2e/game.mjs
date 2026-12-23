@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { gzipSync, strToU8, zipSync } from 'fflate';
-import { accessible as allAccessible, button, download, mode, newProject, open, run, saved, shoot, visit } from './harness.mjs';
+import { accessible as allAccessible, button, download, listed, mode, newProject, open, run, saved, shoot, visit } from './harness.mjs';
 
 const axe = await readFile('node_modules/axe-core/axe.min.js', 'utf8');
 /** Checks what is playing, rather than the editor behind it. */
@@ -51,7 +51,7 @@ async function play(game, options) {
   // Without a graphics card a game runs in slow motion, so this waits far longer than play would take.
   return { page, close, start, score: (text) => page.locator('.veyra-score').getByText(text, { exact: true }).waitFor({ timeout: 25000 }) };
 }
-const listed = (page, name) => page.locator('.tree .item > button:first-child').getByText(name, { exact: true });
+
 const fill = async (page, label, value) => { const field = page.getByLabel(label, { exact: true }); await field.fill(String(value)); await field.blur(); };
 const sceneOf = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
 
@@ -205,11 +205,11 @@ await run({
     assert.equal((await sceneOf(page)).player, undefined);
     await close();
   },
-  async 'P4-16 New game opens a finished game, which can be won'() {
+  async 'P4-16 the start window has a finished game, which can be won'() {
     const { page, close } = await open();
     await button(page, 'Projects').click();
-    await button(page, 'New game').click();
-    await page.getByText('This is a finished game').waitFor();
+    await button(page, 'Coin run').click();
+    await page.waitForFunction(() => window.veyraEditor.store.state.scene.name === 'Coin run' && window.veyraEditor.viewport);
     await saved(page);
     // The way over the ledges is for people. Here the coins come to the runner.
     await page.evaluate(() => {

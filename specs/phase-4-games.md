@@ -54,7 +54,7 @@ An author can turn a scene into a small game, such as "collect three coins befor
 | ID | Proof | Criterion |
 | --- | --- | --- |
 | P4-15 | auto | The gate: from an empty project, a game with a player, coins, a counter, a win and a loss is made with the editor's own controls, published as a site folder, and can be won and lost there. |
-| P4-16 | auto | "New game" opens a small finished game to change. It can be won. |
+| P4-16 | auto | The start window offers a small finished game to change. It can be won. |
 | P4-17 | auto | Duplicating an object copies its reactions, so a second coin works like the first. |
 | P4-18 | auto | Deleting a player, an object or a counter also removes the rules that need it, and undo brings them back. |
 | P4-19 | auto | A page without physics neither includes nor downloads the physics engine, and stays under 250 KB before models. |

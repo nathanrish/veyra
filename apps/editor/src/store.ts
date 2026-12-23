@@ -1,7 +1,7 @@
 import {
-  addCamera, addCounter, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
+  addCamera, addCounter, addMovement, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  type Counter, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Movement, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
@@ -273,6 +273,15 @@ export class EditorStore {
     const { scene, id } = addTimeline(this.#state.scene);
     this.commit('Add animation', scene);
     this.openTimeline(id);
+  }
+
+  /** Adds a ready-made movement and shows it. */
+  addMovement(node: string, movement: Movement, label: string): void {
+    const { scene, id } = addMovement(this.#state.scene, node, movement);
+    const name = `${this.nameOf(node)} ${label.toLowerCase()}`.slice(0, 60);
+    this.commit(`${label} ${this.nameOf(node)}`, updateTimeline(scene, id, { name }));
+    this.openTimeline(id);
+    this.togglePlay();
   }
 
   deleteTimeline(id: string): void {

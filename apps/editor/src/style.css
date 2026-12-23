@@ -150,6 +150,35 @@ button.key[aria-pressed=true]::before { background: var(--on); box-shadow: 0 0 0
 .when > :first-child { flex: 1 }
 .reaction :is(select, input:not([type=checkbox])) { width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--field) }
 
+details.exact > summary { min-height: 28px; display: flex; align-items: center; gap: 7px; color: var(--quiet); cursor: pointer; border-radius: 5px }
+details.exact > summary::before { content: ''; width: 6px; height: 6px; margin: 0 3px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: -45deg }
+details.exact[open] > summary::before { rotate: 45deg }
+details.exact > summary:hover { color: var(--ink) }
+details.exact::details-content { display: grid; gap: 9px }
+
+.app { --mark: #ffd45e }
+@keyframes marked { 50% { --mark: #ffd45e55; background-color: #ffd45e2e } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+.guide { position: absolute; z-index: 1; top: 10px; left: 52px; width: 264px; display: grid; gap: 10px; padding: 13px 14px 12px; border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px #0006, 0 8px 24px #0005 }
+.viewport:has(> .banner) > .guide { top: 56px }
+.guide > div:first-of-type { display: grid; gap: 4px }
+.guide small { color: var(--quiet); font-size: 12px }
+.guide h2 { font-size: 15px }
+.guide progress { width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: var(--field); appearance: none }
+.guide progress::-webkit-progress-bar { background: var(--field) }
+.guide progress::-webkit-progress-value { background: #ffd45e; transition: width .3s }
+.guide progress::-moz-progress-bar { background: #ffd45e }
+
+dialog.start { width: min(640px, calc(100% - 24px)); max-height: calc(100% - 24px) }
+.first-game { min-height: 0; padding: 16px 18px; display: grid; justify-content: start; justify-items: start; gap: 3px; text-align: left; background: #ffd45e; color: #241a00; border-radius: 9px; font-weight: 400 }
+.first-game:hover:not(:disabled) { background: #ffde82 }
+.first-game strong { font-size: 16px }
+.starts { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px }
+.starts button { width: 100%; padding: 0 0 8px; flex-direction: column; overflow: hidden }
+.starts :is(img, .blank) { width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover }
+.starts .blank { display: grid; place-items: center; background: #4a4d54 }
+.starts .blank .icon { width: 34px; height: 34px }
+
 dialog { width: min(560px, calc(100% - 32px)); border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); padding: 20px; background: var(--panel); color: var(--ink) }
 dialog::backdrop { background: rgb(10 11 20 / .5) }
 dialog[open]:not(.preview) { display: grid; gap: 12px }
@@ -199,6 +228,10 @@ textarea { resize: vertical }
   .item .mini { width: 44px; opacity: 1 }
   .modes button, .tree button { min-height: 44px }
   .symbol { width: 44px }
+  details.exact > summary { min-height: 44px; font-size: 16px }
+  .viewport > .guide.guide { position: fixed; z-index: 3; inset: auto 0 0; width: auto; gap: 7px; padding: 10px 14px; border-radius: 12px 12px 0 0 }
+  .guide small { position: absolute; top: 11px; right: 14px }
+  .app:has(.guide) { padding-bottom: 170px }
   button, .field :is(input:not([type=checkbox]), select), .axis input, #project-name { min-height: 44px; font-size: 16px }
   .modes button, .actions button { font-size: 15px }
 }

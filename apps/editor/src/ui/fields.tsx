@@ -1,8 +1,23 @@
 import { useId, useState, type ReactNode } from 'react';
+import { recall, remember } from '../prefs.ts';
 
 export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return <div className="field"><label htmlFor={id}>{label}</label>{children(id)}</div>;
+}
+
+/** Numbers for people who want them. Once opened, they stay open everywhere. */
+export function ExactNumbers({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(() => recall('exact-numbers') === 'open');
+  return (
+    <details className="exact" open={open} onToggle={(e) => {
+      const now = e.currentTarget.open;
+      if (now !== open) { setOpen(now); remember('exact-numbers', now ? 'open' : 'closed'); }
+    }}>
+      <summary>Exact numbers</summary>
+      {children}
+    </details>
+  );
 }
 
 interface NumberProps {

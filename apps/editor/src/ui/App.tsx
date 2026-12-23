@@ -3,7 +3,9 @@ import { saveFile } from '../host.ts';
 import { CAMERA } from '@veyra/core';
 import { messageOf, type EditorStore, type SaveState, type Tool, type WorkMode } from '../store.ts';
 import { Viewport } from '../viewport.ts';
+import { recall, remember } from '../prefs.ts';
 import { AddBar } from './AddBar.tsx';
+import { Guide } from './Guide.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { Inspector, Keys } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
@@ -35,7 +37,9 @@ const SAVE_TEXT: Record<SaveState, string> = {
 export function App({ store }: { store: EditorStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState);
   const [viewport, setViewport] = useState<Viewport | null>(null);
-  const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | 'shortcuts' | null>(null);
+  const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | 'shortcuts' | null>(() => (recall('welcomed') ? null : 'projects'));
+  const [guided, setGuided] = useState(() => recall('guide'));
+  const guide = (project: string) => { setGuided(project); remember('guide', project); };
   const [firstStop, setFirstStop] = useState(0);
   const stage = useRef<HTMLElement>(null);
   const play = (stop: number) => { setFirstStop(stop); setOpen('preview'); };
@@ -84,7 +88,7 @@ export function App({ store }: { store: EditorStore }) {
         </div>
         <div className="modes" role="group" aria-label="Mode">
           {MODES.map(({ mode, name, hint }, i) => (
-            <button key={mode} aria-label={`${name} mode`} aria-pressed={state.mode === mode} title={`${hint} (${i + 1})`} onClick={() => store.setMode(mode)}>
+            <button key={mode} data-mode={mode} aria-label={`${name} mode`} aria-pressed={state.mode === mode} title={`${hint} (${i + 1})`} onClick={() => store.setMode(mode)}>
               <Icon name={mode} />{name}
             </button>
           ))}
@@ -94,7 +98,7 @@ export function App({ store }: { store: EditorStore }) {
           <button className="symbol" aria-label="Redo" onClick={() => store.redo()} disabled={!state.redoLabel} title={`Redo${state.redoLabel ? `: ${state.redoLabel}` : ''}`}><Icon name="redo" /></button>
           <button onClick={() => setOpen('projects')}>Projects</button>
           <button onClick={download} title="Download the project file">Download</button>
-          <button onClick={() => play(0)}><Icon name="play" fill="currentColor" />Preview</button>
+          <button className="to-preview" onClick={() => play(0)}><Icon name="play" fill="currentColor" />Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
@@ -111,6 +115,7 @@ export function App({ store }: { store: EditorStore }) {
         </div>}
         {state.through && state.through !== CAMERA && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
         {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && <AddBar {...{ store, viewport }} />}
+        {guided === state.projectId && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
@@ -119,7 +124,7 @@ export function App({ store }: { store: EditorStore }) {
       </main>
       <Inspector {...{ store, state, viewport }} onPlay={play} />
       {state.mode === 'animate' && <TimelinePanel {...{ store, state }} />}
-      {open === 'projects' && <Projects store={store} onClose={() => setOpen(null)} />}
+      {open === 'projects' && <Projects store={store} onGuide={guide} onClose={() => setOpen(null)} />}
       {open === 'publish' && <Publish store={store} onClose={() => setOpen(null)} />}
       {open === 'shortcuts' && <Shortcuts onClose={() => setOpen(null)} />}
       {open === 'preview' && <Preview store={store} firstStop={firstStop} onClose={() => setOpen(null)} />}

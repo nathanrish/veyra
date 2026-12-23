@@ -1,29 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
+import { SCENES, type Ready } from '@veyra/scenes';
+import { pictureOf } from '@veyra/scenes/pictures';
+import { STEP_COUNT } from '../guide.ts';
+import { loadExample } from '../host.ts';
+import { remember } from '../prefs.ts';
 import { messageOf, type EditorStore } from '../store.ts';
 import type { ProjectSummary } from '../storage.ts';
+import { Icon } from './icons.tsx';
 
-export function Projects({ store, onClose }: { store: EditorStore; onClose: () => void }) {
+/** Where work begins: something new, or a project from before. */
+export function Projects({ store, onClose, onGuide }: { store: EditorStore; onClose: () => void; onGuide: (project: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState('');
   const refresh = () => store.flush().then(() => store.listProjects()).then(setProjects, (e) => setError(messageOf(e)));
-  useEffect(() => { dialog.current?.showModal(); void refresh(); }, []);
+  useEffect(() => { dialog.current?.showModal(); remember('welcomed', 'yes'); void refresh(); }, []);
 
   const run = async (work: () => Promise<void>) => {
     setError('');
     try { await work(); onClose(); } catch (e) { setError(messageOf(e)); }
   };
-  /** A finished one to change, because a rule is easier to change than to think up. */
-  const newGame = async () => {
-    const { SCENES } = await import('@veyra/scenes');
-    await store.newProject(SCENES.find((s) => s.id === 'coin-run')!.scene);
-    store.notify('This is a finished game. Press Preview to play it, and Play to see its rules.');
-  };
+  const fresh = (scene?: object) => run(() => store.newProject(scene));
+  const firstGame = () => run(async () => { await store.newProject(); onGuide(store.state.projectId); });
+  /** A scene with models comes as a project file, which carries them. */
+  const finished = ({ name, scene }: Ready) => ('assets' in scene ? run(async () => store.openFile(new File([await loadExample()], name))) : fresh(scene));
   return (
-    <dialog ref={dialog} onClose={onClose} aria-labelledby="projects-title">
-      <h2 id="projects-title">Projects</h2>
+    <dialog ref={dialog} onClose={onClose} className="start" aria-labelledby="projects-title">
+      <h2 id="projects-title">What would you like to make?</h2>
+      <button className="first-game" onClick={firstGame}>
+        <strong>Your first game</strong><span>A guide leads you through it in {STEP_COUNT} small steps. No experience needed.</span>
+      </button>
+      <ul className="starts" aria-label="Start from">
+        <li><button onClick={() => fresh()}><span className="blank"><Icon name="box" /></span>Empty stage</button></li>
+        {SCENES.map((s) => <li key={s.id}><button onClick={() => finished(s)}><img src={pictureOf(s.id)} alt="" width="116" height="78" />{s.name}</button></li>)}
+      </ul>
+      <h2>Your projects</h2>
       <p className="quiet">Projects are kept in this browser only. Download a project file to back one up or move it.</p>
       {error && <p className="error" role="alert">{error}</p>}
       <ul className="projects">
@@ -41,8 +54,6 @@ export function Projects({ store, onClose }: { store: EditorStore; onClose: () =
         ))}
       </ul>
       <div className="row">
-        <button className="primary" onClick={() => run(() => store.newProject())}>New project</button>
-        <button onClick={() => run(newGame)}>New game</button>
         <button onClick={() => picker.current?.click()}>Open a project file</button>
         <button onClick={() => dialog.current?.close()}>Close</button>
       </div>

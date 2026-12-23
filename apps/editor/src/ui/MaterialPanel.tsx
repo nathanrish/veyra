@@ -1,6 +1,6 @@
 import type { SceneNode, Values } from '@veyra/core';
 import { round, type EditorStore } from '../store.ts';
-import { ColorField, Field, NumberInput } from './fields.tsx';
+import { ColorField, ExactNumbers, Field, NumberInput } from './fields.tsx';
 
 type Surface = Pick<NonNullable<SceneNode['shape']>, 'roughness' | 'metalness' | 'glow'>;
 const MATERIALS: { name: string; surface: Surface }[] = [
@@ -26,6 +26,12 @@ export function MaterialPanel({ store, node, values, set }: {
   const done = () => store.seal();
   const surface = (label: string, change: Partial<Surface>, key?: string) => store.change(node.id, `${label} ${name}`, { shape: { ...shape, ...change } }, key);
   const animating = store.state.timelineId !== null;
+  const opacity = (
+    <Field label="Opacity">
+      {(id) => <NumberInput id={id} value={round(values.opacity as number)} min={0} max={1} step={0.05} onDone={done}
+        onChange={(to) => set('Fade', { opacity: to }, 'opacity')} />}
+    </Field>
+  );
   return (
     <>
       {!animating && (
@@ -38,15 +44,16 @@ export function MaterialPanel({ store, node, values, set }: {
         </div>
       )}
       <ColorField label="Colour" value={values.color as string} onDone={done} onChange={(color) => set('Colour', { color }, 'color')} />
-      {!animating && DIALS.map(({ key, name: label, verb, max }) => (
-        <Field key={key} label={label}>
-          {(id) => <NumberInput id={id} value={round(shape[key])} min={0} max={max} step={0.05} onDone={done} onChange={(v) => surface(verb, { [key]: v }, key)} />}
-        </Field>
-      ))}
-      <Field label="Opacity">
-        {(id) => <NumberInput id={id} value={round(values.opacity as number)} min={0} max={1} step={0.05} onDone={done}
-          onChange={(opacity) => set('Fade', { opacity }, 'opacity')} />}
-      </Field>
+      {animating ? opacity : (
+        <ExactNumbers>
+          {DIALS.map(({ key, name: label, verb, max }) => (
+            <Field key={key} label={label}>
+              {(id) => <NumberInput id={id} value={round(shape[key])} min={0} max={max} step={0.05} onDone={done} onChange={(v) => surface(verb, { [key]: v }, key)} />}
+            </Field>
+          ))}
+          {opacity}
+        </ExactNumbers>
+      )}
     </>
   );
 }
