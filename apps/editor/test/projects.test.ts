@@ -28,8 +28,9 @@ describe('project files', () => {
     expect(() => unpackProject(bytes)).toThrow(message);
   });
   it('refuse to unpack more than the limit', () => {
-    const bomb = zipSync({ 'scene.json': strToU8('{}'), 'a.glb': new Uint8Array(251 * 1024 * 1024) }, { level: 1 });
-    expect(() => unpackProject(bomb.slice().buffer)).toThrow(/too large/);
+    const bytes = zip({ 'scene.json': '{}', 'a.glb': 'x'.repeat(1000) });
+    expect(() => unpackProject(bytes, 1001)).toThrow(/too large/);
+    expect(() => unpackProject(bytes, 1002)).toThrow(/problem/);
   });
 });
 

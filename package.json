@@ -22,7 +22,7 @@
     "verify": "npm run check && npm run spec && npm test && npm run build && npm run size && npm run e2e"
   },
   "engines": {
-    "node": ">=22.7"
+    "node": "22.x"
   },
   "dependencies": {
     "fflate": "^0.8.4",

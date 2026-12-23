@@ -14,7 +14,7 @@ Each phase starts from a written spec. See [`specs`](specs/README.md).
 
 ## Run it
 
-Needs Node 22.7 or later.
+Needs Node 22, from 22.7 on.
 
 ```sh
 npm install
@@ -28,6 +28,8 @@ npm run spec       # fails if an acceptance criterion has no test
 npm run e2e        # drives both built apps in Chrome; set CHROME to its path if needed
 npm run verify     # all of the above, which every merge must pass
 ```
+
+Every push is verified on GitHub. Vercel builds each branch, and `main` is the live editor. `vercel.json` holds the build steps and the site's security headers, and the browser tests run with those same headers.
 
 ## Layout
 

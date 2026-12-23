@@ -14,7 +14,7 @@ export function packProject(scene: Scene, files: AssetFiles): Uint8Array<ArrayBu
 }
 
 /** Opens a project file from an untrusted source. */
-export function unpackProject(bytes: ArrayBuffer): { scene: Scene; files: Map<string, ArrayBuffer> } {
+export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): { scene: Scene; files: Map<string, ArrayBuffer> } {
   let total = 0;
   let entries: Record<string, Uint8Array>;
   try {
@@ -22,7 +22,7 @@ export function unpackProject(bytes: ArrayBuffer): { scene: Scene; files: Map<st
       filter: ({ name, originalSize }) => {
         if (name !== 'scene.json' && !/\.glb$/i.test(name)) return false;
         total += originalSize;
-        if (total > MAX_UNPACKED_BYTES) throw new RangeError();
+        if (total > limit) throw new RangeError();
         return true;
       },
     });
