@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import type { Scene } from '@veyra/core';
+import { usesPhysics, type Scene } from '@veyra/core';
 import { siteHtml } from '@veyra/player/site';
 import type { AssetFiles } from '../projectFile.ts';
 
@@ -14,8 +14,12 @@ Upload everything in it to any web host, keeping the folders as they are. It
 needs no account and never contacts Veyra. Opening index.html straight from your
 computer does not work, because browsers block 3D pages there.
 
-The software in the "veyra" folder is open source. See veyra/LICENSES.txt.
+The software in the "veyra" folder is open source. Its licences are in the
+same folder.
 `;
+
+/** Larger than everything else in the player together, so only pages that use it carry it. */
+const isPhysics = (name: string) => name.startsWith('physics');
 
 /** Every file of the published page. The player's files come from the editor's own build. */
 export function buildSite(scene: Scene, files: AssetFiles, player: Record<string, string>): SiteFiles {
@@ -26,7 +30,7 @@ export function buildSite(scene: Scene, files: AssetFiles, player: Record<string
     ['README.txt', text(README)],
     [SITE_MARKER, text(JSON.stringify({ madeWith: 'Veyra', formatVersion: scene.formatVersion }))],
   ]);
-  for (const [name, code] of Object.entries(player)) site.set(`veyra/${name}`, text(code));
+  for (const [name, code] of Object.entries(player)) if (!isPhysics(name) || usesPhysics(scene)) site.set(`veyra/${name}`, text(code));
   for (const { file } of scene.assets) {
     const bytes = files.get(file);
     if (!bytes) throw new Error(`${file} is missing from this project`);

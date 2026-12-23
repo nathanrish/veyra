@@ -17,13 +17,14 @@ function playerAsText(): Plugin {
         build: { write: false, target: 'es2022', lib: { entry: 'packages/player/src/boot.ts', formats: ['es'], fileName: 'veyra' } },
       })].flat()[0] as { output: { type: string; fileName: string; code?: string }[] };
       const files = Object.fromEntries(result.output.filter((f) => f.type === 'chunk').map((f) => [f.fileName, f.code]));
-      return `export default ${JSON.stringify({ ...files, 'LICENSES.txt': licences() })}`;
+      return `export default ${JSON.stringify({ ...files, 'LICENSES.txt': licences(), 'physics-LICENSE.txt': read('node_modules/@dimforge/rapier3d-compat/LICENSE') })}`;
     },
   };
 }
 
+const read = (path: string) => readFileSync(root + path, 'utf8').trim();
+
 function licences(): string {
-  const read = (path: string) => readFileSync(root + path, 'utf8').trim();
   const meshopt = read('node_modules/three/examples/jsm/libs/meshopt_decoder.module.js').split('\n').filter((l) => l.startsWith('//')).slice(0, 4);
   return [
     `Veyra\n\n${read('LICENSE')}`,

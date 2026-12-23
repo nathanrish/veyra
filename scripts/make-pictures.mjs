@@ -13,7 +13,7 @@ for (const name of await page.locator('.gallery button').allTextContents()) {
   await page.addStyleTag({ content: '.veyra-game { visibility: hidden } .scene { position: fixed !important; z-index: 9; inset: 0 auto auto 0; width: 348px; height: 234px }' });
   await page.waitForTimeout(900);
   const id = await page.evaluate(() => window.veyraPlayground.toy.ready.id);
-  await page.screenshot({ clip: { x: 0, y: 0, width: 348, height: 234 }, path: `apps/playground/src/pictures/${id}.jpg`, type: 'jpeg', quality: 62 });
+  await page.screenshot({ clip: { x: 0, y: 0, width: 348, height: 234 }, path: `packages/scenes/src/pictures/${id}.jpg`, type: 'jpeg', quality: 62 });
 }
 await browser.close();
 await server.close();

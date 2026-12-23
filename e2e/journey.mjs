@@ -253,7 +253,7 @@ await run({
     const { page, close } = await studio();
     await page.evaluate(() => window.veyraEditor.store.select('Green'));
     await mode(page, 'Play');
-    await button(page, 'Add a reaction').click();
+    await button(page, 'When it is clicked').click();
     await page.getByLabel('Do', { exact: true }).selectOption('view');
     await page.getByLabel('Camera', { exact: true }).selectOption('camera-3');
     await page.getByLabel('Camera arrives by').selectOption('cut');

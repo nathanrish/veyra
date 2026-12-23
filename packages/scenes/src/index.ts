@@ -1,5 +1,5 @@
 import type { SceneNode } from '@veyra/core';
-import robotScene from '../../demo/public/scene.json';
+import robotScene from '../../../apps/demo/public/scene.json';
 
 /** The ready-made scenes. Raise a scene's version when it changes, so old saved changes are not laid over it. */
 export interface Ready {

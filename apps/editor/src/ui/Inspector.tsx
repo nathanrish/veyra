@@ -4,6 +4,7 @@ import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { CountersPanel, RolePanel } from './GamePanel.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
 import { MaterialPanel } from './MaterialPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
@@ -114,7 +115,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
           <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
         </div>
       </>}
-      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <Reactions {...{ store, state, node }} />)}
+      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <><RolePanel {...{ store, state, node }} /><Reactions {...{ store, state, node }} /></>)}
     </>
   );
 }
@@ -136,7 +137,7 @@ function ScenePanel({ store, state, viewport }: Props) {
       </>
     );
   }
-  if (mode === 'play') return <><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>;
+  if (mode === 'play') return <><CountersPanel {...{ store, state }} /><Reactions {...{ store, state }} /><PagePanel {...{ store, state }} /></>;
   return (
     <>
       {!animating && <>

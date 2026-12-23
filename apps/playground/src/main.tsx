@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import robot from '../../demo/public/assets/robot.glb?url';
-import { SCENES } from './scenes.ts';
+import { SCENES } from '@veyra/scenes';
+import { pictureOf } from '@veyra/scenes/pictures';
 import { Table } from './table.ts';
 import { MOST_ADDED, PALETTE, Toy } from './toy.ts';
 import './style.css';
 
-const pictures = import.meta.glob<string>('./pictures/*.jpg', { eager: true, import: 'default' });
 const STEP = 0.25;
 const store = (() => { try { return localStorage; } catch { return null; } })();
 
@@ -24,7 +24,7 @@ function App() {
         {SCENES.map((s) => (
           <li key={s.id}>
             <button aria-pressed={s.id === id} onClick={() => { history.replaceState(null, '', `#${s.id}`); setId(s.id); }}>
-              <img src={pictures[`./pictures/${s.id}.jpg`]} alt="" width="116" height="78" />{s.name}
+              <img src={pictureOf(s.id)} alt="" width="116" height="78" />{s.name}
             </button>
           </li>
         ))}

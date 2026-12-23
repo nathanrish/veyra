@@ -1,7 +1,7 @@
 import {
   addNode, History, parseScene, removeNode, updateNode, usesPhysics, type Scene, type SceneNode,
 } from '@veyra/core';
-import type { Ready } from './scenes.ts';
+import type { Ready } from '@veyra/scenes';
 
 export const MOST_ADDED = 40;
 export const PALETTE = [

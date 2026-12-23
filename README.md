@@ -47,8 +47,9 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | --- | --- | --- |
 | `packages/core` | Scene format, validation, edits, undo, keyframe playback. No 3D code | zod |
 | `packages/player` | Drawing (`view.ts`), model loading and reactions | core, three.js |
-| `apps/playground` | The playground, login and admin pages. `scenes.ts` holds the ready-made scenes | core, player, React |
-| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, React |
+| `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
+| `apps/playground` | The playground, login and admin pages | core, player, scenes, React |
+| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, scenes, React |
 | `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 

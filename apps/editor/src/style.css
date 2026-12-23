@@ -148,7 +148,7 @@ button.key[aria-pressed=true]::before { background: var(--on); box-shadow: 0 0 0
 .action { display: grid; gap: 6px; padding-left: 10px; border-left: 2px solid var(--line) }
 .when { display: flex; align-items: center; gap: 4px }
 .when > :first-child { flex: 1 }
-.reaction :is(select, input:is([type=url], [type=number])) { width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--field) }
+.reaction :is(select, input:not([type=checkbox])) { width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--field) }
 
 dialog { width: min(560px, calc(100% - 32px)); border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line); padding: 20px; background: var(--panel); color: var(--ink) }
 dialog::backdrop { background: rgb(10 11 20 / .5) }

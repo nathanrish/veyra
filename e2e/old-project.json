@@ -1,0 +1,51 @@
+{
+  "formatVersion": 1,
+  "name": "A small robot standing on a round stage. Tap it and it jumps and waves.",
+  "background": "#ffc62e",
+  "camera": { "position": [2.1, 2.5, 7.9], "target": [0, 1.2, 0], "fov": 32 },
+  "assets": [{ "id": "robot-file", "file": "assets/robot.glb" }],
+  "nodes": [
+    { "id": "sky", "light": { "type": "ambient", "color": "#ffffff", "ground": "#ffb300", "intensity": 1.9 } },
+    { "id": "sun", "position": [3.5, 6, 4.5], "light": { "type": "sun", "color": "#fff6e0", "intensity": 2.6 } },
+    { "id": "floor", "rotation": [-90, 0, 0], "position": [0, -0.3, 0], "scale": [60, 60, 1], "shape": { "type": "plane", "color": "#ffc62e" } },
+    { "id": "stage", "position": [0, -0.15, 0], "scale": [3.4, 0.3, 3.4], "shape": { "type": "cylinder", "color": "#f0412e" } },
+    { "id": "robot", "name": "Robot", "asset": "robot-file" }
+  ],
+  "timelines": [
+    {
+      "id": "idle", "duration": 4, "loop": true,
+      "tracks": [
+        { "node": "robot", "part": "Head", "property": "rotation.z", "keys": [{ "t": 0, "v": -4, "ease": "inOut" }, { "t": 2, "v": 4, "ease": "inOut" }, { "t": 4, "v": -4 }] },
+        { "node": "robot", "part": "Body", "property": "scale.y", "keys": [{ "t": 0, "v": 1, "ease": "inOut" }, { "t": 1, "v": 1.025, "ease": "inOut" }, { "t": 2, "v": 1, "ease": "inOut" }, { "t": 3, "v": 1.025, "ease": "inOut" }, { "t": 4, "v": 1 }] },
+        { "node": "robot", "part": "LeftArm", "property": "rotation.z", "keys": [{ "t": 0, "v": 8, "ease": "inOut" }, { "t": 2, "v": 14, "ease": "inOut" }, { "t": 4, "v": 8 }] }
+      ]
+    },
+    {
+      "id": "jump", "duration": 1.5,
+      "tracks": [
+        { "node": "robot", "property": "position.y", "keys": [{ "t": 0, "v": 0, "ease": "linear" }, { "t": 0.18, "v": 0, "ease": "out" }, { "t": 0.55, "v": 0.95, "ease": "in" }, { "t": 0.92, "v": 0 }] },
+        { "node": "robot", "property": "scale.y", "keys": [{ "t": 0, "v": 1, "ease": "out" }, { "t": 0.18, "v": 0.82, "ease": "out" }, { "t": 0.36, "v": 1.08, "ease": "inOut" }, { "t": 0.92, "v": 1, "ease": "out" }, { "t": 1.02, "v": 0.86, "ease": "inOut" }, { "t": 1.3, "v": 1 }] },
+        { "node": "robot", "property": "rotation.y", "keys": [{ "t": 0.18, "v": 0, "ease": "inOut" }, { "t": 0.92, "v": 360 }] },
+        { "node": "robot", "part": "RightArm", "property": "rotation.z", "keys": [{ "t": 0, "v": -10, "ease": "out" }, { "t": 0.4, "v": -160, "ease": "inOut" }, { "t": 0.7, "v": -125, "ease": "inOut" }, { "t": 0.95, "v": -160, "ease": "inOut" }, { "t": 1.5, "v": -10 }] }
+      ]
+    },
+    {
+      "id": "stage-colour", "duration": 1.6,
+      "tracks": [{ "node": "stage", "property": "color", "keys": [{ "t": 0, "v": "#f0412e", "ease": "out" }, { "t": 0.4, "v": "#2447e8", "ease": "hold" }, { "t": 0.9, "v": "#2447e8", "ease": "inOut" }, { "t": 1.6, "v": "#f0412e" }] }]
+    },
+    {
+      "id": "arrive", "duration": 1.2,
+      "tracks": [
+        { "node": "camera", "property": "position.z", "keys": [{ "t": 0, "v": 11, "ease": "out" }, { "t": 1.2, "v": 7.9 }] },
+        { "node": "camera", "property": "position.y", "keys": [{ "t": 0, "v": 4.6, "ease": "out" }, { "t": 1.2, "v": 2.5 }] }
+      ]
+    }
+  ],
+  "interactions": [
+    { "when": { "event": "load" }, "do": [{ "action": "play", "timeline": "idle" }, { "action": "play", "timeline": "arrive" }] },
+    { "when": { "event": "click", "node": "robot" }, "do": [{ "action": "play", "timeline": "jump" }, { "action": "playClip", "node": "robot", "clip": "Blink" }] },
+    { "when": { "event": "click", "node": "stage" }, "do": [{ "action": "play", "timeline": "stage-colour" }] },
+    { "when": { "event": "hoverStart", "node": "robot" }, "do": [{ "action": "playClip", "node": "robot", "clip": "Blink" }] },
+    { "when": { "event": "key", "key": "Space" }, "do": [{ "action": "play", "timeline": "jump" }] }
+  ]
+}

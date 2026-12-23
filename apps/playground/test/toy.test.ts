@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseScene } from '@veyra/core';
-import { SCENES } from '../src/scenes.ts';
+import { SCENES } from '@veyra/scenes';
 import { MOST_ADDED, Toy } from '../src/toy.ts';
 
 const shelf = () => {

@@ -1,7 +1,7 @@
 import {
-  addCamera, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeNode, removeTimeline,
-  restValues, setKeys, updateCamera, updateNode, usesOfCamera, valuesAt, withDescendants,
-  type NewNode, type Property, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  addCamera, addCounter, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_STOPS, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
+  restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
+  type Counter, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
@@ -183,6 +183,31 @@ export class EditorStore {
   moveParts(label: string, move: (corner: Vec3) => Vec3, mergeKey?: string): void {
     const node = this.shaped;
     if (node && this.#state.shaping!.chosen.length) this.setMesh(label, moved(meshOf(node), node.scale, this.#state.shaping!, move), mergeKey);
+  }
+
+  // Games
+
+  /** The first player gets the ground to stand on, or the first try of every new game would be a fall. */
+  setRole(id: string, role: Role): void {
+    let scene = setRole(this.#state.scene, id, role);
+    const grounds = role === 'player' && !this.#state.scene.player && !scene.nodes.some((n) => n.body === 'solid') ? scene.nodes.filter(isGround) : [];
+    for (const ground of grounds) scene = setRole(scene, ground.id, 'solid');
+    this.commit(`Change the part of ${this.nameOf(id)}`, scene);
+    if (grounds.length) this.notify(`${grounds.map((n) => n.name || n.id).join(' and ')} became solid too, so the player has something to stand on.`);
+  }
+  changePlayer(change: Partial<NonNullable<Scene['player']>>, mergeKey?: string): void {
+    const { scene } = this.#state;
+    this.commit('Change the player', { ...scene, player: { ...scene.player!, ...change } }, mergeKey && `player.${mergeKey}`);
+  }
+  addCounter(): void { this.commit('Add counter', addCounter(this.#state.scene).scene); }
+  changeCounter(id: string, change: Partial<Omit<Counter, 'id'>>, mergeKey?: string): void {
+    this.commit('Change counter', updateCounter(this.#state.scene, id, change), mergeKey && `${id}.${mergeKey}`);
+  }
+  removeCounter(id: string): void {
+    const { scene } = this.#state, next = removeCounter(scene, id);
+    this.commit('Remove counter', next);
+    const steps = (s: Scene) => s.interactions.reduce((sum, it) => sum + it.do.length, 0);
+    if (steps(next) < steps(scene)) this.notify('The reactions that used this counter went with it. Undo brings everything back.');
   }
 
   // Cameras and the journey
@@ -381,7 +406,8 @@ export class EditorStore {
 
   async listProjects(): Promise<ProjectSummary[]> { return (await this.#storage?.list()) ?? []; }
 
-  async newProject(): Promise<void> { await this.#open(crypto.randomUUID(), parseScene(STARTER), new Map(), 0); }
+  /** Starts from an empty stage, or from a copy of a finished scene. */
+  async newProject(scene: object = STARTER): Promise<void> { await this.#open(crypto.randomUUID(), parseScene(scene), new Map(), 0); }
 
   async openProject(id: string): Promise<void> {
     await this.flush();
@@ -492,6 +518,12 @@ export class EditorStore {
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
   }
+}
+
+/** Something flat that nothing carries: a plane lying down, or a wide thin shape. */
+function isGround({ parent, shape, rotation: [x, , z], scale: [w, h, d] }: SceneNode): boolean {
+  if (parent || !shape) return false;
+  return shape.type === 'plane' ? Math.abs(x + 90) < 1 && Math.abs(z) < 1 : Math.min(w, d) >= 4 && h <= Math.min(w, d) / 4 && Math.abs(x) < 1 && Math.abs(z) < 1;
 }
 
 /** Writes property values into the scene itself. */

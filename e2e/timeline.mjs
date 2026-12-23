@@ -277,7 +277,7 @@ await run({
     const count = (await scene(page)).interactions.length;
     const last = async () => (await scene(page)).interactions.at(-1);
     await mode(page, 'Play');
-    await button(page, 'Add a reaction').click();
+    await button(page, 'When it is clicked').click();
     assert.equal((await scene(page)).interactions.length, count + 1);
     const card = page.locator('.reaction').last();
     for (const event of ['hoverStart', 'hoverEnd', 'click']) {

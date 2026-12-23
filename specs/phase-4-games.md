@@ -1,6 +1,6 @@
 # Phase 4: a first game layer
 
-The player runs games and is tested. Criteria marked `later` cover making and publishing them, which comes after the playground (phase 5).
+Built in two parts: the player that runs games, then the studio's controls for making them.
 
 ## Purpose
 
@@ -11,6 +11,8 @@ An author can turn a scene into a small game, such as "collect three coins befor
 - **Small on purpose.** One player, solid things, falling things, touch zones, counters, a timer, winning and losing. That covers collecting, dodging and reaching a goal.
 - **Reactions stay the only logic.** Games add new things that can happen and new things to do, not a second system to learn.
 - **Rapier does the physics.** It is open source (Apache 2.0) and mature. It adds about 1.6 MB compressed, so only pages that use physics carry it.
+- **The first player gets ground to stand on.** Making something the player also makes the floor solid, if nothing is solid yet, and says so. Otherwise every new game would begin with a fall.
+- **Reactions arrive filled in.** A thing the player touches disappears and counts. A counter wins when everything that adds to it has happened. Both are easy to change.
 - **Try it in Preview.** The editor does not simulate while editing, so nothing moves by itself under the author's hands.
 - **Playing again starts from scratch.** Nothing is remembered between games.
 
@@ -51,12 +53,12 @@ An author can turn a scene into a small game, such as "collect three coins befor
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P4-15 | later | The gate: from an empty project, a game with a player, coins, a counter, a win and a loss is made with the editor's own controls, published as a site folder, and can be won and lost there. |
-| P4-16 | later | "New game" opens a small finished game to change. It can be won. |
+| P4-15 | auto | The gate: from an empty project, a game with a player, coins, a counter, a win and a loss is made with the editor's own controls, published as a site folder, and can be won and lost there. |
+| P4-16 | auto | "New game" opens a small finished game to change. It can be won. |
 | P4-17 | auto | Duplicating an object copies its reactions, so a second coin works like the first. |
 | P4-18 | auto | Deleting a player, an object or a counter also removes the rules that need it, and undo brings them back. |
-| P4-19 | later | A page without physics neither includes nor downloads the physics engine, and stays under 250 KB before models. |
-| P4-20 | later | Projects made before this phase open unchanged. |
+| P4-19 | auto | A page without physics neither includes nor downloads the physics engine, and stays under 250 KB before models. |
+| P4-20 | auto | Projects made before this phase open unchanged. |
 
 ### Quality
 

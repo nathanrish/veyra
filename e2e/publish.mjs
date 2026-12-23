@@ -88,7 +88,7 @@ await run({
     await writePage(editor.page);
     await listed(editor.page, 'Box').click();
     await mode(editor.page, 'Play');
-    await button(editor.page, 'Add a reaction').click();
+    await button(editor.page, 'When it is clicked').click();
     await editor.page.getByLabel('Do', { exact: true }).selectOption('hide');
     const files = await download(editor.page);
     await editor.close();

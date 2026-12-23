@@ -15,6 +15,12 @@ export function Projects({ store, onClose }: { store: EditorStore; onClose: () =
     setError('');
     try { await work(); onClose(); } catch (e) { setError(messageOf(e)); }
   };
+  /** A finished one to change, because a rule is easier to change than to think up. */
+  const newGame = async () => {
+    const { SCENES } = await import('@veyra/scenes');
+    await store.newProject(SCENES.find((s) => s.id === 'coin-run')!.scene);
+    store.notify('This is a finished game. Press Preview to play it, and Play to see its rules.');
+  };
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="projects-title">
       <h2 id="projects-title">Projects</h2>
@@ -36,6 +42,7 @@ export function Projects({ store, onClose }: { store: EditorStore; onClose: () =
       </ul>
       <div className="row">
         <button className="primary" onClick={() => run(() => store.newProject())}>New project</button>
+        <button onClick={() => run(newGame)}>New game</button>
         <button onClick={() => picker.current?.click()}>Open a project file</button>
         <button onClick={() => dialog.current?.close()}>Close</button>
       </div>
