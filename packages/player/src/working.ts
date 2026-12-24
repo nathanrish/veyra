@@ -44,6 +44,8 @@ export interface Working {
   /** Brings the picture up to date, before it is drawn. */
   draw?(): void;
   distance?(who: Upright): number;
+  /** The ends of the line that it turns around, in the scene. */
+  line?(): [Vector3, Vector3];
   /** Shows again how it stands, after its author changed how it looks. */
   refresh?(): void;
   /** Puts back what it borrowed from the picture. */

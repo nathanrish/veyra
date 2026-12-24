@@ -127,6 +127,7 @@ button.name { text-decoration: underline; text-decoration-color: var(--line); te
 .field input[type=color]::-webkit-color-swatch { border: 0; border-radius: 3px }
 .field input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--on) }
 .vector { border: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
+.offer { display: grid; gap: 8px; justify-items: start; padding: 10px; border-radius: 6px; background: color-mix(in srgb, var(--on) 14%, transparent) }
 .joined { border: 0; min-width: 0; display: grid; gap: 6px }
 :is(.vector, .joined) legend { padding: 0 0 3px }
 .axis { position: relative }

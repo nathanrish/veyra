@@ -38,5 +38,6 @@ export default defineConfig({
   base: './', // Relative addresses, so the built folder works from any path on any static host.
   plugins: [playerAsText()],
   oxc: { jsx: { runtime: 'automatic' } },
+  worker: { format: 'es' },
   build: { target: 'es2022', modulePreload: { polyfill: false }, chunkSizeWarningLimit: 1500, assetsInlineLimit: (file) => file.endsWith('.jpg') },
 });

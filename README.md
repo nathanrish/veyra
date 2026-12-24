@@ -18,7 +18,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 6 | The whole loop in one scene: shape, look, cameras, play | Done, apart from one person going all the way in ten minutes |
 | 7 | The workspace: a dark studio with four modes, better light, materials, one style everywhere | Done, but for one person's verdict |
 | 8 | The first ten minutes: a start window, a guided first game, one-press movements | Done, apart from trying it with a newcomer |
-| 9 | Things that work by themselves: doors, drawers, cars, lamps, switches, fans, balls, cloth, glass and characters, and playing inside the studio while building | Built, apart from [recognising imported models](specs/phase-9-things-that-work.md) and trying it on a phone |
+| 9 | Things that work by themselves: doors, drawers, cars, lamps, switches, fans, balls, cloth, glass and characters, and playing inside the studio while building | Built: also [recognised in imported models](specs/phase-9-things-that-work.md). Still to be tried on a phone |
 | 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | Done for Veyra's own shapes, with several versions of a scene side by side and merging. [Characters that adapt](specs/phase-10-change-the-past.md) are not built |
 | 11 to 14 | Acting and filming, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 

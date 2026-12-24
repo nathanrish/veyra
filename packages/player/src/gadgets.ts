@@ -96,6 +96,12 @@ export class Fan implements Working {
   get verb(): string { return this.on ? 'Turn off' : 'Turn on'; }
   set(on: boolean): boolean { this.on = on; return false; }
 
+  line(): [Vector3, Vector3] {
+    const parent = this.#blades.parent!, box = boxOf(meshesOf(this.#blades, new Set()), parent.matrixWorld.clone().invert());
+    const half = 0.4 * box.getSize(new Vector3()).length();
+    return [-half, half].map((by) => parent.localToWorld(this.#middle.clone().addScaledVector(this.#around, by))) as [Vector3, Vector3];
+  }
+
   step(seconds: number): boolean {
     if (!this.active) return false;
     this.pace = Math.min(Math.max(this.pace + (this.on ? seconds / START : -seconds / STOP), 0), 1);
