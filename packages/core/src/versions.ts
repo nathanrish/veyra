@@ -1,4 +1,4 @@
-import { CAMERA, findBrokenReferences, findMisfits, MOST_CAMERAS, MOST_COUNTERS, partsOfKind, type Scene, type SceneNode } from './format.ts';
+import { CAMERA, canPlay, findBrokenReferences, findMisfits, MOST_CAMERAS, MOST_COUNTERS, partsOfKind, type Scene, type SceneNode } from './format.ts';
 import { carryKeys, keysOf, MOST_VERSIONS, REMOVE, resultsOf, same, settleKeys, type Listed, type Recipe, type Step, type Version } from './recipe.ts';
 
 /**
@@ -210,9 +210,9 @@ export function merging(base: Scene | null, here: Scene, there: Scene, picks: Re
       if (more) continue;
       return { scene: here, items: [...items.values()], problem: 'Some objects would be inside each other.' };
     }
-    // A player that is a door or a car would not work, so who plays and what that is go together.
+    // A player that is a door or a car, say, would not work, so who plays and what that is go together.
     let carrier = scene.player && nodeOf(put, scene.player.node);
-    while (carrier && carrier.kind?.is !== 'door' && carrier.kind?.is !== 'car') carrier = carrier.parent ? nodeOf(put, carrier.parent) : undefined;
+    while (carrier && canPlay(carrier.kind)) carrier = carrier.parent ? nodeOf(put, carrier.parent) : undefined;
     if (carrier && [key('nodes', scene.player!.node), key('scene', 'player')].map((k) => groups.join(key('nodes', carrier.id), k)).some(Boolean)) continue;
 
     // What is named but was deleted comes back for a moment, and is then deleted with everything that names it.

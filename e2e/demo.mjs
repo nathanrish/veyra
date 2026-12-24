@@ -26,7 +26,7 @@ async function open(options, prepare) {
   await page.goto(url);
   return { page, errors, close: () => context.close() };
 }
-const ready = (page) => page.waitForFunction(() => window.veyra && !document.getElementById('message').textContent);
+const ready = (page) => page.waitForFunction(() => window.veyra && !document.getElementById('message').textContent, null, { polling: 50 });
 const playing = (page, id) => page.evaluate((id) => window.veyra.playback.isPlaying(id), id);
 const settled = (page, id) => page.waitForFunction((id) => !window.veyra.playback.isPlaying(id), id);
 /** Page position of a node, moved up by a share of the canvas height. */
@@ -84,6 +84,14 @@ const tests = {
     await ready(page);
     assert.equal(await page.evaluate(() => window.veyra.playback.active), false);
     assert.equal(await page.evaluate(() => window.veyra.playback.timeOf('arrive')), 1.2);
+    const p = await at(page, 'robot', 0.1);
+    await page.touchscreen.tap(p.x, p.y);
+    assert.equal(await playing(page, 'jump'), true);
+    await close();
+  },
+  async 'a tap counts even before the first picture is drawn'() {
+    const { page, close } = await open({ ...phone, reducedMotion: 'reduce' }, (p) => p.addInitScript(() => { window.requestAnimationFrame = () => 1; window.ResizeObserver = class { observe() {} disconnect() {} }; }));
+    await ready(page);
     const p = await at(page, 'robot', 0.1);
     await page.touchscreen.tap(p.x, p.y);
     assert.equal(await playing(page, 'jump'), true);

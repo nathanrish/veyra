@@ -15,6 +15,9 @@ export const MOST_LAMPS = 8;
 /** Any further, and the leaf would go through its own frame. */
 export const WIDEST_DOOR = 110;
 export const FEWEST_WHEELS = 3;
+export const MOST_DRAWERS = 12;
+/** Things that one switch can work. */
+export const MOST_JOINED = 16;
 
 const id = z.string().check(z.regex(/^[A-Za-z0-9_-]{1,64}$/, 'use letters, digits, _ or -'));
 const finite = z.number();
@@ -78,6 +81,49 @@ const kind = z.discriminatedUnion('is', [
   }),
   /** Works every lamp and glowing shape inside it. */
   z.strictObject({ is: z.literal('lamp'), on: z._default(z.boolean(), true) }),
+  z.strictObject({
+    is: z.literal('drawer'),
+    /** What slides. With none, the whole thing does. */
+    drawers: z._default(z.array(id).check(z.maxLength(MOST_DRAWERS)), []),
+    /** The side that they open towards. */
+    front: z._default(z.enum(['front', 'back', 'left', 'right']), 'front'),
+    /** How far they come out, as a share of their own depth. */
+    reach: z._default(z.number().check(z.gte(0.1), z.lte(1)), 0.75),
+  }),
+  z.strictObject({
+    is: z.literal('switch'),
+    /** The part that tips over. */
+    lever: z.optional(id),
+    /** The lamps, fans, doors and drawers that it works. */
+    works: z._default(z.array(id).check(z.maxLength(MOST_JOINED)), []),
+  }),
+  z.strictObject({
+    is: z.literal('fan'),
+    /** What spins. Without them, the whole thing does. */
+    blades: z.optional(id),
+    /** The direction that the blades spin around. */
+    axle: z._default(z.enum(['x', 'y', 'z']), 'y'),
+    /** Turns a second. */
+    speed: z._default(z.number().check(z.gte(0.1), z.lte(10)), 2),
+    on: z._default(z.boolean(), true),
+  }),
+  z.strictObject({ is: z.literal('ball'), /** From a sandbag to a rubber ball. */ bounce: z._default(unit, 0.7) }),
+  z.strictObject({
+    is: z.literal('cloth'),
+    /** What hangs, by its top edge. Without it, the whole thing does. */
+    sheet: z.optional(id),
+    /** From still air to a storm. */
+    wind: z._default(unit, 0),
+  }),
+  z.strictObject({
+    is: z.literal('glass'),
+    /** What breaks. Without it, the whole thing does. */
+    pane: z.optional(id),
+    /** The slowest hit that breaks it, in units a second. */
+    strength: z._default(z.number().check(z.gte(0.5), z.lte(40)), 5),
+  }),
+  /** A model with a skeleton. Without names, the player looks for a clip that fits. */
+  z.strictObject({ is: z.literal('character'), walk: z.optional(z.string()), stand: z.optional(z.string()) }),
 ]);
 
 const node = z.strictObject({
@@ -179,6 +225,7 @@ const event = z.discriminatedUnion('event', [
   z.strictObject({ event: z.literal('touch'), node: id }),
   /** A door sets off from being shut. */
   z.strictObject({ event: z.literal('open'), node: id }),
+  z.strictObject({ event: z.literal('break'), node: id }),
   z.strictObject({ event: z.literal('fall') }),
   counted,
   z.strictObject({ event: z.literal('timer'), seconds: z.number().check(z.gt(0), z.lte(3600)) }),
@@ -295,8 +342,45 @@ export function parseScene(input: unknown): Scene {
   return result.data;
 }
 
-/** The other nodes a kind needs in order to work. */
-export const partsOfKind = (kind: Kind | undefined): string[] => (kind?.is === 'door' ? (kind.leaf ? [kind.leaf] : []) : kind?.is === 'car' ? kind.wheels : []);
+/**
+ * The same kind with every node that it uses changed by to(), which answers null for one that is gone.
+ * Answers null when it cannot work without that one.
+ */
+export function withParts(kind: Kind, to: (id: string) => string | null): Kind | null {
+  const all = (ids: readonly string[]) => ids.map(to).filter((id) => id !== null);
+  const one = <K extends string>(key: K, id: string | undefined): { [k in K]?: string } | null => {
+    if (id === undefined) return {};
+    const now = to(id);
+    return now === null ? null : { [key]: now } as { [k in K]: string };
+  };
+  const having = (part: object | null) => part && { ...kind, ...part } as Kind;
+  switch (kind.is) {
+    case 'door': return having(one('leaf', kind.leaf));
+    case 'fan': return having(one('blades', kind.blades));
+    case 'cloth': return having(one('sheet', kind.sheet));
+    case 'glass': return having(one('pane', kind.pane));
+    case 'car': { const wheels = all(kind.wheels); return wheels.length < FEWEST_WHEELS ? null : { ...kind, wheels }; }
+    case 'drawer': { const drawers = all(kind.drawers); return kind.drawers.length && !drawers.length ? null : { ...kind, drawers }; }
+    case 'switch': {
+      const { lever, ...rest } = kind;
+      return { ...rest, ...one('lever', lever), works: all(kind.works) };
+    }
+    default: return kind;
+  }
+}
+
+/** The other nodes that a kind uses. */
+export function partsOfKind(kind: Kind | undefined): string[] {
+  const parts: string[] = [];
+  if (kind) withParts(kind, (id) => { parts.push(id); return id; });
+  return parts;
+}
+
+/** What can happen to a thing of a kind, for reactions to answer. */
+export const happensTo = (kind: Kind | undefined, event: 'open' | 'break'): boolean => (event === 'open' ? kind?.is === 'door' || kind?.is === 'drawer' : kind?.is === 'glass');
+
+/** Whether the player can be, or be inside of, a thing of this kind. The others move by themselves. */
+export const canPlay = (kind: Kind | undefined): boolean => !kind || kind.is === 'lamp' || kind.is === 'character';
 
 /** Shapes that were found in order. They never change, so one look is enough. */
 const sound = new WeakSet<object>();
@@ -350,6 +434,7 @@ export function findBrokenReferences(scene: Scene): string[] {
     if (n.light && n.kind) problems.push(`light "${n.id}" cannot be a ${n.kind.is}`);
     for (const part of partsOfKind(n.kind)) if (!nodes.has(part)) problems.push(`${n.kind!.is} "${n.id}" is missing its part "${part}"`);
     if (n.kind?.is === 'car' && new Set(n.kind.wheels).size < n.kind.wheels.length) problems.push(`car "${n.id}" uses a wheel twice`);
+    if (n.kind?.is === 'character' && !n.asset) problems.push(`character "${n.id}" needs a model`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);

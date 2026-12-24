@@ -1,7 +1,7 @@
 import {
-  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, countLamps, nameOfKind, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
+  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Kind, type KindName, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
@@ -245,31 +245,38 @@ export class EditorStore {
   /** The first player gets the ground to stand on, or the first try of every new game would be a fall. */
   setRole(id: string, role: Role): void {
     const next = setRole(this.#state.scene, id, role);
-    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next) : { scene: next, grounds: '' };
+    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next, id) : { scene: next, grounds: '' };
     this.commit(`Change the part of ${this.nameOf(id)}`, scene);
     if (grounds) this.notify(`${grounds} became solid too, so the player has something to stand on.`);
   }
 
   // Things that work
 
-  addThing(is: KindName, at: [number, number, number]): string | null {
+  addThing(is: ReadyMade, at: [number, number, number]): string | null {
     if (is === 'lamp' && !this.#lampFits()) return null;
     const { scene: next, id } = addThing(this.#state.scene, is, at, this.#spent);
-    const { scene, grounds } = is === 'car' ? grounded(next) : { scene: next, grounds: '' };
+    const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next, id) : { scene: next, grounds: '' };
+    // A new switch works the nearest thing that no other one does, so that it does something at once.
+    const joined = is === 'switch' ? nearestToJoin(standing, id) : null;
+    const scene = joined ? join(standing, id, [joined.id]) : standing;
     this.commit(`Add ${nameOfKind(is).toLowerCase()}`, scene);
     this.select(id);
-    if (grounds) this.notify(`${grounds} became solid too, so the car has something to stand on.`);
+    if (grounds) this.notify(`${grounds} became solid too, so the ${nameOfKind(is).toLowerCase()} has something to stand on.`);
+    if (is === 'switch') this.notify(joined ? `The switch works ${this.nameOf(joined.id)}. Choose what else it works on the right.` : 'Add a lamp, a fan or a door, then choose here what the switch works.');
     return id;
   }
   setKind(id: string, is: KindName | null): void {
     const { scene } = this.#state;
     const name = this.nameOf(id);
-    if ((is === 'door' || is === 'car') && scene.player && withDescendants(scene, id).has(scene.player.node)) {
-      return this.notify(`${name} is the player, or has the player inside it, so it cannot be a ${is}.`);
+    if (is && !canPlay({ is } as Kind) && scene.player && withDescendants(scene, id).has(scene.player.node)) {
+      return this.notify(`${name} is the player, or has the player inside it, so it cannot be ${aKind(is)}.`);
     }
     const next = setKind(scene, id, is, this.#spent);
     if (typeof next === 'string') return this.notify(next);
-    this.commit(is ? `Make ${name} a ${is}` : `Make ${name} just an object`, is === 'car' ? grounded(next).scene : next);
+    // Someone has to walk for a character to show it.
+    const played = is === 'character' && !scene.player ? setRole(next, id, 'player') : next;
+    this.commit(is ? `Make ${name} ${aKind(is)}` : `Make ${name} just an object`, (is && NEEDS_GROUND.has(is)) || played !== next ? grounded(played, id).scene : played);
+    if (played !== next) this.notify(`${name} is the player now, so visitors walk around as it.`);
   }
   changeKind(id: string, change: Partial<Kind>, mergeKey?: string): void {
     const { kind } = this.#state.scene.nodes.find((n) => n.id === id)!;
@@ -803,6 +810,11 @@ export class EditorStore {
   }
 }
 
+/** Kinds that would fall if there were nothing solid. */
+const NEEDS_GROUND: ReadonlySet<KindName> = new Set(['car', 'ball', 'glass']);
+/** A kind in the middle of a sentence. */
+export const aKind = (is: KindName): string => (is === 'cloth' || is === 'glass' ? is : is === 'drawer' ? 'a chest of drawers' : `a ${is}`);
+
 const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>
   ({ version: openOf(recipe).id, versions: versionsOf(recipe).map(({ id, name, steps }) => ({ id, name, steps: steps.length })) });
 
@@ -823,12 +835,23 @@ function inSlices<T>(work: Generator<void, T>, wanted: () => boolean = () => tru
   });
 }
 
-/** Whether there is something solid to stand on, apart from things such as a door frame. */
-export const hasGround = (scene: Scene): boolean => scene.nodes.some((n) => n.body === 'solid' && !thingOf(scene, n.id));
+/** Whether something solid lies under a node, apart from things such as a door frame. A wall beside it does not carry it. */
+export function hasGround(scene: Scene, id: string): boolean {
+  let above = scene.nodes.find((n) => n.id === id)!;
+  for (let up; (up = above.parent && scene.nodes.find((n) => n.id === above.parent)); above = up);
+  const [x, y, z] = above.position;
+  return scene.nodes.some((n) => {
+    if (n.body !== 'solid' || thingOf(scene, n.id) || withDescendants(scene, above.id).has(n.id)) return false;
+    // Only a rough look: what is inside something else, turned or a model is given the benefit of the doubt.
+    if (n.parent || !n.shape || (!isGround(n) && n.rotation.some((r) => r))) return true;
+    const [w, h, d] = n.shape.type === 'plane' ? [n.scale[0], 0, n.scale[1]] : n.scale;
+    return Math.abs(x - n.position[0]) <= w / 2 && Math.abs(z - n.position[2]) <= d / 2 && n.position[1] - h / 2 <= y;
+  });
+}
 
-/** Makes the ground solid, unless something is already. Answers with the names of what it changed. */
-function grounded(scene: Scene): { scene: Scene; grounds: string } {
-  const grounds = hasGround(scene) ? [] : scene.nodes.filter(isGround);
+/** Makes the ground solid, unless something solid is under a node already. Answers with the names of what it changed. */
+function grounded(scene: Scene, id: string): { scene: Scene; grounds: string } {
+  const grounds = hasGround(scene, id) ? [] : scene.nodes.filter((n) => isGround(n) && n.body !== 'solid' && n.id !== id);
   return { scene: grounds.reduce((s, n) => setRole(s, n.id, 'solid'), scene), grounds: grounds.map((n) => n.name || n.id).join(' and ') };
 }
 

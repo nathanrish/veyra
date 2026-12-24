@@ -245,7 +245,8 @@ const tests = {
     await page.keyboard.down('ArrowUp');
     await page.getByText('Coins 1', { exact: true }).waitFor({ timeout: 8000 });
     await page.keyboard.up('ArrowUp');
-    const at = await live(page, 'hero');
+    let at = await live(page, 'hero');
+    for (let before; !before || Math.hypot(...at.map((v, i) => v - before[i])) > 1e-3;) { before = at; await page.waitForTimeout(150); at = await live(page, 'hero'); } // Runs on a little, and for longer on a slow machine.
     await page.getByLabel('Change a thing').selectOption('hero-body');
     await button(page, 'Blue').click();
     await page.getByLabel('Change a thing').selectOption('crate');

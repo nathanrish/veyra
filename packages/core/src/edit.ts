@@ -1,4 +1,4 @@
-import { FEWEST_WHEELS, parseScene, type Action, type Counter, type Kind, type Scene, type SceneNode, type Shot, type Stop } from './format.ts';
+import { parseScene, partsOfKind, withParts, type Action, type Counter, type Scene, type SceneNode, type Shot, type Stop } from './format.ts';
 
 /**
  * Edits are pure functions from one valid scene to the next. Untouched parts keep their identity,
@@ -76,10 +76,9 @@ export function removeNode(scene: Scene, id: string): Scene {
 /** A thing that has lost a part it cannot work without is only itself again. */
 function withoutParts(node: SceneNode, gone: ReadonlySet<string>): SceneNode {
   const { kind, ...plain } = node;
-  if (kind?.is === 'door' && kind.leaf && gone.has(kind.leaf)) return plain;
-  if (kind?.is !== 'car' || !kind.wheels.some((w) => gone.has(w))) return node;
-  const wheels = kind.wheels.filter((w) => !gone.has(w));
-  return wheels.length < FEWEST_WHEELS ? plain : { ...node, kind: { ...kind, wheels } };
+  if (!kind || !partsOfKind(kind).some((part) => gone.has(part))) return node;
+  const left = withParts(kind, (id) => (gone.has(id) ? null : id));
+  return left ? { ...node, kind: left } : plain;
 }
 
 /** A reaction less some of its steps, or nothing if none are left. */
@@ -181,12 +180,6 @@ function freeName(taken: Iterable<{ name?: string }>, kind: string): string {
   for (let n = 1; ; n++) if (!names.has(`${kind} ${n}`)) return `${kind} ${n}`;
 }
 
-function renamedParts(kind: Kind, renamed: ReadonlyMap<string, string>): Kind {
-  const to = (id: string) => renamed.get(id) ?? id;
-  if (kind.is === 'door') return kind.leaf ? { ...kind, leaf: to(kind.leaf) } : kind;
-  return kind.is === 'car' ? { ...kind, wheels: kind.wheels.map(to) } : kind;
-}
-
 /** Copies a node, its contents and their reactions, one unit to the side. Animations stay with the original. */
 export function duplicateNode(scene: Scene, id: string, idFor?: (original: string) => string): { scene: Scene; id: string } {
   const ids = withDescendants(scene, id);
@@ -200,7 +193,7 @@ export function duplicateNode(scene: Scene, id: string, idFor?: (original: strin
       copy.position = [n.position[0] + 1, n.position[1], n.position[2]];
       copy.name = `${n.name ?? n.id} copy`;
     } else copy.parent = renamed.get(n.parent!)!;
-    if (copy.kind) copy.kind = renamedParts(copy.kind, renamed);
+    if (copy.kind) copy.kind = withParts(copy.kind, (part) => renamed.get(part) ?? part)!;
     copies.push(copy);
   }
   const renameIn = <T extends object>(x: T): T => ('node' in x && renamed.has(x.node as string) ? { ...x, node: renamed.get(x.node as string) } : x);
