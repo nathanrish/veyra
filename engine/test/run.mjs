@@ -61,7 +61,16 @@ try {
     only(['Smooth', 'Simple', 'Open sheet', 'Creased', 'Multires', 'Node subdivision', 'Rigged'])(inTab));
   check('EN-04', 'voxel remesh and volumes give the same shapes as desktop Blender', only(['Voxel', 'Node volume'])(inTab));
   check('EN-05', 'everything else in the scene matches desktop Blender',
-    inTab.filter((line) => !/^(Smooth|Simple|Open sheet|Creased|Multires|Node|Rigged|Voxel)/.test(line)));
+    inTab.filter((line) => !/^(Smooth|Simple|Open sheet|Creased|Multires|Node|Rigged|Voxel|Cut|Skin|Hull|Quads)/.test(line)));
+  // Rounding steers how even quads are laid, so two builds of Blender differ by a few faces.
+  const [asked, laid] = [wanted.objects.Quads, report.built.objects.Quads];
+  const near = (a, b, share) => Math.abs(a - b) <= share * Math.abs(b);
+  check('EN-13', 'cutting, skin and convex hulls give the same shapes as desktop Blender, and even quads nearly the same', [
+    ...only(['Cut', 'Skin', 'Hull'])(inTab),
+    !(laid.vertices === laid.faces && near(laid.faces, asked.faces, 0.05) && near(laid.area, asked.area, 0.01)
+      && laid.box.every((side, at) => Math.abs(side - asked.box[at]) < 0.05))
+      && `Quads: ${JSON.stringify(laid)} is not close to ${JSON.stringify(asked)}`,
+  ].filter(Boolean));
   check('EN-06', 'the tab reads a desktop file, and its own, as they were saved', [
     ...differences(wanted, report.opened),
     ...differences(report.built, report.reopened),

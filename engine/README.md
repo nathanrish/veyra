@@ -15,12 +15,14 @@ It needs Linux, git with Git LFS, Python 3.13 with pip, Node 22.15 or later, CMa
 ```
 python3 -m venv ~/bpy && ~/bpy/bin/pip install bpy==5.3.1
 CHROME=/path/to/chrome node engine/test/run.mjs ~/engine/dist/blender-wasm-browser ~/bpy/bin/python
+CHROME=/path/to/chrome node engine/test/edits.mjs ~/engine/dist/blender-wasm-browser
 ```
 
-`bpy` is desktop Blender as a Python package. The test builds one scene in both, passes files between them and compares every shape.
+`bpy` is desktop Blender as a Python package. `run.mjs` builds one scene in both, passes files between them and compares every shape. `edits.mjs` checks editing: what is sent to the page, its speed, undo and failures. Its speed check needs a machine that does nothing else.
 
 ## What is here
 
+- `host/`: the page's side. `engine.js` starts the engine in a worker, and `drawn-shape.js` keeps a shape for drawing up to date with the parts the engine sends.
 - `build.sh`: fetches the pinned sources, applies the patches and builds.
 - `patches/blender`: changes to Blender itself.
 - `patches/kit`: changes to the scripts that compile it, from [knervous/blender-wasm](https://github.com/knervous/blender-wasm). The Blender source is the web port of [HeyPuter/blender](https://github.com/HeyPuter/blender).
@@ -29,6 +31,8 @@ CHROME=/path/to/chrome node engine/test/run.mjs ~/engine/dist/blender-wasm-brows
 ## Limits
 
 The page that loads the engine must be cross-origin isolated, because it uses several threads. The build kit can also make a version with one thread that runs on any page. That one has not been built with these changes, and voxel remesh needs extra work there, because OpenVDB depends on a threading library that it leaves out.
+
+A strict content security policy is fine, as long as it has `'wasm-unsafe-eval'` for scripts and allows workers from the same site.
 
 ## Licence
 

@@ -8,8 +8,9 @@ Measured on 24 December 2026 in Chromium, on a computer with four cores and no g
 
 | Question | Answer |
 | --- | --- |
-| How long does it take to start? | About 6 seconds once it is downloaded. The download is about 36 MB. |
-| How long does an edit take? | A bevel on 50,000 faces reaches the page in 0.2 to 0.3 seconds while the shape stays open, and in 0.25 to 0.4 seconds if it is opened again for every edit. |
+| How long does it take to start? | About 6 seconds once it is downloaded. The download is 38 MB. |
+| How much memory does it take? | The tab takes about 1.8 GB once the engine has started, 2.2 GB with a shape of 50,000 faces open, and 2.6 GB after 40 edits that each move the whole shape. |
+| How long does an edit take? | A bevel on 50,000 faces reaches the page in about 0.15 seconds while the shape stays open, and in about 0.2 seconds if it is opened again for every edit. |
 | Does it run under the studio's security rules? | Yes, with one change: they allow workers only from `blob:`, and the engine's come from the site itself. |
 | What does cross-origin isolation break? | Nothing found. All ten browser suites pass with the page isolated. By reading: Google's fonts send the header it needs, and signing in leaves the page instead of opening a window. |
 | Does the same edit give the same shape every time? | Pulling out, bevelling, smoothing and cutting do, to 0.0001 units, but **the faces are numbered differently each time**. Simplifying gives a slightly different shape each time. Desktop Blender does the same. |
@@ -64,7 +65,7 @@ apps/editor ── asks for work by name ──> engine/host (page) ──> work
 
 **What is kept.** The last result of each shape, one before every tenth step, and those of marked steps. Everything else can be worked out again. `filesIn(recipe)` names all of these, models and `.blend` files, for every version. It has to: saving deletes what it does not name.
 
-**Where it is served from.** `/engine/<version>/` on the same site, never changed once published. The build takes it from a GitHub release of this repository and checks its SHA-256, so the repository does not hold 36 MB files.
+**Where it is served from.** `/engine/<version>/` on the same site, never changed once published. The build takes it from a GitHub release of this repository and checks its SHA-256, so the repository does not hold files of this size.
 
 ## Not in this phase
 
@@ -191,7 +192,7 @@ As an author, I change step 3 of a detailed shape, and the rest follows, as in p
 | Risk | What we do about it |
 | --- | --- |
 | Other browsers were never tried with this build. | T15-05 comes first in 15A. Until it passes, the button shows only in Chrome and Edge. |
-| Memory. One engine takes about 1 GB with a large shape open. | One engine for each page. It is stopped after ten minutes without use, and never offered on phones. |
+| Memory. The engine alone takes about 1.7 GB, which is too much for many computers with 8 GB. | T15-05 measures it on such a computer, and where the memory goes is looked at in 15A. One engine for each page. It is stopped after ten minutes without use, and never offered on phones. |
 | The host may not serve files this large, or too little traffic may be free. | A trial upload before any studio work. The engine's address is one setting, so it can move to another host. |
 | Two histories, Blender's and ours, drift apart. | Blender's undo is used only while a shape is open, and only as a quicker way to a result that the history already names. |
 | Updating the engine changes results. | Its version is part of every key, old results stay valid, and a project says which version it used. |

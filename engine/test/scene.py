@@ -82,6 +82,25 @@ def build():
         "There and back", [("GeometryNodeMeshToVolume", {}), ("GeometryNodeVolumeToMesh", {})]
     )
 
+    for row, solver in enumerate(("EXACT", "MANIFOLD")):
+        for column, operation in enumerate(("DIFFERENCE", "UNION", "INTERSECT")):
+            place = (column * 4, 20 + row * 4, 0)
+            made = add(f"Cut {solver} {operation}", mesh.primitive_uv_sphere_add, segments=24, ring_count=16, location=place)
+            other = add(f"Cutter {solver} {operation}", mesh.primitive_cube_add, size=1, location=(place[0] + 0.6, place[1] + 0.3, 0.5))
+            made.modifiers.new("Subdivision", "SUBSURF").levels = 1
+            cut = made.modifiers.new("Cut", "BOOLEAN")
+            cut.solver, cut.operation, cut.object = solver, operation, other
+
+    made = add("Skin", mesh.primitive_plane_add, location=(14, 20, 0))
+    made.modifiers.new("Skin", "SKIN")
+    made = add("Hull", mesh.primitive_monkey_add, location=(18, 20, 0))
+    made.modifiers.new("Nodes", "NODES").node_group = nodes_group("Hull", [("GeometryNodeConvexHull", {})])
+    add("Quads", mesh.primitive_torus_add, location=(14, 24, 0))
+    try:
+        bpy.ops.object.quadriflow_remesh(target_faces=300, seed=1)
+    except RuntimeError as problem:
+        print(problem)  # As above.
+
     # Things that already worked and must stay that way.
     made = add("Pipe", mesh.primitive_cylinder_add, location=(0, 16, 0))
     made.modifiers.new("Array", "ARRAY").count = 5
