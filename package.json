@@ -19,7 +19,7 @@
     "build": "npm run example && vite build apps/demo && vite build apps/editor && vite build apps/playground && cp -r apps/editor/dist apps/playground/dist/studio",
     "pictures": "node scripts/make-pictures.mjs",
     "size": "node scripts/size.mjs",
-    "e2e": "node e2e/demo.mjs && node e2e/editor.mjs && node e2e/timeline.mjs && node e2e/publish.mjs && node e2e/game.mjs && node e2e/journey.mjs && node e2e/shape.mjs && node e2e/workspace.mjs && node e2e/first.mjs && node e2e/loop.mjs && node e2e/site.mjs && node e2e/monkey.mjs",
+    "e2e": "node e2e/demo.mjs && node e2e/editor.mjs && node e2e/timeline.mjs && node e2e/publish.mjs && node e2e/game.mjs && node e2e/things.mjs && node e2e/journey.mjs && node e2e/shape.mjs && node e2e/workspace.mjs && node e2e/first.mjs && node e2e/loop.mjs && node e2e/site.mjs && node e2e/monkey.mjs",
     "spec": "node scripts/spec.mjs",
     "verify": "npm run check && npm run spec && npm test && npm run build && npm run size && npm run e2e"
   },

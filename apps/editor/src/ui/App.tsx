@@ -6,6 +6,8 @@ import { Viewport } from '../viewport.ts';
 import { recall, remember } from '../prefs.ts';
 import { AddBar } from './AddBar.tsx';
 import { Guide } from './Guide.tsx';
+import { isUsingKeys } from '@veyra/player/game';
+import { PlayBar } from './PlayBar.tsx';
 import { Icon, type IconName } from './icons.tsx';
 import { Inspector, Keys } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
@@ -27,7 +29,7 @@ const TOOLS: { tool: Tool; name: string; key: string; icon: IconName }[] = [
 ];
 const SHORTCUTS: [string, string][] = [
   ['1 to 4', 'Shape, Look, Animate, Play'], ['W, E, R', 'Move, turn, resize'], ['F', 'Zoom to what is selected'], ['Delete', 'Delete what is selected'],
-  ['Ctrl D', 'Duplicate'], ['Ctrl Z', 'Undo'], ['Ctrl Shift Z', 'Redo'], ['Space', 'Play or pause the open animation'], ['Esc', 'Select nothing'],
+  ['Ctrl D', 'Duplicate'], ['Ctrl Z', 'Undo'], ['Ctrl Shift Z', 'Redo'], ['Space', 'Play or pause the open animation'], ['Esc', 'Select nothing, or stop playing'],
   ['Drag', 'Turn the view'], ['Right drag', 'Slide the view'], ['Scroll', 'Zoom'],
 ];
 const SAVE_TEXT: Record<SaveState, string> = {
@@ -42,6 +44,8 @@ export function App({ store }: { store: EditorStore }) {
   const guide = (project: string) => { setGuided(project); remember('guide', project); };
   const [firstStop, setFirstStop] = useState(0);
   const stage = useRef<HTMLElement>(null);
+  // The windows cover the picture, so nothing should go on unseen behind them.
+  useEffect(() => { if (open) store.stopPlay(); }, [store, open]);
   const play = (stop: number) => { setFirstStop(stop); setOpen('preview'); };
 
   useEffect(() => {
@@ -78,7 +82,7 @@ export function App({ store }: { store: EditorStore }) {
   };
 
   return (
-    <div className="app" data-mode={state.mode} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); drop(e.dataTransfer.files); }}>
+    <div className="app" data-mode={state.mode} data-running={state.running ?? undefined} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); drop(e.dataTransfer.files); }}>
       <header>
         <div className="project">
           <h1>Veyra</h1>
@@ -98,7 +102,9 @@ export function App({ store }: { store: EditorStore }) {
           <button className="symbol" aria-label="Redo" onClick={() => store.redo()} disabled={!state.redoLabel} title={`Redo${state.redoLabel ? `: ${state.redoLabel}` : ''}`}><Icon name="redo" /></button>
           <button onClick={() => setOpen('projects')}>Projects</button>
           <button onClick={download} title="Download the project file">Download</button>
-          <button className="to-preview" onClick={() => play(0)}><Icon name="play" fill="currentColor" />Preview</button>
+          <button className="play-here" aria-pressed={state.running !== null} title="Play the scene right here, and change it while it runs" onClick={() => (state.running ? store.stopPlay() : store.startPlay())}>
+            <Icon name={state.running ? 'stop' : 'play'} fill="currentColor" />{state.running ? 'Stop' : 'Play here'}</button>
+          <button className="to-preview" onClick={() => play(0)}>Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
@@ -109,6 +115,7 @@ export function App({ store }: { store: EditorStore }) {
             <button key={tool} className="symbol" aria-label={name} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}><Icon name={icon} /></button>
           ))}
         </div>
+        {state.running && <PlayBar {...{ store }} running={state.running} />}
         {state.timelineId && <div className="banner">
           <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>
           <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
@@ -150,6 +157,9 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return; // A panel has already used this key.
       const target = e.target as HTMLElement;
+      const { running } = store.state;
+      if (running && e.key === 'Escape') { e.preventDefault(); return store.stopPlay(); }
+      if (running === 'play' && !isUsingKeys(target)) return; // The game's to use.
       const typing = target.matches('input:not([type=checkbox]), select, textarea');
       const key = e.key.toLowerCase();
       const { selection, panel } = store.state;

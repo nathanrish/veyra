@@ -179,6 +179,7 @@ export function describe(store: EditorStore, when: SceneEvent): string {
     case 'hoverEnd': return `the mouse leaves ${store.nameOf(when.node)}`;
     case 'key': return `${keyName(when.key)} is pressed`;
     case 'touch': return `the player touches ${store.nameOf(when.node)}`;
+    case 'open': return `${store.nameOf(when.node)} opens`;
     case 'fall': return 'the player falls off the world';
     case 'timer': return `${when.seconds} seconds have passed`;
     case 'counter': return `${store.state.scene.counters.find((c) => c.id === when.counter)?.name} reaches ${when.value}`;

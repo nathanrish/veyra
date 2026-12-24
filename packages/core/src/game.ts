@@ -11,7 +11,10 @@ const LONGEST_CHAIN = 100;
 export const isGame = (scene: Scene): boolean => scene.player !== undefined
   || scene.interactions.some((it) => it.do.some((a) => a.action === 'end'));
 
-export const usesPhysics = (scene: Scene): boolean => scene.player !== undefined || scene.nodes.some((n) => n.body === 'falling');
+export const usesPhysics = (scene: Scene): boolean => scene.player !== undefined || scene.nodes.some((n) => n.body === 'falling' || n.kind?.is === 'car');
+
+/** Whether anything in the scene works by itself, such as a door. */
+export const hasKinds = (scene: Scene): boolean => scene.nodes.some((n) => n.kind);
 
 export class GameRules {
   #scene: Scene;

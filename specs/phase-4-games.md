@@ -13,7 +13,7 @@ An author can turn a scene into a small game, such as "collect three coins befor
 - **Rapier does the physics.** It is open source (Apache 2.0) and mature. It adds about 1.6 MB compressed, so only pages that use physics carry it.
 - **The first player gets ground to stand on.** Making something the player also makes the floor solid, if nothing is solid yet, and says so. Otherwise every new game would begin with a fall.
 - **Reactions arrive filled in.** A thing the player touches disappears and counts. A counter wins when everything that adds to it has happened. Both are easy to change.
-- **Try it in Preview.** The editor does not simulate while editing, so nothing moves by itself under the author's hands.
+- **Try it in Preview.** The editor does not simulate while editing, so nothing moves by itself under the author's hands. Since [phase 9](phase-9-things-that-work.md) it also runs in the studio, when the author presses Play here.
 - **Playing again starts from scratch.** Nothing is remembered between games.
 
 ## Not in this phase
