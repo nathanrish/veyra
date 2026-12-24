@@ -58,6 +58,7 @@ export class Viewport {
   /** Another version of the scene in a picture of its own, seen from the same place. */
   #other: { view: SceneView; camera: PerspectiveCamera; orbit: OrbitControls } | null = null;
   #differences = new Map<SceneView, Group>();
+  #starting = false;
   #frame = 0;
   #abort = new AbortController();
   #unsubscribe: (() => void)[];
@@ -267,6 +268,8 @@ export class Viewport {
   #staged(scene: Scene): Scene { return scene.player || !this.#playedFrom ? scene : { ...scene, camera: this.#playedFrom }; }
 
   async #play(): Promise<void> {
+    if (this.#starting) return; // Stopped and played again before it had begun: the first start will do.
+    this.#starting = true;
     this.#left = { position: this.#camera.position.clone(), target: this.#orbit.target.clone() };
     this.#playedFrom = this.currentView();
     const running = () => this.#shown.running !== null && !this.#abort.signal.aborted;
@@ -282,6 +285,8 @@ export class Viewport {
       this.#lend();
     } catch (e) {
       if (running()) this.store.stopPlay(`This scene could not play. ${messageOf(e)}`);
+    } finally {
+      this.#starting = false;
     }
   }
 
@@ -311,6 +316,8 @@ export class Viewport {
     this.#orbit.enabled = !this.#shown.through;
     this.#orbit.update();
     this.#pose();
+    this.#showSelection(); // What the handles held may have been rebuilt.
+    this.#redraw();
   }
 
   dispose(): void {

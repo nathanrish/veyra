@@ -1,7 +1,7 @@
 // Doors, cars and lamps, and playing inside the studio while building.
 // Test titles name the criteria in specs/phase-9-things-that-work.md that they prove.
 import assert from 'node:assert/strict';
-import { accessible, button, colours, download, light, listed, mode, named, newProject, nodes, open, ready, run, saved, shoot, visit } from './harness.mjs';
+import { accessible, button, colours, download, light, listed, mode, named, newProject, nodes, open, ready, selection, run, saved, shoot, visit } from './harness.mjs';
 
 const live = (page, what, arg) => page.evaluate(([what, arg]) => {
   const { live } = window.veyraEditor.viewport;
@@ -211,6 +211,35 @@ await run({
     await stopped(page);
     const after = await sceneOf(page);
     assert.deepEqual(after.nodes.find((n) => n.id === hero), before.nodes.find((n) => n.id === hero));
+    await close();
+  },
+  async 'P9-08 play can be stopped, and started again, before it has begun'() {
+    const { page, close } = await open();
+    await newProject(page);
+    await add(page, 'Box').click();
+    const id = await selection(page);
+    const plays = await page.evaluate(async (id) => {
+      const { store, viewport } = window.veyraEditor;
+      const settled = () => new Promise((done) => setTimeout(done, 400));
+      const reshape = (type) => store.change(id, 'Shape', { shape: { ...store.state.scene.nodes.find((n) => n.id === id).shape, type } });
+      for (const type of ['sphere', 'box', 'cylinder']) {
+        store.startPlay();
+        reshape(type); // What is selected is built anew while the player is still loading.
+        store.stopPlay();
+        await settled();
+        store.clock.seek(Math.random()); // Draws again, which logs an error if the handles hold something that is gone.
+        await settled();
+        if (viewport.live) return 'played after it was stopped';
+      }
+      store.startPlay(); store.stopPlay(); store.startPlay();
+      for (const end = Date.now() + 20000; !viewport.live && Date.now() < end;) await settled();
+      const first = viewport.live;
+      await settled();
+      return !first ? 'did not play' : first === viewport.live ? 'once' : 'twice';
+    }, id);
+    assert.equal(plays, 'once');
+    await page.evaluate(() => window.veyraEditor.store.stopPlay());
+    await stopped(page);
     await close();
   },
   async 'P9-09 a change shows at once, while the score, the player and a falling ball carry on'() {
