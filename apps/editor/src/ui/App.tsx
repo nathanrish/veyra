@@ -127,6 +127,10 @@ export function App({ store }: { store: EditorStore }) {
           <button onClick={() => store.lookAt(null)}>Back to now</button>
         </div>}
         {state.running && <PlayBar {...{ store }} running={state.running} />}
+        {state.pressing && state.look === null && <div className="banner">
+          <p>Press what moves in {store.nameOf(state.pressing)}</p>
+          <button onClick={() => store.startPressing(null)}>Done</button>
+        </div>}
         {state.timelineId && state.look === null && <div className="banner">
           <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>
           <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
@@ -199,6 +203,7 @@ function useShortcuts(store: EditorStore, viewport: Viewport | null, paused: boo
       else if (key === '?') run(help);
       else if (store.state.shaping && (key === 'delete' || key === 'backspace')) run(() => store.operate('Delete faces of', 'delete', 0));
       else if (store.state.shaping && key === 'escape') run(() => (store.state.shaping!.chosen.length ? store.choosePart(null, false) : store.stopShaping()));
+      else if (store.state.pressing && key === 'escape') run(() => store.startPressing(null));
       else if ((key === 'delete' || key === 'backspace') && selection) run(() => store.remove(selection));
       else if ((key === 'delete' || key === 'backspace') && camera) run(() => store.removeCamera(camera));
       else if (key === ' ' && store.state.timelineId && !target.matches('button, input')) run(() => store.togglePlay());

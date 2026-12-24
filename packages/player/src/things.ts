@@ -83,7 +83,10 @@ export class Things {
 
   isOpen(id: string): boolean { const work = this.#works.get(id); return work instanceof Door ? !!work.angle : work instanceof Drawers && work.on; }
   isOn(id: string): boolean { return !!this.#works.get(id)?.on; }
-  /** The one with this id, for tests. */
+  isSwitch(id: string): boolean { return this.#works.get(id) instanceof Switch; }
+  /** The ends of the line that it turns around, in the scene. */
+  lineOf(id: string): [Vector3, Vector3] | null { return this.#works.get(id)?.line?.() ?? null; }
+  /** The one with this id. */
   get(id: string): Working | undefined { return this.#works.get(id); }
 
   has(id: string): boolean { return !!this.#works.get(id)?.verb; }

@@ -12,9 +12,9 @@ function completeNode(node: { id: string } & Partial<Omit<SceneNode, 'id' | 'sha
   shape?: { type: NonNullable<SceneNode['shape']>['type']; color?: string; opacity?: number };
   light?: { type: NonNullable<SceneNode['light']>['type']; color?: string; ground?: string; intensity?: number };
 }): SceneNode {
-  const { asset, parent, ...rest } = node;
-  const complete = parseScene({ formatVersion: 1, nodes: [rest] }).nodes[0]!;
-  return { ...complete, parent: parent ?? null, ...(asset ? { asset } : {}) };
+  const { parent, ...rest } = node, { asset } = node;
+  const complete = parseScene({ formatVersion: 1, assets: asset ? [{ id: asset, file: 'assets/model.glb' }] : [], nodes: [rest] }).nodes[0]!;
+  return { ...complete, parent: parent ?? null };
 }
 
 /** Ids that are not free, although nothing has them now. A step of a recipe may still speak of what had them. */

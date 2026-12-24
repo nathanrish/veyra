@@ -1,5 +1,7 @@
 import { canJoin, MOST_JOINED, roleOf, WIDEST_DOOR, type KindName, type Kind, type Role, type Scene, type SceneNode } from '@veyra/core';
-import { hasGround, type EditorState, type EditorStore } from '../store.ts';
+import { useEffect } from 'react';
+import { aKind, canBeSeveral, hasGround, type EditorState, type EditorStore } from '../store.ts';
+import { canTry } from '../turning.ts';
 import { Field, NumberInput } from './fields.tsx';
 
 const ROLES: { role: Role; name: string; hint: string }[] = [
@@ -59,9 +61,30 @@ const KINDS: { is: KindName; name: string; hint: string }[] = [
   { is: 'character', name: 'A character', hint: 'A model with a skeleton. When it is the player, it walks with the clips that came with it.' },
 ];
 
+/** What moves in a model that is one of these, or where its light is. */
+export const MOVES: Partial<Record<KindName, string>> = { door: 'leaf', drawer: 'drawers', car: 'wheels', fan: 'blades', switch: 'lever', lamp: 'bulb', cloth: 'cloth', glass: 'pane' };
+
+/** What Veyra made of an imported model, and how to put that right. */
+function ModelPanel({ store, node, is }: { store: EditorStore; node: SceneNode; is: KindName | null }) {
+  useEffect(() => store.lookIntoModel(node), [store, node]);
+  const found = store.importedFrom(node), pressing = store.state.pressing === node.id;
+  const offer = is ? undefined : found?.guesses[0], moves = is && MOVES[is];
+  return (
+    <>
+      {is && found?.now?.is === is && <p className="quiet">{found.now.why}</p>}
+      {offer && !pressing && <div className="offer">
+        <p>This {offer.sure ? 'is' : 'could be'} {aKind(offer.is)}. {offer.why}</p>
+        <button onClick={() => store.setKind(node.id, offer.is)}>Make it {aKind(offer.is)}</button>
+      </div>}
+      {moves && !pressing && <button onClick={() => store.startPressing(node.id)}>Choose the {moves}</button>}
+      {pressing && <p className="offer">{is && canBeSeveral(is) ? `Press the ${moves} in the picture. Press more to add them, or one of them again to take it away.` : `Press ${is && is !== 'car' ? `the ${moves}` : 'a wheel'} in the picture.`}</p>}
+    </>
+  );
+}
+
 /** What a thing is, and the few things there are to say about one of those. */
 export function KindPanel({ store, scene, node }: { store: EditorStore; scene: Scene; node: SceneNode }) {
-  const { kind } = node;
+  const { kind } = node, model = store.isOneModel(node.id), is = kind?.is ?? (model ? store.kindOfModel(node) : null);
   const done = () => store.seal();
   const number = (label: string, key: string, value: number, min: number, max: number, step: number) => (
     <Field label={label}>
@@ -72,13 +95,15 @@ export function KindPanel({ store, scene, node }: { store: EditorStore; scene: S
     <>
       <Field label="What it is">
         {(id) => (
-          <select id={id} className="kind" value={kind?.is ?? ''} onChange={(e) => store.setKind(node.id, (e.target.value || null) as KindName | null)}>
-            <option value="">Just an object</option>
+          <select id={id} className="kind" value={is ?? ''} onChange={(e) => store.setKind(node.id, (e.target.value || null) as KindName | null)}>
+            <option value="">{model ? 'Just a model' : 'Just an object'}</option>
             {KINDS.map((k) => <option key={k.is} value={k.is}>{k.name}</option>)}
           </select>
         )}
       </Field>
-      {kind && <p className="quiet">{KINDS.find((k) => k.is === kind.is)!.hint}</p>}
+      {is && <p className="quiet">{KINDS.find((k) => k.is === is)!.hint}</p>}
+      {model && <ModelPanel {...{ store, node, is }} />}
+      {is && !store.state.running && canTry(scene, node.id) && <button aria-pressed={store.state.trying === node.id} onClick={() => store.tryOut(store.state.trying ? null : node.id)}>Try it</button>}
       {kind?.is === 'door' && <>
         <Field label="Hinges">
           {(id) => (

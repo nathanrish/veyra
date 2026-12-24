@@ -15,6 +15,8 @@ export const MOST_LAMPS = 8;
 /** Any further, and the leaf would go through its own frame. */
 export const WIDEST_DOOR = 110;
 export const FEWEST_WHEELS = 3;
+/** Things inside one model that can be named one by one. */
+export const MOST_PARTS = 256;
 export const MOST_DRAWERS = 12;
 /** Things that one switch can work. */
 export const MOST_JOINED = 16;
@@ -126,6 +128,8 @@ const kind = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('character'), walk: z.optional(z.string()), stand: z.optional(z.string()) }),
 ]);
 
+const place = z.int().check(z.gte(0));
+
 const node = z.strictObject({
   id,
   name: z.optional(z.string()),
@@ -137,6 +141,10 @@ const node = z.strictObject({
   visible: z._default(z.boolean(), true),
   /** At most one of these. None makes the node a group. */
   asset: z.optional(id),
+  /** The only things of its model that it shows, by their place in the file. Whatever is inside them comes along. Without this, all of it. */
+  parts: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
+  /** What it leaves out of that. */
+  without: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
   shape: z.optional(shape),
   light: z.optional(light),
   /** Its part in a game: it blocks, it drops, or it only notices being touched. */
@@ -435,6 +443,7 @@ export function findBrokenReferences(scene: Scene): string[] {
     for (const part of partsOfKind(n.kind)) if (!nodes.has(part)) problems.push(`${n.kind!.is} "${n.id}" is missing its part "${part}"`);
     if (n.kind?.is === 'car' && new Set(n.kind.wheels).size < n.kind.wheels.length) problems.push(`car "${n.id}" uses a wheel twice`);
     if (n.kind?.is === 'character' && !n.asset) problems.push(`character "${n.id}" needs a model`);
+    if ((n.parts || n.without) && !n.asset) problems.push(`"${n.id}" shows parts of a model, but has none`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);

@@ -29,9 +29,26 @@ Kinds made by users, objects with several kinds, steering that feels like a raci
 
 **9A, the demo:** S9-1 to S9-3, with door, car and lamp. **9B:** S9-4 and S9-5. **9C:** S9-6, the other seven kinds.
 
+## How recognition was built
+
+- **It reads names and shapes, and no AI is asked.** A rule per kind looks at the names in the file, the size of each part, whether it is flat or round, and whether it shines or can be seen through. That is instant, private, free, and can say why. The cost is that a model with no names in it is mostly left alone.
+- **It would rather miss than be wrong.** Only a sure guess is applied. The rest is offered in the panel.
+- **The set of models has fewer of some kinds than was planned.** Openly licensed switches, balls and drawers are rare, so there are 3, 4 and 7 of those, and more of the others. There are 162 models in all. Only what their files look like is kept ([models.json](../apps/editor/test/models.json)), with [where they are from](../apps/editor/test/models.md).
+- **79 of them were chosen and labelled before any rule had run on them.** They come from other packs than the 83 that the rules were written with.
+
+| | Applied and right | Kinds found or offered |
+| --- | --- | --- |
+| The 83 models used to write the rules | 48 of 50 | 51 of 59 |
+| The 79 that were new to them | 23 of 23 | 37 of 54 |
+| All, without the name of the file | 32 of 36 | 50 of 113 |
+
+- **What moves becomes an object of its own inside the model**, which shows only its part of the same file. So it can be selected, coloured and animated, and undo brings the plain model back. A file is only written anew when loose pieces have to be split.
+- **A hinge jumps to one of the two upright edges of its leaf, and an axle to one of three directions.** Anywhere in between, a leaf would go through its frame.
+- **"Try it" is for what works without physics:** doors, drawers, fans, lamps and switches. Cars, balls and glass need Play here.
+
 ## Stories and criteria
 
-Slices 9A and 9C are built. The other kinds came before recognition, because there has to be something to recognise. Every other criterion is `later` until its slice is.
+All three slices are built. The other kinds (9C) came before recognition (9B), because there has to be something to recognise.
 
 ### S9-1: Ready-made things
 
@@ -72,10 +89,10 @@ As someone with a model from elsewhere, I drop it in and Veyra knows that it is 
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-13 | later | On import, Veyra names the kind it sees and what made it think so. A sure guess is applied, with one press to undo it. An unsure one is only offered. |
-| P9-14 | later | On a fixed set of 150 openly licensed models (10 of each kind and 50 of none), at least 95 of 100 guesses that are applied are right, and at least 70 of the 100 models with a kind are recognised or offered. |
-| P9-15 | later | Loose pieces in one mesh are split when a kind needs them. If the pieces cannot be told apart, the model stays as it was, with the reason. |
-| P9-16 | later | Recognition sends nothing anywhere, and takes under 2 seconds for a model at the size limit. |
+| P9-13 | auto | On import, Veyra names the kind it sees and what made it think so. A sure guess is applied, with one press to undo it. An unsure one is only offered. |
+| P9-14 | auto | On a fixed set of 162 openly licensed models (113 of the ten kinds and 49 of none), at least 95 of 100 guesses that are applied are right, and at least 70 of 100 models with a kind are recognised or offered. |
+| P9-15 | auto | Loose pieces in one mesh are split when a kind needs them. If the pieces cannot be told apart, the model stays as it was, with the reason. |
+| P9-16 | auto | Recognition sends nothing anywhere, and takes under 2 seconds for a model at the size limit. |
 
 ### S9-5: Correcting a guess
 
@@ -83,9 +100,9 @@ As an author, I put a wrong guess right in a few presses, so a mistake never cos
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-17 | later | The author can choose another kind or "just a model", and press the part that is the leaf, a wheel or the bulb. |
-| P9-18 | later | The hinge or axle shows in the 3D view and can be dragged. The movement can be tried without starting play. |
-| P9-19 | later | A correction is remembered for the same file on this device. |
+| P9-17 | auto | The author can choose another kind or "just a model", and press the part that is the leaf, a wheel or the bulb. |
+| P9-18 | auto | The hinge or axle shows in the 3D view and can be dragged. The movement can be tried without starting play. |
+| P9-19 | auto | A correction is remembered for the same file on this device. |
 
 ### S9-6: The other kinds
 
@@ -128,7 +145,7 @@ As a visitor, I open a page with working things as quickly and safely as before.
 | T9-13 | P9-11 | unit | During play, delete the floor, the car being driven, and the player. No error, and each ends as P9-11 says. |
 | T9-14 | P9-11 | browser | Random edits for 60 seconds while the player runs about, from a fixed seed. No error, and the saved scene is valid. |
 | T9-15 | P9-13 | browser | Import a model whose parts are named "Frame" and "Door_Leaf". It is applied as a door and names the reason. One undo leaves a plain model. |
-| T9-16 | P9-13, P9-14 | unit | Run recognition over the fixed set. The two rates are met, and the report lists every miss. The set is split in two, and only one half may be used to tune the rules. |
+| T9-16 | P9-13, P9-14 | unit | Run recognition over the fixed set. The two rates are met, and the report lists every miss. The set is in two parts, and only one may be used to tune the rules. |
 | T9-17 | P9-14 | unit | A picture frame, a book and a phone, all flat upright boxes, are not applied as doors. |
 | T9-18 | P9-15 | unit | A car in one mesh with loose wheels is split into five pieces that look the same as before. One with melted wheels stays untouched, with the reason. |
 | T9-19 | P9-16 | browser | Recognise a model of 500,000 triangles. It takes under 2 seconds with no network request, and the page answers a click meanwhile. |

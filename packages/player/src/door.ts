@@ -78,6 +78,11 @@ export class Door implements Working {
     return level ? Math.hypot(Math.max(0, -along, along - this.#width * size), across) - who.radius : Infinity;
   }
 
+  line(): [Vector3, Vector3] {
+    const beyond = 0.06 * (this.#high - this.#low);
+    return [this.#low - beyond, this.#high + beyond].map((up) => this.#leaf.parent!.localToWorld(this.#hinge.clone().addScaledVector(this.#up, up))) as [Vector3, Vector3];
+  }
+
   /** How deep someone would stand in the leaf at an angle. */
   #depth(who: Upright, angle: number): number {
     const { along, across, level, size } = this.#seen(who);

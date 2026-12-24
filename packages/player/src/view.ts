@@ -7,7 +7,7 @@ import {
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
 import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
 import { geometryOf } from './geometry.ts';
-import type { Model } from './models.ts';
+import { onlyParts, type Model } from './models.ts';
 import { blend, Surroundings } from './surroundings.ts';
 
 const RAD = Math.PI / 180;
@@ -236,7 +236,7 @@ export class SceneView {
   }
 
   /** The nearest visible thing at a point on the page: itself and all it is inside of, and how far away it is. */
-  reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number; triangle: number } | null {
+  reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number; triangle: number; point: Vector3 } | null {
     const box = this.canvas.getBoundingClientRect();
     const point = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
     if (camera === this.camera) this.look();
@@ -244,7 +244,7 @@ export class SceneView {
     for (const hit of this.#raycaster.intersectObjects(among, true)) {
       const chain: Object3D[] = [];
       for (let o: Object3D | null = hit.object; o; o = o.parent) chain.push(o);
-      if (chain.every((o) => o.visible)) return { chain, distance: hit.distance, triangle: hit.faceIndex ?? 0 };
+      if (chain.every((o) => o.visible)) return { chain, distance: hit.distance, triangle: hit.faceIndex ?? 0, point: hit.point };
     }
     return null;
   }
@@ -313,6 +313,7 @@ export class SceneView {
       const model = this.#models.get(node.asset);
       if (!model) throw new Error(`The model for "${node.name ?? node.id}" is missing`);
       const root = cloneModel(model.root);
+      if (node.parts || node.without) onlyParts(root, node);
       object.add(withShadows(root));
       if (model.clips.length) {
         const entry: ModelClips = { mixer: new AnimationMixer(root), clips: model.clips, playing: 0 };
@@ -373,7 +374,7 @@ export function placeObject(object: Object3D, node: SceneNode): void {
 
 /** Whether two versions of a node can share one object, needing only a new position or colour. */
 function sameContent(a: SceneNode, b: SceneNode): boolean {
-  return a.asset === b.asset && a.shape?.type === b.shape?.type && a.shape?.mesh === b.shape?.mesh && a.light === b.light;
+  return a.asset === b.asset && `${a.parts}/${a.without}` === `${b.parts}/${b.without}` && a.shape?.type === b.shape?.type && a.shape?.mesh === b.shape?.mesh && a.light === b.light;
 }
 
 /** What glows, glows in its own colour. */

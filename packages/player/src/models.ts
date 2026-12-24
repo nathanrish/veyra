@@ -1,4 +1,4 @@
-import type { AnimationClip, Object3D } from 'three';
+import { Object3D, type AnimationClip, type Mesh } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /** The most the player opens. New imports are held to less, by the studio. */
@@ -26,6 +26,8 @@ export async function readModel(buffer: ArrayBuffer, label: string): Promise<Mod
     loader.setMeshoptDecoder(MeshoptDecoder);
   }
   const gltf = await loader.parseAsync(buffer, '');
+  // Where each object stood in the file, so that a scene can use one without the others whatever they are called.
+  gltf.scene.traverse((o) => { const at = gltf.parser.associations.get(o)?.nodes; if (at !== undefined) o.userData.place = at; });
   return { root: gltf.scene, clips: gltf.animations };
 }
 
@@ -43,3 +45,26 @@ function glbUses(buffer: ArrayBuffer, extension: string, label: string): boolean
   return (header.extensionsUsed ?? []).includes(extension);
 }
 
+
+/** Leaves only the wanted things in a copy of a model. What holds them stays, without its looks. */
+export function onlyParts(root: Object3D, { parts, without }: { parts?: readonly number[] | undefined; without?: readonly number[] | undefined }): void {
+  const kept = (o: Object3D, wanted: boolean): Object3D | null => {
+    const { place } = o.userData as { place?: number };
+    if (place !== undefined && without?.includes(place)) return null;
+    wanted ||= place !== undefined && !!parts?.includes(place);
+    const children = [...o.children].map((c) => kept(c, wanted)).filter((c) => c !== null);
+    if (!wanted && !children.length && o !== root) return null;
+    let holder = o;
+    if (!wanted && (o as Mesh).isMesh) {
+      holder = new Object3D();
+      holder.name = o.name;
+      holder.userData = o.userData;
+      holder.position.copy(o.position);
+      holder.quaternion.copy(o.quaternion);
+      holder.scale.copy(o.scale);
+    } else for (const c of [...o.children]) if (!children.includes(c)) o.remove(c);
+    for (const c of children) if (c.parent !== holder) holder.add(c);
+    return holder;
+  };
+  kept(root, !parts);
+}

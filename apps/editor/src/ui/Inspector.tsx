@@ -66,7 +66,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
         </Field>
       ) : <h2>{name}</h2>}
       {thing && mode !== 'animate' && <button onClick={() => store.select(thing.id)}>Select the whole {thing.name || thing.kind!.is}</button>}
-      {mode === 'shape' && node.kind && <KindPanel {...{ store, scene: state.scene, node }} />}
+      {mode === 'shape' && (node.kind || store.isOneModel(node.id)) && <KindPanel {...{ store, scene: state.scene, node }} />}
       {parts.length > 0 && (
         <Field label="Part">
           {(id) => (
