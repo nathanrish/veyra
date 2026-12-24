@@ -1,3 +1,32 @@
+diff --git a/build.sh b/build.sh
+index 5a9627e..75172e1 100755
+--- a/build.sh
++++ b/build.sh
+@@ -146,12 +146,20 @@ numpy() {
+ # so it only acts in the build it is for (BLI_THREADS_INLINE: the
+ # single-threaded one). Applied once; a patch already in the tree is skipped.
+ blender_patches() {
+-  local p
++  # A stamp for each patch: a later patch may change the same lines, and then an
++  # earlier one can no longer be recognised in the source.
++  local p stamp
++  mkdir -p "$ROOT/.stamps/patches"
+   for p in "$ROOT"/patches/blender/*.patch; do
+     [ -f "$p" ] || continue
+-    if git -C "$BLENDER_SRC" apply --reverse --check "$p" 2>/dev/null; then continue; fi
+-    log "applying $(basename "$p")"
+-    git -C "$BLENDER_SRC" apply "$p" || die "$(basename "$p") does not apply to $BLENDER_SRC"
++    stamp="$ROOT/.stamps/patches/$(basename "$p")"
++    if cmp -s "$p" "$stamp"; then continue; fi
++    [ ! -f "$stamp" ] || die "$(basename "$p") changed after it was applied; start from a fresh $BLENDER_SRC"
++    if ! git -C "$BLENDER_SRC" apply --reverse --check "$p" 2>/dev/null; then
++      log "applying $(basename "$p")"
++      git -C "$BLENDER_SRC" apply "$p" || die "$(basename "$p") does not apply to $BLENDER_SRC"
++    fi
++    cp "$p" "$stamp"
+   done
+ }
+ 
 diff --git a/cmake/blender-wasm-headless-cache.cmake b/cmake/blender-wasm-headless-cache.cmake
 index 05658c4..a46dee0 100644
 --- a/cmake/blender-wasm-headless-cache.cmake
@@ -108,3 +137,16 @@ index 0000000..3c4d02a
 +get https://gitlab.com/libtiff/libtiff.git v4.7.1 tiff-4.7.1 tiff-4.7.1.tar.gz
 +get https://github.com/freetype/freetype.git VER-2-13-3 freetype-2.13.3 freetype-2.13.3.tar.gz
 +get https://github.com/python/cpython.git v3.13.13 Python-3.13.13 Python-3.13.13.tar.xz
+diff --git a/scripts/link_blender_headless.sh b/scripts/link_blender_headless.sh
+index b4770f3..ed92048 100755
+--- a/scripts/link_blender_headless.sh
++++ b/scripts/link_blender_headless.sh
+@@ -120,7 +120,7 @@ FLAGS="$THREAD_FLAGS $NAME_FLAGS -lembind \
+   -sSTACK_SIZE=16777216 \
+   -sFORCE_FILESYSTEM=1 \
+   -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall,cwrap,ENV,HEAPU8,HEAPU16,HEAPF32 \
+-  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sERROR_ON_UNDEFINED_SYMBOLS=0 \
++  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sDYNAMIC_EXECUTION=0 -sERROR_ON_UNDEFINED_SYMBOLS=0 \
+   -sMODULARIZE=1 -sEXPORT_ES6=0 -sEXPORT_NAME=createBlenderModule \
+   -sMAIN_MODULE=1 \
+   --preload-file $STAGE/$BLENDER_VERSION_DIR@/$BLENDER_VERSION_DIR \

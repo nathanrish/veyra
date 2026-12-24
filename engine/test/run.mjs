@@ -4,42 +4,20 @@
 //
 // Prints one line for each criterion of specs/engine.md and fails if any is not met.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliDecompressSync } from 'node:zlib';
 import { differences } from './compare.mjs';
+import { serve } from './serve.mjs';
 import { chromium } from 'playwright-core';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [build, python = 'python3'] = process.argv.slice(2);
-if (!build || !existsSync(path.join(build, 'blender.js'))) throw new Error('usage: run.mjs <dist folder> [python]');
 const out = mkdtempSync(path.join(tmpdir(), 'engine-test-'));
 const desktop = (step) => execFileSync(python, [path.join(here, 'desktop.py'), step, out], { stdio: 'pipe', timeout: 120_000 });
 
-// The page needs these headers for shared memory; the one-thread build ignores them.
-const isolated = {
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Cross-Origin-Embedder-Policy': 'require-corp',
-  'Cross-Origin-Resource-Policy': 'same-origin',
-};
-const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
-const served = { '/': readFileSync(path.join(here, 'page.html')), '/worker.js': readFileSync(path.join(here, 'worker.js')) };
-for (const name of ['blender.js', 'blender.wasm', 'blender.data']) {
-  const file = path.join(build, name);
-  served[`/${name}`] = existsSync(file) ? readFileSync(file) : brotliDecompressSync(readFileSync(`${file}.br`));
-}
-const server = http
-  .createServer((request, response) => {
-    const body = served[request.url];
-    if (!body) return response.writeHead(404).end();
-    const type = request.url === '/' ? 'text/html' : (types[path.extname(request.url)] ?? 'application/octet-stream');
-    response.writeHead(200, { ...isolated, 'Content-Type': type, 'Content-Length': body.length }).end(body);
-  })
-  .listen(0, '127.0.0.1');
-await new Promise((ready) => server.once('listening', ready));
+const server = await serve(build);
 
 const read = (name) => JSON.parse(readFileSync(path.join(out, name), 'utf8'));
 const results = [];
@@ -54,7 +32,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/
 try {
   desktop('make');
   const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.goto(`${server.url}/page.html`);
   const base64 = (file) => readFileSync(file).toString('base64');
   const run = await page.evaluate((input) => window.run(input), {
     script: '/in/tab.py',
