@@ -395,6 +395,7 @@ class ScenePlayer implements Player {
   }
 
   project(nodeId: string): { x: number; y: number } {
+    this.view.look();
     const p = this.view.object(nodeId).getWorldPosition(new Vector3()).project(this.view.camera);
     return { x: ((p.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - p.y) / 2) * this.canvas.clientHeight };
   }

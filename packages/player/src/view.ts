@@ -239,6 +239,7 @@ export class SceneView {
   reach(clientX: number, clientY: number, camera = this.camera, among = this.root.children): { chain: Object3D[]; distance: number; triangle: number } | null {
     const box = this.canvas.getBoundingClientRect();
     const point = new Vector2(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2);
+    if (camera === this.camera) this.look();
     this.#raycaster.setFromCamera(point, camera);
     for (const hit of this.#raycaster.intersectObjects(among, true)) {
       const chain: Object3D[] = [];
@@ -248,12 +249,16 @@ export class SceneView {
     return null;
   }
 
+  /** Turns the camera to where aim() put it. Until then nothing can be found through it, and a tap can come before the first picture. */
+  look(): void {
+    this.frame(this.camera, this.fov);
+    this.camera.lookAt(this.target);
+    this.camera.updateMatrixWorld();
+  }
+
   /** Draws from where aim() put the camera, or through another one such as the editor's. */
   draw(camera?: PerspectiveCamera, looksAt?: Vector3): void {
-    if (!camera) {
-      this.frame(this.camera, this.fov);
-      this.camera.lookAt(this.target);
-    }
+    if (!camera) this.look();
     const from = camera ?? this.camera;
     // Seen from further away, more has to stay clear.
     this.#haze.near = Math.max(10, from.position.distanceTo(looksAt ?? this.target) * 1.3);
