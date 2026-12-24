@@ -8,11 +8,12 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { mount, type Player } from '@veyra/player';
 import { showLamp } from '@veyra/player/things';
 import { SceneView, type Setter } from '@veyra/player/view';
-import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, type Property, type Scene, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, withDescendants, type Property, type Scene, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
 import type { Item, Side } from '@veyra/core/versions';
 import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
 import { meshOf } from './shaping.ts';
+import { TryOut, TurningView } from './turning.ts';
 import { messageOf, round, type EditorState, type EditorStore, type Tool } from './store.ts';
 
 const DEG = 180 / Math.PI;
@@ -42,6 +43,8 @@ export class Viewport {
   /** The small axes in a corner, which show how the view is turned. */
   #compass: ViewHelper;
   #shape: ShapeView;
+  #turning: TurningView;
+  #trying: TryOut | null = null;
   /** Shows where the scene's cameras stand. */
   #markers = new Map<string, Object3D>();
   /** Shows where the scene's lamps hang, because light itself cannot be seen or pressed. */
@@ -58,6 +61,7 @@ export class Viewport {
   /** Another version of the scene in a picture of its own, seen from the same place. */
   #other: { view: SceneView; camera: PerspectiveCamera; orbit: OrbitControls } | null = null;
   #differences = new Map<SceneView, Group>();
+  #starting = false;
   #frame = 0;
   #abort = new AbortController();
   #unsubscribe: (() => void)[];
@@ -73,6 +77,7 @@ export class Viewport {
     this.#helpers.add(this.#grid);
     three.add(this.#helpers);
     this.#shape = new ShapeView(three);
+    this.#turning = new TurningView(this.#helpers, () => this.#view);
 
     this.#camera.position.copy(this.#view.camera.position);
     this.#orbit = new OrbitControls(this.#camera, canvas);
@@ -96,6 +101,7 @@ export class Viewport {
       if (e.value) { store.clock.pause(); if (!this.#shown.shaping) this.#live?.hold(this.#shown.selection); } else { this.#commitDrag(); this.#live?.hold(null); }
     });
 
+    this.#listenForTurning(canvas);
     this.#listenForTaps(canvas);
     this.#unsubscribe = [
       store.subscribe(() => this.#sync(store.state)),
@@ -154,6 +160,10 @@ export class Viewport {
     this.#orbit.update();
     this.#redraw();
   }
+
+  /** Where a place in the scene is in the picture, from -1 to 1 each way, and where a place in an object is in the scene. Used by the browser tests. */
+  project(at: [number, number, number]): [number, number, number] { this.#camera.updateMatrixWorld(); return new Vector3(...at).project(this.#camera).toArray(); }
+  placeIn(id: string, at: [number, number, number]): [number, number, number] { const o = this.#view.object(id); o.updateWorldMatrix(true, false); return o.localToWorld(new Vector3(...at)).toArray(); }
 
   /** Steps back until something new can be seen whole, with everything else still in the picture. */
   reveal(id: string): void {
@@ -267,6 +277,8 @@ export class Viewport {
   #staged(scene: Scene): Scene { return scene.player || !this.#playedFrom ? scene : { ...scene, camera: this.#playedFrom }; }
 
   async #play(): Promise<void> {
+    if (this.#starting) return; // Stopped and played again before it had begun: the first start will do.
+    this.#starting = true;
     this.#left = { position: this.#camera.position.clone(), target: this.#orbit.target.clone() };
     this.#playedFrom = this.currentView();
     const running = () => this.#shown.running !== null && !this.#abort.signal.aborted;
@@ -282,6 +294,8 @@ export class Viewport {
       this.#lend();
     } catch (e) {
       if (running()) this.store.stopPlay(`This scene could not play. ${messageOf(e)}`);
+    } finally {
+      this.#starting = false;
     }
   }
 
@@ -311,6 +325,8 @@ export class Viewport {
     this.#orbit.enabled = !this.#shown.through;
     this.#orbit.update();
     this.#pose();
+    this.#showSelection(); // What the handles held may have been rebuilt.
+    this.#redraw();
   }
 
   dispose(): void {
@@ -327,6 +343,8 @@ export class Viewport {
     this.#outline?.dispose();
     for (const marker of [...this.#markers.values(), ...this.#lamps.values()]) freeMarker(marker);
     this.#shape.dispose();
+    this.#trying = null;
+    this.#turning.dispose();
     this.#other?.orbit.dispose();
     this.#other?.view.dispose();
     this.#other = null;
@@ -363,10 +381,39 @@ export class Viewport {
     if (this.#other) this.#other.orbit.enabled = !state.through;
     this.#placeMarkers();
     this.#showSelection();
+    if (state.trying !== before.trying) if (state.trying) this.#try(state.trying); else this.#stopTrying();
+    this.#showTurning(before);
     if (state.running !== before.running) {
       if (!before.running) void this.#play(); else if (!state.running) { if (this.#live) this.#backToWork(); } else if (this.#live) this.#lend();
     }
     this.#redraw();
+  }
+
+  /** Shows what the chosen thing turns around, while it stands still. */
+  #showTurning(before: EditorState): void {
+    const { scene, selection } = this.#shown;
+    const shown = (s: EditorState) => s.selection && s.mode === 'shape' && !s.running && !s.through && !s.shaping && !s.compare && !s.pressing && !s.trying;
+    if (!selection || !shown(this.#shown)) return this.#turning.hide();
+    if (scene.nodes !== before.scene.nodes || selection !== before.selection || !shown(before)) this.#turning.show(scene, selection);
+  }
+
+  #try(id: string): void {
+    const trying = this.#trying = new TryOut(this.#shown.scene, this.#view, id, this.#camera.position);
+    let last = performance.now();
+    const next = (now: number) => {
+      if (this.#trying !== trying) return;
+      const more = trying.step(Math.min((now - last) / 1000, 0.05));
+      last = now;
+      this.#outline?.update();
+      this.#redraw();
+      if (more) requestAnimationFrame(next); else this.store.tryOut(null);
+    };
+    requestAnimationFrame(next);
+  }
+  #stopTrying(): void {
+    this.#trying?.stop();
+    this.#trying = null;
+    if (!this.#live) this.#pose();
   }
 
   /** Shows the open animation at the playhead, or everything at rest. */
@@ -391,8 +438,8 @@ export class Viewport {
     const { selection, part, panel, through } = this.#shown;
     const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
-    const { shaping } = this.#shown;
-    const object = through || this.#playing ? null
+    const { shaping, pressing } = this.#shown;
+    const object = through || pressing || this.#playing ? null // The handles would be in front of the part to press.
       : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
@@ -492,6 +539,31 @@ export class Viewport {
     if (Object.keys(changed).length) this.store.setValues(target, changed, `${LABELS[tool]} ${part ?? this.store.nameOf(id)}`);
   }
 
+  /** The line that a door or a fan turns around can be dragged. A handle that is in front of it comes first. */
+  #listenForTurning(canvas: HTMLCanvasElement): void {
+    const { signal } = this.#abort, at = (e: PointerEvent) => [e.clientX, e.clientY, this.#camera, canvas.getBoundingClientRect()] as const;
+    let over = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || e.button || this.#handles.axis || !this.#turning.take(...at(e))) return;
+      e.stopImmediatePropagation(); // Or the view would turn as well.
+      canvas.setPointerCapture(e.pointerId);
+      this.#redraw();
+    }, { signal, capture: true });
+    canvas.addEventListener('pointermove', (e) => {
+      if (this.#turning.held) { this.#turning.aim(...at(e)); return this.#redraw(); }
+      const now = !e.buttons && this.#turning.under(...at(e));
+      if (now !== over) canvas.style.cursor = (over = now) ? 'grab' : '';
+    }, { signal });
+    const end = (keep: boolean) => {
+      if (!this.#turning.held) return;
+      const changed = this.#turning.drop();
+      if (changed && keep) this.store.changeKind(changed.id, changed.change);
+      this.#redraw();
+    };
+    canvas.addEventListener('pointerup', () => end(true), { signal });
+    canvas.addEventListener('pointercancel', () => end(false), { signal });
+  }
+
   #listenForTaps(canvas: HTMLCanvasElement): void {
     const { signal } = this.#abort;
     let down: { id: number; x: number; y: number; slop: number } | null = null;
@@ -510,6 +582,7 @@ export class Viewport {
       const { shaping } = this.#shown;
       if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
       const thing = this.#view.reach(e.clientX, e.clientY, this.#camera);
+      if (this.#shown.pressing) return this.#pressPart(thing);
       const marker = this.#shown.timelineId ? null : this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#markers.values()]);
       const bulb = this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#lamps.values()]);
       if (bulb && bulb.distance < Math.min(thing?.distance ?? Infinity, marker?.distance ?? Infinity)) {
@@ -518,6 +591,14 @@ export class Viewport {
         this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
       } else this.#choose(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
+  }
+
+  /** Tells the store which place in a model was pressed, in the model's own terms. */
+  #pressPart(hit: { chain: Object3D[]; point: Vector3 } | null): void {
+    const { pressing, scene } = this.#shown, inside = withDescendants(scene, pressing!);
+    const owner = hit?.chain.find((o) => inside.has(o.userData.veyraId as string));
+    if (!hit || !owner) return this.store.notify(`Press a part of ${this.store.nameOf(pressing!)}.`);
+    void this.store.pressPart(owner.worldToLocal(hit.point.clone()).toArray()).catch((e) => this.store.notify(messageOf(e), true));
   }
 
   /** The first press on a thing means all of it. Another press means the part that was pressed. */
@@ -579,6 +660,7 @@ export class Viewport {
       return this.#view.draw();
     }
     this.#placeMarkers();
+    this.#turning.place(this.#camera);
     this.#view.frame(this.#camera, this.#fov);
     this.#grid.show(this.#orbit.target, this.#camera.position, new Color(this.#shown.scene.background));
     this.#view.draw(this.#camera, this.#orbit.target);

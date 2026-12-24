@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import {
-  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, centreOf, meshOf, parseScene, partsIn, removeNode, setKind, setReaction, setRole, updateCamera, updateCounter, updateNode, withDescendants, type Scene, type SceneEvent,
+  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canJoin, centreOf, join, meshOf, parseScene, partsIn, removeNode, setKind, setReaction, setRole, updateCamera, updateCounter, updateNode, withDescendants, type Scene, type SceneEvent,
 } from '../src/index.ts';
 import { build, Making, MOST_VERSIONS, packRecipe, parseRecipe, same, shapeOp, spentIds, startWith, type Op, type Step } from '../src/recipe.ts';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Item, type Side } from '../src/versions.ts';
@@ -190,14 +190,15 @@ group('versions', () => {
       const choices: (() => void)[] = [
         () => step(updateNode(s, id, { position: [chance(), 0, 0] })), () => step(addNode(s, { ...BOX, parent: plain ? id : null }, spent).scene),
         () => step({ do: 'remove', list: 'nodes', id }), () => step(removeNode(s, id)), () => step(updateNode(s, id, { parent: free.length ? some(free).id : null })),
-        () => step(addThing(s, some(['door', 'car', 'lamp']), [0, 0, 0], spent).scene), () => step(addCamera(s, { position: [1, 1, 1], target: [0, 0, 0], fov: 40 }, spent).scene),
+        () => step(addThing(s, some(['door', 'car', 'lamp', 'drawer', 'switch', 'fan', 'ball', 'cloth', 'glass']), [0, 0, 0], spent).scene), () => step(addCamera(s, { position: [1, 1, 1], target: [0, 0, 0], fov: 40 }, spent).scene),
         () => s.cameras.length && step({ do: 'remove', list: 'cameras', id: some(s.cameras).id }), () => s.cameras.length && step(updateCamera(s, some(s.cameras).id, { lookAt: id })),
         () => s.cameras.length && step({ ...s, journey: [...s.journey, { camera: some(s.cameras).id, arrive: { seconds: 0, ease: 'inOut' }, next: when }] }),
         () => step(addMovement(s, id, 'spin', spent).scene), () => step(addTimeline(s, spent).scene), () => s.timelines.length && step({ do: 'remove', list: 'timelines', id: some(s.timelines).id }),
         () => step(addCounter(s, spent).scene), () => s.counters.length && step(updateCounter(s, some(s.counters).id, { start: Math.floor(chance() * 9) })), () => s.counters.length && step({ do: 'remove', list: 'counters', id: some(s.counters).id }),
         () => step(setReaction(s, s.interactions.length, { when, do: s.counters.length ? [{ action: 'count', counter: some(s.counters).id, by: 1 }] : [{ action: 'hide', node: some(s.nodes).id }] })),
         () => s.interactions.length && step(setReaction(s, Math.floor(chance() * s.interactions.length), null)),
-        () => plain && step(setRole(s, id, some(['player', 'solid', 'none']))), () => plain && s.player?.node !== id && step(setKind(s, id, some(['door', null]), spent)),
+        () => plain && step(setRole(s, id, some(['player', 'solid', 'none']))), () => plain && s.player?.node !== id && step(setKind(s, id, some(['door', 'drawer', 'ball', 'glass', null]), spent)),
+        () => { const [on, to] = [s.nodes.filter((n) => n.kind?.is === 'switch'), s.nodes.filter(canJoin)]; if (on.length && to.length) step(join(s, some(on).id, [some(to).id])); },
         () => step({ ...s, background: some([RED, BLUE, GREEN]) }),
         () => m.recipe.steps.length > 2 && m.revise('drop', m.recipe.steps.filter((_, i) => i !== m.recipe.steps.length - 2)),
       ];

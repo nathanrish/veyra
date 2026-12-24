@@ -120,14 +120,16 @@ button.name { text-decoration: underline; text-decoration-color: var(--line); te
 .past { box-shadow: inset 0 0 0 2px #ffd45e }
 
 .field { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px }
-.field > label, .vector legend { color: var(--quiet) }
+.field > label, :is(.vector, .joined) legend { color: var(--quiet) }
 .field :is(input, select), .axis input { width: 100%; height: 28px; padding: 0 8px; border: 1px solid transparent; border-radius: 5px; background: var(--field); font-variant-numeric: tabular-nums }
 .field input[type=color] { padding: 3px; cursor: pointer }
 .field input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
 .field input[type=color]::-webkit-color-swatch { border: 0; border-radius: 3px }
 .field input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--on) }
 .vector { border: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
-.vector legend { padding: 0 0 3px }
+.offer { display: grid; gap: 8px; justify-items: start; padding: 10px; border-radius: 6px; background: color-mix(in srgb, var(--on) 14%, transparent) }
+.joined { border: 0; min-width: 0; display: grid; gap: 6px }
+:is(.vector, .joined) legend { padding: 0 0 3px }
 .axis { position: relative }
 .axis input { border-left: 3px solid; -moz-appearance: textfield; appearance: textfield }
 .axis input::-webkit-inner-spin-button { display: none }
@@ -160,6 +162,10 @@ button.name { text-decoration: underline; text-decoration-color: var(--line); te
 .tools button:not([aria-pressed=true], :hover), .add button:not(:hover) { background: none }
 .add { bottom: 12px; inset-inline: 10px; width: fit-content; max-width: calc(100% - 20px); margin-inline: auto; overflow-x: auto; scrollbar-width: none }
 .add button { flex: none; flex-direction: column; gap: 3px; min-width: 47px; padding: 6px 4px 5px; font-size: 12px }
+/* Taken out of the bar, which scrolls and would cut it off. */
+.more-things { position: fixed; inset: auto; margin: 0; padding: 4px; border: 0; border-radius: 8px; color: inherit; background: var(--panel); box-shadow: 0 0 0 1px #0006, 0 8px 24px #0008 }
+.more-things:popover-open { display: grid; grid-template-columns: repeat(3, auto); gap: 2px }
+.add .more-things button { min-width: 72px; padding: 9px 6px 8px }
 .add .icon { width: 20px; height: 20px }
 .add i { flex: none; width: 1px; margin: 6px 3px; background: var(--line) }
 .banner { top: 10px; left: 50%; translate: -50%; align-items: center; white-space: nowrap }

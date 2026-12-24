@@ -1,5 +1,7 @@
-import { roleOf, WIDEST_DOOR, type KindName, type Role, type SceneNode } from '@veyra/core';
-import { hasGround, type EditorState, type EditorStore } from '../store.ts';
+import { canJoin, MOST_JOINED, roleOf, WIDEST_DOOR, type KindName, type Kind, type Role, type Scene, type SceneNode } from '@veyra/core';
+import { useEffect } from 'react';
+import { aKind, canBeSeveral, hasGround, type EditorState, type EditorStore } from '../store.ts';
+import { canTry } from '../turning.ts';
 import { Field, NumberInput } from './fields.tsx';
 
 const ROLES: { role: Role; name: string; hint: string }[] = [
@@ -15,7 +17,7 @@ export function RolePanel({ store, state: { scene }, node }: { store: EditorStor
   const role = roleOf(scene, node.id);
   const { player } = scene;
   const done = () => store.seal();
-  const nothingSolid = role === 'player' && !hasGround(scene);
+  const nothingSolid = role === 'player' && !hasGround(scene, node.id);
   return (
     <>
       <Field label="In a game">
@@ -26,7 +28,7 @@ export function RolePanel({ store, state: { scene }, node }: { store: EditorStor
         )}
       </Field>
       <p className="quiet">{ROLES.find((r) => r.role === role)!.hint}</p>
-      {nothingSolid && <p className="error">Nothing is solid yet, so the player will fall. Select the ground and make it solid.</p>}
+      {nothingSolid && <p className="error">Nothing solid is under the player, so it will fall. Select the ground and make it solid.</p>}
       {role === 'player' && player && <>
         <Field label="Speed">
           {(id) => <NumberInput id={id} value={player.speed} min={0.1} max={20} step={0.5} onDone={done} onChange={(speed) => store.changePlayer({ speed }, 'speed')} />}
@@ -50,23 +52,58 @@ const KINDS: { is: KindName; name: string; hint: string }[] = [
   { is: 'door', name: 'A door', hint: 'It opens for whoever walks up to it or presses it, away from them, and shuts behind them.' },
   { is: 'car', name: 'A car', hint: 'Press it to get in. The arrow keys or the stick drive it.' },
   { is: 'lamp', name: 'A lamp', hint: 'Press it to turn it on or off.' },
+  { is: 'drawer', name: 'Drawers', hint: 'Press one to slide it out, and again to shut it.' },
+  { is: 'switch', name: 'A switch', hint: 'Press it to turn everything it works on or off.' },
+  { is: 'fan', name: 'A fan', hint: 'It spins. Press it to turn it on or off.' },
+  { is: 'ball', name: 'A ball', hint: 'It bounces and rolls. Walk into it, or press it to kick it.' },
+  { is: 'cloth', name: 'Cloth', hint: 'It hangs from its top edge and moves out of the way of whoever walks through it.' },
+  { is: 'glass', name: 'Glass', hint: 'It breaks when a ball, a car or something falling hits it hard enough. Playing again makes it whole.' },
+  { is: 'character', name: 'A character', hint: 'A model with a skeleton. When it is the player, it walks with the clips that came with it.' },
 ];
 
+/** What moves in a model that is one of these, or where its light is. */
+export const MOVES: Partial<Record<KindName, string>> = { door: 'leaf', drawer: 'drawers', car: 'wheels', fan: 'blades', switch: 'lever', lamp: 'bulb', cloth: 'cloth', glass: 'pane' };
+
+/** What Veyra made of an imported model, and how to put that right. */
+function ModelPanel({ store, node, is }: { store: EditorStore; node: SceneNode; is: KindName | null }) {
+  useEffect(() => store.lookIntoModel(node), [store, node]);
+  const found = store.importedFrom(node), pressing = store.state.pressing === node.id;
+  const offer = is ? undefined : found?.guesses[0], moves = is && MOVES[is];
+  return (
+    <>
+      {is && found?.now?.is === is && <p className="quiet">{found.now.why}</p>}
+      {offer && !pressing && <div className="offer">
+        <p>This {offer.sure ? 'is' : 'could be'} {aKind(offer.is)}. {offer.why}</p>
+        <button onClick={() => store.setKind(node.id, offer.is)}>Make it {aKind(offer.is)}</button>
+      </div>}
+      {moves && !pressing && <button onClick={() => store.startPressing(node.id)}>Choose the {moves}</button>}
+      {pressing && <p className="offer">{is && canBeSeveral(is) ? `Press the ${moves} in the picture. Press more to add them, or one of them again to take it away.` : `Press ${is && is !== 'car' ? `the ${moves}` : 'a wheel'} in the picture.`}</p>}
+    </>
+  );
+}
+
 /** What a thing is, and the few things there are to say about one of those. */
-export function KindPanel({ store, node }: { store: EditorStore; node: SceneNode }) {
-  const { kind } = node;
+export function KindPanel({ store, scene, node }: { store: EditorStore; scene: Scene; node: SceneNode }) {
+  const { kind } = node, model = store.isOneModel(node.id), is = kind?.is ?? (model ? store.kindOfModel(node) : null);
   const done = () => store.seal();
+  const number = (label: string, key: string, value: number, min: number, max: number, step: number) => (
+    <Field label={label}>
+      {(id) => <NumberInput id={id} value={value} {...{ min, max, step }} onDone={done} onChange={(v) => store.changeKind(node.id, { [key]: v } as Partial<Kind>, key)} />}
+    </Field>
+  );
   return (
     <>
       <Field label="What it is">
         {(id) => (
-          <select id={id} className="kind" value={kind?.is ?? ''} onChange={(e) => store.setKind(node.id, (e.target.value || null) as KindName | null)}>
-            <option value="">Just an object</option>
+          <select id={id} className="kind" value={is ?? ''} onChange={(e) => store.setKind(node.id, (e.target.value || null) as KindName | null)}>
+            <option value="">{model ? 'Just a model' : 'Just an object'}</option>
             {KINDS.map((k) => <option key={k.is} value={k.is}>{k.name}</option>)}
           </select>
         )}
       </Field>
-      {kind && <p className="quiet">{KINDS.find((k) => k.is === kind.is)!.hint}</p>}
+      {is && <p className="quiet">{KINDS.find((k) => k.is === is)!.hint}</p>}
+      {model && <ModelPanel {...{ store, node, is }} />}
+      {is && !store.state.running && canTry(scene, node.id) && <button aria-pressed={store.state.trying === node.id} onClick={() => store.tryOut(store.state.trying ? null : node.id)}>Try it</button>}
       {kind?.is === 'door' && <>
         <Field label="Hinges">
           {(id) => (
@@ -83,7 +120,53 @@ export function KindPanel({ store, node }: { store: EditorStore; node: SceneNode
         {(id) => <NumberInput id={id} value={kind.topSpeed} min={1} max={40} step={1} onDone={done} onChange={(topSpeed) => store.changeKind(node.id, { topSpeed }, 'topSpeed')} />}
       </Field>}
       {kind?.is === 'lamp' && <label className="check"><input type="checkbox" checked={kind.on} onChange={(e) => store.changeKind(node.id, { on: e.target.checked })} />On at the start</label>}
+      {kind?.is === 'drawer' && <>
+        <Field label="Open towards">
+          {(id) => (
+            <select id={id} value={kind.front} onChange={(e) => store.changeKind(node.id, { front: e.target.value as 'front' })}>
+              <option value="front">The front</option><option value="back">The back</option><option value="left">The left</option><option value="right">The right</option>
+            </select>
+          )}
+        </Field>
+        {number('How far out', 'reach', kind.reach, 0.1, 1, 0.05)}
+      </>}
+      {kind?.is === 'switch' && <SwitchPanel {...{ store, scene, node, kind }} />}
+      {kind?.is === 'fan' && <>
+        {number('Turns a second', 'speed', kind.speed, 0.1, 10, 0.5)}
+        <Field label="Spins around">
+          {(id) => (
+            <select id={id} value={kind.axle} onChange={(e) => store.changeKind(node.id, { axle: e.target.value as 'y' })}>
+              <option value="y">A line going up</option><option value="z">A line to the front</option><option value="x">A line to the side</option>
+            </select>
+          )}
+        </Field>
+        <label className="check"><input type="checkbox" checked={kind.on} onChange={(e) => store.changeKind(node.id, { on: e.target.checked })} />On at the start</label>
+      </>}
+      {kind?.is === 'ball' && number('Bounce', 'bounce', kind.bounce, 0, 1, 0.1)}
+      {kind?.is === 'cloth' && number('Wind', 'wind', kind.wind, 0, 1, 0.1)}
+      {kind?.is === 'glass' && number('Breaks at speed', 'strength', kind.strength, 0.5, 40, 1)}
     </>
+  );
+}
+
+/** What a switch turns on and off. */
+function SwitchPanel({ store, scene, node, kind }: { store: EditorStore; scene: Scene; node: SceneNode; kind: Extract<Kind, { is: 'switch' }> }) {
+  const all = scene.nodes.filter(canJoin);
+  if (!all.length) return <p className="quiet">Add a lamp, a fan or a door, then choose here what the switch works.</p>;
+  return (
+    <fieldset className="joined">
+      <legend>What it works</legend>
+      {all.map((n) => {
+        const joined = kind.works.includes(n.id);
+        return (
+          <label className="check" key={n.id}>
+            <input type="checkbox" checked={joined} disabled={!joined && kind.works.length >= MOST_JOINED}
+              onChange={() => store.changeKind(node.id, { works: joined ? kind.works.filter((x) => x !== n.id) : [...kind.works, n.id] })} />{store.nameOf(n.id)}
+          </label>
+        );
+      })}
+      {all.some((n) => n.kind!.is === 'door' && kind.works.includes(n.id)) && <p className="quiet">A door with a switch no longer opens by itself.</p>}
+    </fieldset>
   );
 }
 

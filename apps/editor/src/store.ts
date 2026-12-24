@@ -1,7 +1,7 @@
 import {
-  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, countLamps, nameOfKind, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
+  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Kind, type KindName, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
@@ -11,6 +11,9 @@ import { Clock } from './clock.ts';
 import { checkDetail, checkSize } from './limits.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
 import { inMode, meshOf, partsIn, type Mode, type Movement3, type Operation, type Shaping } from './shaping.ts';
+import { plain, takenOut, working } from './recognise/apply.ts';
+import type { Guess } from './recognise/index.ts';
+import { Imported } from './recognise/models.ts';
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
@@ -45,6 +48,12 @@ export interface EditorState {
   version: string;
   /** Another version that stands beside this one, and what bringing it in would do. */
   compare: { id: string; name: string; scene: Scene; picks: Readonly<Record<string, Side>>; merging: Merging } | null;
+  /** The model whose leaf, wheel or other part is being chosen in the picture. */
+  pressing: string | null;
+  /** What is being shown to move, without playing. */
+  trying: string | null;
+  /** Goes up whenever more is known about an imported model. */
+  looked: number;
   /** Whether the left side shows the history instead of the objects. */
   history: boolean;
   /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
@@ -106,7 +115,7 @@ export class EditorStore {
     this.#making = new Making(startWith(parseScene(STARTER)));
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
-      ...versionsState(this.#making.recipe), compare: null,
+      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, looked: 0,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -245,35 +254,166 @@ export class EditorStore {
   /** The first player gets the ground to stand on, or the first try of every new game would be a fall. */
   setRole(id: string, role: Role): void {
     const next = setRole(this.#state.scene, id, role);
-    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next) : { scene: next, grounds: '' };
+    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next, id) : { scene: next, grounds: '' };
     this.commit(`Change the part of ${this.nameOf(id)}`, scene);
     if (grounds) this.notify(`${grounds} became solid too, so the player has something to stand on.`);
   }
 
   // Things that work
 
-  addThing(is: KindName, at: [number, number, number]): string | null {
+  addThing(is: ReadyMade, at: [number, number, number]): string | null {
     if (is === 'lamp' && !this.#lampFits()) return null;
     const { scene: next, id } = addThing(this.#state.scene, is, at, this.#spent);
-    const { scene, grounds } = is === 'car' ? grounded(next) : { scene: next, grounds: '' };
+    const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next, id) : { scene: next, grounds: '' };
+    // A new switch works the nearest thing that no other one does, so that it does something at once.
+    const joined = is === 'switch' ? nearestToJoin(standing, id) : null;
+    const scene = joined ? join(standing, id, [joined.id]) : standing;
     this.commit(`Add ${nameOfKind(is).toLowerCase()}`, scene);
     this.select(id);
-    if (grounds) this.notify(`${grounds} became solid too, so the car has something to stand on.`);
+    if (grounds) this.notify(`${grounds} became solid too, so the ${nameOfKind(is).toLowerCase()} has something to stand on.`);
+    if (is === 'switch') this.notify(joined ? `The switch works ${this.nameOf(joined.id)}. Choose what else it works on the right.` : 'Add a lamp, a fan or a door, then choose here what the switch works.');
     return id;
   }
   setKind(id: string, is: KindName | null): void {
     const { scene } = this.#state;
     const name = this.nameOf(id);
-    if ((is === 'door' || is === 'car') && scene.player && withDescendants(scene, id).has(scene.player.node)) {
-      return this.notify(`${name} is the player, or has the player inside it, so it cannot be a ${is}.`);
+    if (is && !canPlay({ is } as Kind) && scene.player && withDescendants(scene, id).has(scene.player.node)) {
+      return this.notify(`${name} is the player, or has the player inside it, so it cannot be ${aKind(is)}.`);
     }
+    if (this.isOneModel(id)) return void this.#setKindOfModel(id, is).catch((e) => this.notify(messageOf(e), true));
     const next = setKind(scene, id, is, this.#spent);
     if (typeof next === 'string') return this.notify(next);
-    this.commit(is ? `Make ${name} a ${is}` : `Make ${name} just an object`, is === 'car' ? grounded(next).scene : next);
+    // Someone has to walk for a character to show it.
+    const played = is === 'character' && !scene.player ? setRole(next, id, 'player') : next;
+    this.commit(is ? `Make ${name} ${aKind(is)}` : `Make ${name} just an object`, (is && NEEDS_GROUND.has(is)) || played !== next ? grounded(played, id).scene : played);
+    if (played !== next) this.notify(`${name} is the player now, so visitors walk around as it.`);
   }
   changeKind(id: string, change: Partial<Kind>, mergeKey?: string): void {
     const { kind } = this.#state.scene.nodes.find((n) => n.id === id)!;
     this.change(id, `Change ${this.nameOf(id)}`, { kind: { ...kind!, ...change } as Kind }, mergeKey);
+    this.#rememberTurn(id, change);
+  }
+
+  // Imported models that work by themselves
+
+  /** Finds out what a model could be, when its project was opened again. */
+  lookIntoModel(node: SceneNode): void { if (this.isOneModel(node.id) && !this.importedFrom(node)) void this.#lookAtModel(node).catch(() => {}); }
+
+  /** What was found out about the models of this scene, by asset. */
+  #imported = new Map<string, Imported>();
+
+  importedFrom(node: SceneNode): Imported | null { return (node.asset && this.#imported.get(node.asset)) || null; }
+  /** A model that nobody has put other things into, so what moves has to be found inside its file. */
+  isOneModel(id: string): boolean {
+    const { scene } = this.#state, out = new Set(takenOut(scene, id)), node = scene.nodes.find((n) => n.id === id);
+    return !!node?.asset && !node.parts && !scene.nodes.some((n) => n.parent === id && !n.light && !out.has(n));
+  }
+  async #lookAtModel(node: SceneNode): Promise<Imported> {
+    const { file } = this.#state.scene.assets.find((a) => a.id === node.asset)!;
+    let found = this.importedFrom(node);
+    if (!found) this.#imported.set(node.asset!, found = new Imported(node.asset!, { file: node.name ?? file.replace(/^.*\/|\.glb$/gi, ''), bytes: this.files.get(file)! }));
+    await found.look();
+    this.#set({ looked: this.#state.looked + 1 });
+    return found;
+  }
+
+  /** Says what an imported model seems to be. When that is sure, or was said before, it becomes one at once, as a step that can be undone. */
+  async #recognise(id: string): Promise<void> {
+    const { projectId, scene } = this.#state, node = scene.nodes.find((n) => n.id === id)!, name = this.nameOf(id);
+    const found = await this.#lookAtModel(node), now = this.#state.scene.nodes.find((n) => n.id === id);
+    if (this.#state.projectId !== projectId || now !== node) return; // Something else was done with it meanwhile.
+    const { told } = found, guess = told === undefined ? found.guesses.find((g) => g.sure) : told;
+    if (!guess || !await this.#workOut(id, found, guess, `Recognise ${name} as ${aKind(guess.is)}`)) return;
+    found.now = guess;
+    const more = guess.is === 'character' ? ' To walk as it, make it the player under Play.' : '';
+    const several = this.#state.scene.nodes.find((n) => n.id === id)?.kind ? null : SEVERAL[guess.is];
+    this.notify(`${name} ${several ? `has ${guess.parts.length} ${several} that work` : `works as ${aKind(guess.is)}`} now. ${told ? 'You said so before.' : guess.why}${more} Undo makes it a plain model.`);
+  }
+  async #setKindOfModel(id: string, is: KindName | null): Promise<void> {
+    const node = this.#state.scene.nodes.find((n) => n.id === id)!, name = this.nameOf(id), found = await this.#lookAtModel(node);
+    if (!is) {
+      this.commit(`Make ${name} just an object`, plain(this.#state.scene, id));
+      return found.tell(null);
+    }
+    const guess = found.guesses.find((g) => g.is === is) ?? await found.choose(is);
+    if (typeof guess === 'string') {
+      // Its parts can still be pressed one by one.
+      if (is === 'car') this.startPressing(id);
+      return this.notify(is === 'car' ? `${guess.split('. ')[0]}. Press a wheel in the picture, if there are any.` : guess);
+    }
+    if (await this.#workOut(id, found, guess, `Make ${name} ${aKind(is)}`)) found.tell(guess);
+    const { scene } = this.#state;
+    if (is !== 'character' || scene.player) return;
+    this.commit(`Play as ${name}`, grounded(setRole(scene, id, 'player'), id).scene);
+    this.notify(`${name} is the player now, so visitors walk around as it.`);
+  }
+  /** The next press on the picture chooses what moves in this model. Further ones add to that, or take away again. */
+  startPressing(id: string | null): void { this.#pressed = false; this.#set({ pressing: id, trying: null }); }
+  #pressed = false;
+  /** Shows how something moves, until it has been seen or null says to stop. */
+  tryOut(trying: string | null): void { if (trying !== this.#state.trying) this.#set({ trying, pressing: null }); }
+  /** Takes the place in the model that somebody pressed for its leaf, its wheel or whatever else moves. */
+  async pressPart(at: [number, number, number]): Promise<void> {
+    const id = this.#state.pressing, node = this.#state.scene.nodes.find((n) => n.id === id);
+    if (!id || !node?.asset) return;
+    const name = this.nameOf(id), found = await this.#lookAtModel(node), is = this.kindOfModel(node) ?? 'car';
+    const before = found.now?.is === is ? found.now : await found.choose(is);
+    const guess = await found.press(typeof before === 'string' ? { is, sure: false, why: '', parts: [] } : this.#pressed ? before : { ...before, parts: [] }, at);
+    if (typeof guess === 'string') return this.notify(guess);
+    if (!await this.#workOut(id, found, guess, `Choose what moves in ${name}`)) return;
+    found.tell(guess);
+    this.#pressed = true;
+    if (!canBeSeveral(is)) this.#set({ pressing: null });
+  }
+  /** What a model is, also when it holds several of those, like a double door. */
+  kindOfModel(node: SceneNode): KindName | null {
+    return node.kind?.is ?? takenOut(this.#state.scene, node.id)[0]?.kind?.is ?? null;
+  }
+
+  /** Takes a model apart as a guess says, and sets it to work. */
+  async #workOut(id: string, found: Imported, guess: Guess, label: string): Promise<boolean> {
+    const project = this.#state.projectId, apart = await found.apart(guess);
+    if (typeof apart === 'string') { this.notify(`${this.nameOf(id)} stays as it was. ${apart}`); return false; }
+    let { asset } = found;
+    const entry = () => this.#state.scene.assets.find((a) => a.id === this.#state.scene.nodes.find((n) => n.id === id)?.asset);
+    let file = [...this.files].find(([, bytes]) => bytes === found.model.bytes)?.[0] ?? entry()?.file ?? '';
+    if (apart.bytes) {
+      const model = await readModel(apart.bytes, file);
+      file = this.#freePath(`${file.replace(/^assets\/|\.glb$/gi, '')}-parts`);
+      asset = freeId([...this.models.keys()].map((key) => ({ id: key })), 'asset', this.#spent);
+      this.files.set(file, apart.bytes);
+      this.models.set(asset, model);
+      this.#imported.set(asset, found);
+    }
+    const node = this.#state.scene.nodes.find((n) => n.id === id);
+    if (!node?.asset || this.#state.projectId !== project) return false;
+    const whole = plain(this.#state.scene, id), before = node.asset;
+    const swapped: Scene = {
+      ...whole, assets: whole.assets.some((a) => a.id === asset) ? whole.assets : [...whole.assets, { id: asset, file }],
+      nodes: whole.nodes.map((n) => (n.id !== id ? n : { ...n, asset, ...(SOLID.has(guess.is) && !n.body && whole.player?.node !== id ? { body: 'solid' as const } : {}) })),
+    };
+    const made = working(swapped, id, apart.guess, this.#spent);
+    if (typeof made === 'string') { this.notify(made); return false; }
+    const joined = guess.is === 'switch' ? nearestToJoin(made, id) : null;
+    const used = joined ? join(made, id, [joined.id]) : made;
+    // The file it had is still in the history, for undo.
+    const tidy = used.nodes.some((n) => n.asset === before) ? used : { ...used, assets: used.assets.filter((a) => a.id !== before) };
+    this.commit(label, NEEDS_GROUND.has(guess.is) ? grounded(tidy, id).scene : tidy);
+    return true;
+  }
+  /** Remembers which way round something turns, when that was put right by hand. */
+  #rememberTurn(id: string, change: Partial<Kind>): void {
+    if (!('hinge' in change || 'axle' in change || 'front' in change)) return;
+    const { scene } = this.#state, node = scene.nodes.find((n) => n.id === id)!, thing = node.parts ? scene.nodes.find((n) => n.id === node.parent) : node;
+    const found = thing && this.importedFrom(thing), guess = found?.now;
+    if (!found || !guess || guess.is !== node.kind?.is) return;
+    const which = thing === node ? 0 : takenOut(scene, thing!.id).indexOf(node);
+    found.tell({ ...guess, ...(thing === node ? change : {}), parts: guess.parts.map((p, i) => (i === which ? { ...p, ...('front' in change ? {} : change) } : p)) } as Guess);
+  }
+  #freePath(slug: string): string {
+    let path = `assets/${slug}.glb`;
+    for (let i = 2; this.files.has(path); i++) path = `assets/${slug}-${i}.glb`;
+    return path;
   }
   changePlayer(change: Partial<NonNullable<Scene['player']>>, mergeKey?: string): void {
     const { scene } = this.#state;
@@ -652,8 +792,7 @@ export class EditorStore {
 
     const name = file.name.replace(/\.glb$/i, '');
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'model';
-    let path = `assets/${slug}.glb`;
-    for (let i = 2; this.files.has(path); i++) path = `assets/${slug}-${i}.glb`;
+    const path = this.#freePath(slug);
     const asset = freeId([...this.models.keys()].map((id) => ({ id })), 'asset', this.#spent);
     this.files.set(path, bytes);
     this.models.set(asset, model);
@@ -666,6 +805,8 @@ export class EditorStore {
     const mb = file.size / 1024 / 1024;
     if (mb > 5) this.notify(`${name} is ${mb.toFixed(0)} MB, which will be slow to load on a phone.`);
     else if (resize) this.notify(`${name} was ${Number(size.toPrecision(2))} units across, so it was resized to fit. You can change its scale.`);
+    // A model that cannot be looked at is still a model.
+    await this.#recognise(id).catch((e) => console.error(`${name} could not be looked at.`, e));
   }
 
   // Projects
@@ -718,6 +859,7 @@ export class EditorStore {
     await this.flush();
     this.files.clear();
     this.models.clear();
+    this.#imported.clear();
     for (const [k, v] of files) this.files.set(k, v);
     for (const [k, v] of models) this.models.set(k, v);
     this.clock.pause();
@@ -788,7 +930,7 @@ export class EditorStore {
       scene, undoLabel, redoLabel, steps, results, look, ...versionsState(recipe),
       compare: compare && this.#comparison(compare.id, compare.picks),
       step: steps.some((s) => s.id === this.#state.step) ? this.#state.step : null,
-      shaping: selected ? this.#state.shaping : null,
+      shaping: selected ? this.#state.shaping : null, trying: null,
       selection: selected, part: selected && open ? part : null, timelineId: open,
       panel: panel && panel !== 'journey' && !exists(panel.camera) ? null : panel,
       through: through && (through === CAMERA ? open : exists(through)) ? through : null,
@@ -798,10 +940,24 @@ export class EditorStore {
   }
 
   #set(change: Partial<EditorState>): void {
-    this.#state = { ...this.#state, ...change };
+    // Whoever goes on to something else has finished choosing a part, and trying things out.
+    const elsewhere = ELSEWHERE.some((key) => key in change && change[key] !== this.#state[key]) || change.shaping;
+    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null } : {}), ...change };
     for (const listener of this.#listeners) listener();
   }
 }
+
+const ELSEWHERE = ['projectId', 'selection', 'mode', 'running', 'through', 'compare', 'timelineId', 'look'] as const;
+/** Kinds that would fall if there were nothing solid. */
+const NEEDS_GROUND: ReadonlySet<KindName> = new Set(['car', 'ball', 'glass']);
+/** What holds one of these stands firm: a wall around a door, or a chest around its drawers. */
+const SOLID: ReadonlySet<KindName> = new Set(['door', 'drawer', 'glass']);
+/** What to call more than one of these in one model. */
+const SEVERAL: Partial<Record<KindName, string>> = { door: 'doors', fan: 'fans', cloth: 'cloths', glass: 'panes of glass' };
+/** Kinds of which one model can hold more than one moving part, and nothing says how many. */
+export const canBeSeveral = (is: KindName): boolean => is in SEVERAL || is === 'drawer';
+/** A kind in the middle of a sentence. */
+export const aKind = (is: KindName): string => (is === 'cloth' || is === 'glass' ? is : is === 'drawer' ? 'a chest of drawers' : `a ${is}`);
 
 const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>
   ({ version: openOf(recipe).id, versions: versionsOf(recipe).map(({ id, name, steps }) => ({ id, name, steps: steps.length })) });
@@ -823,12 +979,23 @@ function inSlices<T>(work: Generator<void, T>, wanted: () => boolean = () => tru
   });
 }
 
-/** Whether there is something solid to stand on, apart from things such as a door frame. */
-export const hasGround = (scene: Scene): boolean => scene.nodes.some((n) => n.body === 'solid' && !thingOf(scene, n.id));
+/** Whether something solid lies under a node, apart from things such as a door frame. A wall beside it does not carry it. */
+export function hasGround(scene: Scene, id: string): boolean {
+  let above = scene.nodes.find((n) => n.id === id)!;
+  for (let up; (up = above.parent && scene.nodes.find((n) => n.id === above.parent)); above = up);
+  const [x, y, z] = above.position;
+  return scene.nodes.some((n) => {
+    if (n.body !== 'solid' || thingOf(scene, n.id) || withDescendants(scene, above.id).has(n.id)) return false;
+    // Only a rough look: what is inside something else, turned or a model is given the benefit of the doubt.
+    if (n.parent || !n.shape || (!isGround(n) && n.rotation.some((r) => r))) return true;
+    const [w, h, d] = n.shape.type === 'plane' ? [n.scale[0], 0, n.scale[1]] : n.scale;
+    return Math.abs(x - n.position[0]) <= w / 2 && Math.abs(z - n.position[2]) <= d / 2 && n.position[1] - h / 2 <= y;
+  });
+}
 
-/** Makes the ground solid, unless something is already. Answers with the names of what it changed. */
-function grounded(scene: Scene): { scene: Scene; grounds: string } {
-  const grounds = hasGround(scene) ? [] : scene.nodes.filter(isGround);
+/** Makes the ground solid, unless something solid is under a node already. Answers with the names of what it changed. */
+function grounded(scene: Scene, id: string): { scene: Scene; grounds: string } {
+  const grounds = hasGround(scene, id) ? [] : scene.nodes.filter((n) => isGround(n) && n.body !== 'solid' && n.id !== id);
   return { scene: grounds.reduce((s, n) => setRole(s, n.id, 'solid'), scene), grounds: grounds.map((n) => n.name || n.id).join(' and ') };
 }
 

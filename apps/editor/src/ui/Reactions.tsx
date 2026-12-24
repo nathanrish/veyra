@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { isGame, setReaction, type Action, type Counter, type Reaction, type Scene, type SceneEvent, type SceneNode } from '@veyra/core';
+import { happensTo, isGame, setReaction, type Action, type Counter, type Reaction, type Scene, type SceneEvent, type SceneNode } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
 import { Field, NumberInput } from './fields.tsx';
 import { ArrivalFields } from './JourneyPanel.tsx';
 import { canScroll, keyName, NOTHING_TO_SCROLL } from './TimelinePanel.tsx';
 
 const NODE_EVENTS = [
-  { event: 'click', name: 'Clicked or tapped' }, { event: 'touch', name: 'The player touches it' }, { event: 'open', name: 'It opens' }, { event: 'hoverStart', name: 'Mouse moves over' }, { event: 'hoverEnd', name: 'Mouse leaves' },
+  { event: 'click', name: 'Clicked or tapped' }, { event: 'touch', name: 'The player touches it' }, { event: 'open', name: 'It opens' }, { event: 'break', name: 'It breaks' }, { event: 'hoverStart', name: 'Mouse moves over' }, { event: 'hoverEnd', name: 'Mouse leaves' },
 ] as const;
 
 /** What happens when a visitor does something: to one object, or to the page when no node is given. */
@@ -34,7 +34,7 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
             {'node' in reaction.when ? (
               <select aria-label="When" value={reaction.when.event}
                 onChange={(e) => save('Change reaction', index, { ...reaction, when: { event: e.target.value as 'click', node: node!.id } })}>
-                {NODE_EVENTS.map((x) => <option key={x.event} value={x.event} disabled={(x.event === 'touch' && !player) || (x.event === 'open' && node!.kind?.is !== 'door')}>{x.name}</option>)}
+                {NODE_EVENTS.map((x) => <option key={x.event} value={x.event} disabled={(x.event === 'touch' && !player) || ((x.event === 'open' || x.event === 'break') && !happensTo(node!.kind, x.event))}>{x.name}</option>)}
               </select>
             ) : reaction.when.event === 'key' ? (
               <KeyPicker code={reaction.when.key} onPick={(key) => save('Change key', index, { ...reaction, when: { event: 'key', key } })} />
@@ -58,7 +58,9 @@ export function Reactions({ store, state, node }: { store: EditorStore; state: E
       <div className="row">
         {node ? <>
           <button onClick={() => add({ event: 'click', node: node.id })}>When it is clicked</button>
-          {node.kind?.is === 'door' && <button onClick={() => add({ event: 'open', node: node.id }, counters[0] && [{ action: 'count', counter: counters[0].id, by: 1 }])}>When it opens</button>}
+          {(['open', 'break'] as const).map((event) => happensTo(node.kind, event) && (
+            <button key={event} onClick={() => add({ event, node: node.id }, counters[0] && [{ action: 'count', counter: counters[0].id, by: 1 }])}>When it {event}s</button>
+          ))}
           {player && player.node !== node.id && <button className="on-touch" onClick={() => add({ event: 'touch', node: node.id }, [
             { action: 'hide', node: node.id }, counters[0] ? { action: 'count', counter: counters[0].id, by: 1 } : { action: 'end', result: 'win', message: 'You did it!' },
           ])}>When the player touches it</button>}

@@ -78,5 +78,5 @@ function Branch({ parent, store, state }: { parent: string | null; store: Editor
   );
 }
 
-const KIND_ICONS = { door: 'door', car: 'car', lamp: 'floorLamp' } as const;
+const KIND_ICONS = { door: 'door', car: 'car', lamp: 'floorLamp', drawer: 'drawer', switch: 'switch', fan: 'fan', ball: 'sphere', cloth: 'cloth', glass: 'glass', character: 'character' } as const;
 const iconOf = (node: SceneNode): IconName => (node.kind ? KIND_ICONS[node.kind.is] : node.asset ? 'box' : node.light ? (node.light.type === 'lamp' ? 'lamp' : 'light') : node.shape?.type ?? 'group');

@@ -7,11 +7,12 @@ import type { GameScreen } from './game.ts';
 import type { Physics } from './physics.ts';
 import './space.ts'; // Shared by the parts loaded on demand, so it belongs to the first one.
 import { Steps } from './steps.ts';
-import type { Offer, Things } from './things.ts';
+import type { Actor, Offer, Things } from './things.ts';
 import { SceneView, type Setter } from './view.ts';
 
 export { SceneError } from '@veyra/core';
 
+const NOBODY = { visitor: null, inTheWay: [], balls: [] };
 const STILL = { right: 0, ahead: 0, jump: false };
 
 /** A finger that moves further than this was scrolling or dragging, not tapping. */
@@ -72,7 +73,7 @@ export interface Player {
   /** Lets an author move something by hand while everything goes on, until null lets go of it. */
   hold(node: string | null): void;
   /** How things stand, for tools built around a playing scene. */
-  readonly live: { driving: string | null; value(counter: string): number; isOpen(node: string): boolean; isOn(node: string): boolean };
+  readonly live: { driving: string | null; value(counter: string): number; isOpen(node: string): boolean; isOn(node: string): boolean; /** The clip that a character plays now. */ doing(node: string): string | null };
   /** Starts over from the beginning. */
   restart(): void;
   /** Gives the keyboard to the scene, or to the game's Start button. */
@@ -116,6 +117,7 @@ class ScenePlayer implements Player {
   #screen: GameScreen | null;
   #physics: Physics | null = null;
   #things: Things | null = null;
+  #actors = new Map<string, Actor>();
   #extras: Extras;
   #steps: Steps;
 
@@ -178,19 +180,33 @@ class ScenePlayer implements Player {
     const { physics, things } = this.#extras;
     const game = isGame(this.scene), kinds = hasKinds(this.scene);
     const oldThings = this.#things, old = this.#physics;
-    this.#things = things && kinds ? new things.Things(this.scene, this.view, goingOn && oldThings || undefined) : null;
-    // With reduced motion, things that would fall as soon as the page opens stay where they are.
+    // With reduced motion, things that would move as soon as the page opens stay as they are.
     const still = this.#calm && !game;
+    if (!goingOn || !kinds) oldThings?.leave();
+    this.#things = things && kinds ? new things.Things(this.scene, this.view, { before: goingOn && oldThings || undefined, still }) : null;
+    this.#cast(still);
     this.#physics = physics && usesPhysics(this.scene) && (!still || kinds)
       ? new physics.Physics(this.scene, this.view, { before: goingOn && old || undefined, works: things, still }) : null;
     old?.dispose();
     if (this.#screen) this.#screen.driving = !!this.#physics?.driving;
   }
 
+  /** Finds everyone with a skeleton, and has them stand. */
+  #cast(still: boolean): void {
+    for (const actor of this.#actors.values()) actor.leave();
+    this.#actors.clear();
+    const { things } = this.#extras;
+    for (const { id, kind } of things ? this.scene.nodes : []) {
+      const entry = this.view.clips.get(id);
+      if (kind?.is !== 'character' || !entry || (still && id !== this.scene.player?.node)) continue;
+      this.#actors.set(id, new things!.Actor(entry, kind, this.view.object(id).getWorldScale(new Vector3()).y));
+    }
+  }
+
   // Things that work
 
-  /** Works a thing, as a press on it or the E key does. */
-  #use(id: string): void {
+  /** Works a thing, as a press on it or the E key does. "Pressed" is what was under the visitor's finger. */
+  #use(id: string, pressed?: readonly string[]): void {
     if (this.#stage !== 'playing') return;
     const physics = this.#physics;
     if (physics?.hasCar(id)) {
@@ -199,25 +215,31 @@ class ScenePlayer implements Player {
       if (physics.driving) this.#screen!.setPlaying(true); // Lets go of a key held while walking.
       if (this.#listening) this.#takeKeys(); // The button that was pressed is about to go, and would keep the next key.
       if (this.scene.player?.camera !== 'fixed') this.#director.settle(() => this.view.poseOf(null), TO_THE_CAR);
-    } else if (this.#things?.has(id)) {
+    } else {
       const { visitor } = physics ?? {};
       const from = visitor ? { x: visitor.x, y: (visitor.low + visitor.high) / 2, z: visitor.z } : this.view.camera.position;
-      if (this.#things.use(id, from)) this.trigger({ event: 'open', node: id });
+      if (!physics?.kick(id, from) && this.#things?.has(id)) for (const node of this.#things.use(id, from, pressed)) this.trigger({ event: 'open', node });
     }
     this.#wake();
   }
 
-  #works(id: string): boolean { return !!this.#physics?.hasCar(id) || !!this.#things?.has(id); }
+  #works(id: string): boolean { return !!this.#physics?.hasCar(id) || !!this.#things?.has(id) || !!this.#physics?.balls.some((b) => b.id === id); }
 
   /** Says on screen what the visitor could use now. */
   #offer(): void {
     if (!this.#screen || !this.#things) { this.#screen?.offer([], false); return; }
     const physics = this.#physics;
     if (physics?.driving) return this.#screen.offer([{ id: physics.driving, verb: 'Get out of' }], true);
-    const offers: Offer[] = [...this.#things.offers(), ...(physics?.carIds ?? []).map((id) => ({ id, verb: 'Drive' }))];
+    const balls = physics?.balls ?? [];
+    const offers: Offer[] = [...this.#things.offers(), ...(physics?.carIds ?? []).map((id) => ({ id, verb: 'Drive' })), ...balls.map(({ id }) => ({ id, verb: 'Kick' }))];
     const who = physics?.visitor;
     if (!who) return this.#screen.offer(offers, false);
-    const near = offers.map((o) => ({ o, d: physics.car(o.id)?.distance(who) ?? this.#things!.distance(o.id, who) }))
+    const far = (id: string) => {
+      const ball = balls.find((b) => b.id === id);
+      if (ball) return ball.y - ball.radius > who.high || ball.y + ball.radius < who.low ? Infinity : Math.max(0, Math.hypot(ball.x - who.x, ball.z - who.z) - ball.radius - who.radius);
+      return physics.car(id)?.distance(who) ?? this.#things!.distance(id, who);
+    };
+    const near = offers.map((o) => ({ o, d: far(o.id) }))
       .filter(({ d }) => d < IN_REACH).sort((a, b) => a.d - b.d)[0];
     this.#screen.offer(near ? [near.o] : [], true);
   }
@@ -235,7 +257,7 @@ class ScenePlayer implements Player {
   get live() {
     return {
       driving: this.#physics?.driving ?? null, value: (counter: string) => this.#rules.value(counter),
-      isOpen: (id: string) => !!this.#things?.isOpen(id), isOn: (id: string) => !!this.#things?.isOn(id),
+      isOpen: (id: string) => !!this.#things?.isOpen(id), isOn: (id: string) => !!this.#things?.isOn(id), doing: (id: string) => this.#actors.get(id)?.doing ?? null,
     };
   }
 
@@ -373,6 +395,7 @@ class ScenePlayer implements Player {
   }
 
   project(nodeId: string): { x: number; y: number } {
+    this.view.look();
     const p = this.view.object(nodeId).getWorldPosition(new Vector3()).project(this.view.camera);
     return { x: ((p.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - p.y) / 2) * this.canvas.clientHeight };
   }
@@ -382,6 +405,8 @@ class ScenePlayer implements Player {
     this.#abort.abort();
     this.#screen?.dispose();
     this.#physics?.dispose();
+    this.#things?.leave();
+    for (const actor of this.#actors.values()) actor.leave();
     this.canvas.style.cursor = '';
     if (!this.#options.inside) return this.view.dispose();
     for (const entry of this.view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
@@ -471,7 +496,7 @@ class ScenePlayer implements Player {
       const thing = under.find((id) => this.#works(id));
       const tapped = !node || this.#journey?.next?.event === 'tap'; // Asked first: the click may lead on by itself.
       if (node) this.trigger({ event: 'click', node });
-      if (thing) this.#use(thing);
+      if (thing) this.#use(thing, under);
       if (tapped) this.#tap();
     });
     // Touch has no hover: a finger resting on something is about to tap it.
@@ -517,22 +542,29 @@ class ScenePlayer implements Player {
 
   #advance(seconds: number): void {
     this.playback.advance(seconds);
+    for (const [id, actor] of this.#actors) actor.step(seconds, id === this.scene.player?.node ? this.#physics?.pace ?? 0 : 0);
     for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
     if (this.#stage !== 'playing') return;
     this.#rules.advance(seconds);
-    for (const node of this.#things?.step(seconds, this.#physics?.visitor ?? null, this.#physics?.inTheWay ?? []) ?? []) this.trigger({ event: 'open', node });
+    for (const node of this.#things?.step(seconds, this.#physics?.company ?? NOBODY) ?? []) this.trigger({ event: 'open', node });
   }
 
   /** One even step of everything. Answers whether to go on with the next. */
   #step = (): boolean => {
     this.#advance(this.#steps.length);
     if (this.#stage === 'playing') {
-      const { touched, fell } = this.#physics!.step(this.#screen?.controls ?? STILL);
+      const { touched, broke, fell } = this.#physics!.step(this.#screen?.controls ?? STILL);
+      for (const node of broke) this.trigger({ event: 'break', node });
       for (const node of touched) this.trigger({ event: 'touch', node });
       if (fell) this.trigger({ event: 'fall' });
+      this.#things?.follow(this.#steps.length, this.#physics!.company);
     }
     return true;
   };
+
+  /** Cloth takes even steps, or a slow computer would tear it. */
+  #sway(seconds: number): void { if (this.#things && this.#stage === 'playing') this.#swaying.run(seconds, () => { this.#things?.follow(this.#swaying.length, NOBODY); return true; }); }
+  #swaying = new Steps(1 / 60);
 
   #tick = (now: number): void => {
     this.#frame = 0;
@@ -540,7 +572,8 @@ class ScenePlayer implements Player {
     // After a hidden tab, carry on from where it was instead of leaping ahead.
     const seconds = (Math.min(gapMs ?? 0, 100) / 1000) * this.#speed;
     if (this.#physics) this.#physics.show(this.#steps.run(seconds, this.#step));
-    else this.#advance(seconds);
+    else { this.#advance(seconds); this.#sway(seconds); }
+    this.#things?.draw();
     this.#director.advance(seconds);
     this.#journey?.advance(seconds);
     this.view.aim(this.#director.pose());

@@ -59,6 +59,7 @@ group('recipes', () => {
     step('lamp', (s, spent) => addThing(s, 'lamp', [2, 0, 0], spent).scene);
     step('door', (s, spent) => addThing(s, 'door', [4, 0, 0], spent).scene);
     step('car', (s, spent) => addThing(s, 'car', [-4, 0, 0], spent).scene);
+    for (const is of ['drawer', 'fan', 'switch', 'ball', 'cloth', 'glass'] as const) step(is, (s, spent) => addThing(s, is, [0, 0, 4], spent).scene);
     step('widest', (s) => ({ ...s, nodes: s.nodes.map((n) => (n.kind?.is === 'door' ? { ...n, kind: { ...n.kind, widest: 60 } } : n)) }));
     step('camera', (s, spent) => addCamera(s, { position: [1, 1, 1], target: [0, 0, 0], fov: 40 }, spent).scene);
     step('aim', (s) => updateCamera(s, 'camera-1', { lookAt: 'box' }));
@@ -94,7 +95,7 @@ group('recipes', () => {
     step('fill', (s) => shapeOp(s, 'box', { mode: 'face', chosen: [] }, { do: 'fill' }));
     step('bevel', (s) => shapeOp(s, 'box', face('edge'), { do: 'bevel', amount: 0.02 }));
     step('round', (s) => shapeOp(s, 'floor', { mode: 'corner', chosen: ['0'] }, { do: 'move', by: [0.1, 0, 0] }));
-    const copyId = 'node-90';
+    const copyId = 'node-900';
     step('copy', () => ({ do: 'copy', id: 'ball', as: { ball: copyId } }));
     step('delete counter', () => ({ do: 'remove', list: 'counters', id: 'counter-1' }));
     step('delete camera', () => ({ do: 'remove', list: 'cameras', id: 'camera-1' }));

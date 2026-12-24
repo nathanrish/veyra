@@ -1,7 +1,8 @@
 // Doors, cars and lamps, and playing inside the studio while building.
 // Test titles name the criteria in specs/phase-9-things-that-work.md that they prove.
 import assert from 'node:assert/strict';
-import { accessible, button, colours, download, light, listed, mode, named, newProject, nodes, open, ready, run, saved, shoot, visit } from './harness.mjs';
+import { accessible, button, colours, download, light, listed, mode, named, newProject, nodes, open, ready, selection, run, saved, shoot, visit } from './harness.mjs';
+import { walker } from './walker.mjs';
 
 const live = (page, what, arg) => page.evaluate(([what, arg]) => {
   const { live } = window.veyraEditor.viewport;
@@ -17,6 +18,8 @@ const until = async (page, what, arg, test) => {
 };
 /** The buttons that add things: in the list on the left a thing has the same name. */
 const add = (page, name) => page.locator('.add').getByRole('button', { name, exact: true });
+/** The less common things, behind the More button. */
+const addMore = async (page, name) => { await add(page, 'More').click(); await add(page, name).click(); };
 const playHere = async (page) => { await button(page, 'Play here').click(); await page.waitForFunction(() => window.veyraEditor.viewport.live); };
 const stopped = (page) => page.waitForFunction(() => !window.veyraEditor.viewport.live && !window.veyraEditor.store.state.running);
 const sceneOf = (page) => page.evaluate(() => window.veyraEditor.store.state.scene);
@@ -213,6 +216,35 @@ await run({
     assert.deepEqual(after.nodes.find((n) => n.id === hero), before.nodes.find((n) => n.id === hero));
     await close();
   },
+  async 'P9-08 play can be stopped, and started again, before it has begun'() {
+    const { page, close } = await open();
+    await newProject(page);
+    await add(page, 'Box').click();
+    const id = await selection(page);
+    const plays = await page.evaluate(async (id) => {
+      const { store, viewport } = window.veyraEditor;
+      const settled = () => new Promise((done) => setTimeout(done, 400));
+      const reshape = (type) => store.change(id, 'Shape', { shape: { ...store.state.scene.nodes.find((n) => n.id === id).shape, type } });
+      for (const type of ['sphere', 'box', 'cylinder']) {
+        store.startPlay();
+        reshape(type); // What is selected is built anew while the player is still loading.
+        store.stopPlay();
+        await settled();
+        store.clock.seek(Math.random()); // Draws again, which logs an error if the handles hold something that is gone.
+        await settled();
+        if (viewport.live) return 'played after it was stopped';
+      }
+      store.startPlay(); store.stopPlay(); store.startPlay();
+      for (const end = Date.now() + 20000; !viewport.live && Date.now() < end;) await settled();
+      const first = viewport.live;
+      await settled();
+      return !first ? 'did not play' : first === viewport.live ? 'once' : 'twice';
+    }, id);
+    assert.equal(plays, 'once');
+    await page.evaluate(() => window.veyraEditor.store.stopPlay());
+    await stopped(page);
+    await close();
+  },
   async 'P9-09 a change shows at once, while the score, the player and a falling ball carry on'() {
     const { page, errors, close } = await open();
     await newProject(page);
@@ -312,6 +344,147 @@ await run({
     await playHere(page);
     await close();
   },
+  async 'P9-20 P9-22 the other ready-made things work with nothing set'() {
+    const { page, close } = await open();
+    await newProject(page);
+    await add(page, 'Floor lamp').click();
+    for (const name of ['Drawers', 'Fan', 'Switch', 'Bouncy ball', 'Curtain', 'Window']) await addMore(page, name);
+    const is = async (kind) => (await nodes(page)).find((n) => n.kind?.is === kind);
+    const lamp = await is('lamp'), chest = await is('drawer'), fan = await is('fan'), ball = await is('ball');
+    assert.deepEqual((await is('switch')).kind.works.length, 1, 'a new switch works something at once');
+    await listed(page, 'Switch').click();
+    for (const name of ['Floor lamp', 'Fan']) await page.getByRole('group', { name: 'What it works' }).getByLabel(name).check();
+    await shoot(page, 'kinds-switch');
+    await accessible(page, 'the settings of a switch');
+    await button(page, 'Play here').click();
+    await page.waitForFunction(() => window.veyraEditor.viewport.live);
+    const use = (name) => page.locator('.veyra-things').getByRole('button', { name });
+    await use('Open Chest of drawers').press('Enter');
+    await until(page, 'isOpen', chest.id, Boolean);
+    await shoot(page, 'kinds-room');
+    await use('Switch').press('Enter');
+    assert.deepEqual([await live(page, 'isOn', lamp.id), await live(page, 'isOn', fan.id)], [false, false]);
+    await use('Switch').press('Enter');
+    assert.deepEqual([await live(page, 'isOn', lamp.id), await live(page, 'isOn', fan.id)], [true, true]);
+    await use('Turn off Fan').press('Enter');
+    assert.equal(await live(page, 'isOn', fan.id), false);
+    const [x, , z] = await live(page, 'at', ball.id);
+    await use('Kick Ball').press('Enter');
+    await until(page, 'at', ball.id, (v) => Math.hypot(v[0] - x, v[2] - z) > 0.5);
+    await page.evaluate(() => window.veyraEditor.store.stopPlay());
+    await stopped(page);
+    await close();
+  },
+  async 'P9-22 glass that is hit breaks, a counter counts it, and it is whole when play begins again'() {
+    const { page, close } = await open();
+    await newProject(page);
+    await addMore(page, 'Window');
+    const glass = (await nodes(page)).find((n) => n.kind?.is === 'glass'), pane = await partOf(page, 'Window', 'Glass');
+    await page.evaluate(() => window.veyraEditor.store.addCounter());
+    await mode(page, 'Play');
+    await button(page, 'When it breaks').click();
+    // Laid flat like a table, with a stone falling onto the middle of it.
+    await page.evaluate(({ id, position: [x, , z] }) => {
+      const { store } = window.veyraEditor;
+      store.change(id, 'Lay flat', { position: [x, 1.2, z], rotation: [90, 0, 0] });
+      store.add({ name: 'Stone', shape: { type: 'sphere' }, scale: [0.5, 0.5, 0.5], position: [x, 6, z + 1], body: 'falling' });
+    }, glass);
+    const drawn = (id) => page.evaluate((id) => window.veyraEditor.viewport.live.view.object(id).visible, id);
+    for (const time of ['first', 'second']) {
+      await playHere(page);
+      assert.equal(await drawn(pane), true, `whole the ${time} time`);
+      await page.locator('.veyra-score').getByText('Points 1', { exact: true }).waitFor();
+      assert.equal(await drawn(pane), false);
+      if (time === 'first') await shoot(page, 'kinds-glass');
+      await page.keyboard.press('Escape');
+      await stopped(page);
+    }
+    await close();
+  },
+  async 'P9-22 P9-23 a solid wall does not keep the floor from becoming solid under a ball or a player'() {
+    const { page, close } = await open();
+    await newProject(page);
+    const { id } = await named(page, 'Box');
+    await page.evaluate((id) => {
+      const { store } = window.veyraEditor;
+      store.add({ name: 'Wall', shape: { type: 'box' }, position: [0, 1.5, -4], scale: [9, 3, 0.2], body: 'solid' });
+      store.setRole(id, 'player');
+    }, id);
+    assert.equal((await named(page, 'Floor')).body, 'solid');
+    await button(page, 'Undo').click();
+    assert.notEqual((await named(page, 'Floor')).body, 'solid');
+    await addMore(page, 'Bouncy ball');
+    assert.equal((await named(page, 'Floor')).body, 'solid');
+    await close();
+  },
+  async 'P9-20 P9-21 their settings undo as one step, and a published switch works its lamp'() {
+    const { page, close } = await open();
+    await newProject(page);
+    await add(page, 'Floor lamp').click();
+    await addMore(page, 'Curtain');
+    const kind = async (is) => (await nodes(page)).find((n) => n.kind?.is === is).kind;
+    const wind = page.getByLabel('Wind', { exact: true });
+    await wind.fill('0.5');
+    await wind.blur();
+    assert.equal((await kind('cloth')).wind, 0.5);
+    await button(page, 'Undo').click();
+    assert.equal((await kind('cloth')).wind, 0);
+    await button(page, 'Redo').click();
+    await addMore(page, 'Switch');
+    await saved(page);
+    await page.reload();
+    await ready(page);
+    assert.deepEqual([(await kind('cloth')).wind, (await kind('switch')).works.length], [0.5, 1]);
+    const files = await download(page);
+    assert.ok(![...files.keys()].some((f) => /^veyra\/physics-/.test(f)), 'none of these needs the physics');
+    const site = await visit(files);
+    await site.page.keyboard.press('Tab');
+    const use = (name) => site.page.locator('.veyra-things').getByRole('button', { name });
+    await use('Turn off Floor lamp').waitFor();
+    await use('Switch').press('Enter');
+    await use('Turn on Floor lamp').waitFor();
+    await shoot(site.page, 'kinds-published');
+    await site.close();
+    await close();
+  },
+  async 'P9-23 a character walks with its own clips, and one without any still moves and turns'() {
+    const { page, close } = await open();
+    await newProject(page);
+    for (const clips of [true, false]) {
+      const name = clips ? 'Walker' : 'Statue';
+      await mode(page, 'Shape');
+      await page.setInputFiles('#model-file', { name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: await walker({ clips }) });
+      await listed(page, name).waitFor();
+      const { id } = await named(page, name);
+      await page.evaluate(({ id, clips }) => {
+        const { store } = window.veyraEditor;
+        store.select(id);
+        if (!clips) store.setRole(id, 'player');
+        store.change(id, 'Move', { position: [clips ? 0 : 2, 0.2, 2] });
+      }, { id, clips });
+      await mode(page, 'Play');
+      await page.getByLabel('What it is').selectOption('character');
+      assert.equal(await page.evaluate(() => window.veyraEditor.store.state.scene.player.node), id);
+      await playHere(page);
+      await until(page, 'doing', id, (v) => v === (clips ? 'Idle' : null));
+      const [x, , z] = await live(page, 'at', id);
+      await page.keyboard.down('KeyA');
+      await until(page, 'at', id, (v) => Math.hypot(v[0] - x, v[2] - z) > 1);
+      assert.equal(await live(page, 'doing', id), clips ? 'Walking_A' : null);
+      const way = await page.evaluate((id) => {
+        const { view } = window.veyraEditor.viewport.live, o = view.object(id);
+        const e = o.matrixWorld.elements;
+        return Math.atan2(e[8], e[10]);
+      }, id);
+      assert.ok(Math.abs(way) > 0.8, `it faces the way it goes, not ${way}`);
+      if (clips) await shoot(page, 'kinds-walker');
+      await page.keyboard.up('KeyA');
+      await until(page, 'doing', id, (v) => v === (clips ? 'Idle' : null));
+      await page.keyboard.press('Escape');
+      await stopped(page);
+    }
+    await close();
+  },
   async 'P9-24 a page without kinds does not carry their code'() {
     const { page, close } = await open();
     await newProject(page);
@@ -348,6 +521,12 @@ await run({
   async 'P9-26 everything works by touch at the size of a phone'() {
     const { page, close } = await open({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await newProject(page);
+    await add(page, 'More').tap();
+    const box = await page.locator('.more-things').boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 390, 'the other things fit on the screen');
+    await shoot(page, 'kinds-phone');
+    await accessible(page, 'more things on a phone');
+    await page.keyboard.press('Escape');
     for (const name of ['Door', 'Car', 'Floor lamp']) await add(page, name).tap();
     const [door, car] = [await named(page, 'Door'), await named(page, 'Car')];
     await button(page, 'Play here').tap();
@@ -387,6 +566,7 @@ await run({
       let seed = 7;
       const next = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
       const { store, viewport } = window.veyraEditor;
+      const THINGS = ['door', 'car', 'lamp', 'drawer', 'switch', 'fan', 'ball', 'cloth', 'glass'];
       const log = [];
       const held = new Set();
       const key = (type, code) => viewport.live?.canvas.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
@@ -397,13 +577,13 @@ await run({
         const spot = () => [Math.round(next() * 16 - 8), Math.round(next() * 3), Math.round(next() * 16 - 8)];
         const roll = Math.floor(next() * 14);
         log.push(`${roll} ${any?.id}`);
-        if (roll === 0) store.addThing(['door', 'car', 'lamp'][Math.floor(next() * 3)], spot());
+        if (roll === 0) store.addThing(THINGS[Math.floor(next() * THINGS.length)], spot());
         else if (roll === 1) store.add({ name: 'B', shape: { type: ['box', 'sphere', 'cylinder'][Math.floor(next() * 3)] }, position: spot(), body: ['solid', 'falling', 'zone'][Math.floor(next() * 3)] });
         else if (roll === 2 && any && (nodes.length > 60 || next() < 0.4)) store.remove(any.id);
         else if (roll === 3 && any) store.change(any.id, 'Move', { position: spot() });
         else if (roll === 4 && any && !any.light) store.change(any.id, 'Resize', { scale: [next() * 2 + 0.1, next() * 2 + 0.1, next() * 2 + 0.1] });
         else if (roll === 5 && any?.shape) store.change(any.id, 'Colour', { shape: { ...any.shape, color: '#12ab34' } });
-        else if (roll === 6 && any && !any.light) store.setKind(any.id, ['door', 'car', 'lamp', null][Math.floor(next() * 4)]);
+        else if (roll === 6 && any && !any.light) store.setKind(any.id, [...THINGS, null][Math.floor(next() * (THINGS.length + 1))]);
         else if (roll === 7) store.undo();
         else if (roll === 8) store.redo();
         else if (roll === 9) store.setHands(next() < 0.7 ? 'play' : 'change');
