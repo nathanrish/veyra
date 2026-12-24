@@ -4,17 +4,18 @@
 //
 // Prints one line for each criterion of specs/engine.md and fails if any is not met.
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliDecompressSync } from 'node:zlib';
 import { differences } from './compare.mjs';
 import { chromium } from 'playwright-core';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [build, python = 'python3'] = process.argv.slice(2);
-if (!build || !existsSync(path.join(build, 'blender.wasm'))) throw new Error('usage: run.mjs <dist folder> [python]');
+if (!build || !existsSync(path.join(build, 'blender.js'))) throw new Error('usage: run.mjs <dist folder> [python]');
 const out = mkdtempSync(path.join(tmpdir(), 'engine-test-'));
 const desktop = (step) => execFileSync(python, [path.join(here, 'desktop.py'), step, out], { stdio: 'pipe', timeout: 120_000 });
 
@@ -24,16 +25,18 @@ const isolated = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
-const files = { '/': path.join(here, 'page.html'), '/worker.js': path.join(here, 'worker.js') };
-for (const name of ['blender.js', 'blender.wasm', 'blender.data']) files[`/${name}`] = path.join(build, name);
+const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const served = { '/': readFileSync(path.join(here, 'page.html')), '/worker.js': readFileSync(path.join(here, 'worker.js')) };
+for (const name of ['blender.js', 'blender.wasm', 'blender.data']) {
+  const file = path.join(build, name);
+  served[`/${name}`] = existsSync(file) ? readFileSync(file) : brotliDecompressSync(readFileSync(`${file}.br`));
+}
 const server = http
   .createServer((request, response) => {
-    const file = files[request.url];
-    if (!file) return response.writeHead(404).end();
-    const type = types[path.extname(file)] ?? 'application/octet-stream';
-    response.writeHead(200, { ...isolated, 'Content-Type': type, 'Content-Length': statSync(file).size });
-    createReadStream(file).pipe(response);
+    const body = served[request.url];
+    if (!body) return response.writeHead(404).end();
+    const type = request.url === '/' ? 'text/html' : (types[path.extname(request.url)] ?? 'application/octet-stream');
+    response.writeHead(200, { ...isolated, 'Content-Type': type, 'Content-Length': body.length }).end(body);
   })
   .listen(0, '127.0.0.1');
 await new Promise((ready) => server.once('listening', ready));

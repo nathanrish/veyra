@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
 # Builds Veyra's version of Blender's engine for the browser.
 #
-#   bash engine/build.sh <work folder> [browser|browser-st]
+#   bash engine/build.sh <work folder>
 #
-# browser     several threads and Cycles; the page must be cross-origin isolated
-# browser-st  one thread, works on any page, no Cycles
+# This is the version with several threads and the Cycles renderer. The page that
+# loads it must be cross-origin isolated.
 #
 # The work folder should be outside the repository and needs about 25 GB. Every
 # finished step is remembered, so running it again continues where it stopped.
-# Result: <work folder>/dist/blender-wasm-<flavour>/
+# Result: <work folder>/dist/blender-wasm-browser/
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-work="$(mkdir -p "${1:?usage: build.sh <work folder> [browser|browser-st]}" && cd "$1" && pwd)"
-flavour="${2:-browser}"
+work="$(mkdir -p "${1:?usage: build.sh <work folder>}" && cd "$1" && pwd)"
 
 # The build scripts and the Blender port they compile, both pinned.
 KIT_URL=https://github.com/knervous/blender-wasm
@@ -32,16 +31,15 @@ fi
 
 cd "$work"
 export GUI_DEPS=0
-if [ "$flavour" = browser-st ]; then export THREADS=0; stamps=.stamps-st; else stamps=.stamps; fi
 
 ./build.sh toolchain
 [ -d blender/.git ] || make blender
-if [ ! -f "$stamps/source" ]; then
+if [ ! -f .stamps/source ]; then
   python3 -m pip download -q --no-deps --only-binary :all: --python-version 3.13 \
     --platform manylinux_2_28_x86_64 -d bpy "bpy==$BPY_VERSION"
   [ -d bpy/files ] || unzip -q bpy/*.whl -d bpy/files
   python3 -I "$here/tools/fill_datafiles.py" blender bpy/files
-  mkdir -p "$stamps"; date -u +%FT%TZ > "$stamps/source"
+  mkdir -p .stamps; date -u +%FT%TZ > .stamps/source
 fi
 bash scripts/fetch_sources_from_git.sh
-./build.sh "$flavour"
+./build.sh browser

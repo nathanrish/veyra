@@ -38,10 +38,10 @@ index 26dd503..48a721f 100755
    wave shaderc shaderc
 diff --git a/scripts/build_opensubdiv.sh b/scripts/build_opensubdiv.sh
 new file mode 100644
-index 0000000..c9ec7ad
+index 0000000..e368c84
 --- /dev/null
 +++ b/scripts/build_opensubdiv.sh
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +#!/usr/bin/env bash
 +# OpenSubdiv 3.7.0 -> wasm sysroot. Without it the Subdivision Surface and
 +# Multires modifiers return their input unchanged and report no error.
@@ -56,7 +56,9 @@ index 0000000..c9ec7ad
 +flags=()
 +for f in EXAMPLES TUTORIALS REGRESSION PTEX DOC OMP CUDA OPENCL CLEW OPENGL METAL DX \
 +         TESTS GLTESTS GLEW GLFW MACOS_FRAMEWORK; do flags+=("-DNO_$f=ON"); done
-+em_cmake "$src" opensubdiv "${flags[@]}" -DNO_TBB="$no_tbb" -DTBB_LOCATION="$SYSROOT"
++# The patch shader source is only text; Blender looks for the library it is in (osdGPU).
++em_cmake "$src" opensubdiv "${flags[@]}" -DNO_TBB="$no_tbb" -DTBB_LOCATION="$SYSROOT" \
++  -DOSD_PATCH_SHADER_SOURCE_GLSL=ON
 +log "done"
 diff --git a/scripts/build_openvdb.sh b/scripts/build_openvdb.sh
 new file mode 100644
