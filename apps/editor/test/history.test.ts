@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { addNode, addThing, parseScene, updateNode } from '@veyra/core';
 import { Making, shapeOp, startWith, type Op } from '@veyra/core/recipe';
-import { detailOf, fieldsOf, isAbout, withField } from '../src/history.ts';
+import { merging } from '@veyra/core/versions';
+import { detailOf, fieldsOf, isAbout, nameOfItem, valuesOfItem, withField } from '../src/history.ts';
 
 const making = () => new Making(startWith(parseScene({ formatVersion: 1, nodes: [{ id: 'box', name: 'Box', shape: { type: 'box' } }] })));
 const last = (m: Making) => m.recipe.steps.at(-1)!;
@@ -44,5 +45,15 @@ describe('the history in words', () => {
     const about = (id: string) => m.recipe.steps.flatMap((s, i) => (isAbout(s, id) ? [i] : []));
     expect(about('ball')).toEqual([0, 1, 2]);
     expect(about('box')).toEqual([0, 2, 3]);
+  });
+
+  it('P10-14 says what each version has, where they differ', () => {
+    const base = parseScene({ formatVersion: 1, nodes: [{ id: 'box', name: 'Box', shape: { type: 'box' } }] });
+    const here = updateNode(base, 'box', { position: [2, 0, 0] }), there = updateNode(base, 'box', { visible: false, scale: [1, 3, 1] });
+    const [item] = merging(base, here, there).items;
+    expect(nameOfItem(item!, here, there)).toBe('Box');
+    expect([valuesOfItem(item!, 'here', here, there), valuesOfItem(item!, 'there', here, there)]).toEqual(['Position X 2, Scale Y 1, Visible on', 'Position X 0, Scale Y 3, Visible off']);
+    const gone = { ...base, nodes: [] };
+    expect(valuesOfItem(merging(base, gone, there).items[0]!, 'here', gone, there)).toBe('Deleted');
   });
 });

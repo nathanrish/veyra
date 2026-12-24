@@ -9,6 +9,7 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+export const MOST_COUNTERS = 10;
 /** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
 export const MOST_LAMPS = 8;
 /** Any further, and the leaf would go through its own frame. */
@@ -250,7 +251,7 @@ const sceneSchema = z.strictObject({
   timelines: z._default(z.array(timeline), []),
   /** Its presence makes the scene a game. */
   player: z.optional(player),
-  counters: z._default(z.array(counter).check(z.maxLength(10)), []),
+  counters: z._default(z.array(counter).check(z.maxLength(MOST_COUNTERS)), []),
   interactions: z._default(
     z.array(z.strictObject({ when: event, do: z.array(action).check(z.minLength(1)) })), [],
   ),

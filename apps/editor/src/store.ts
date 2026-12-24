@@ -3,7 +3,8 @@ import {
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
   updateTimeline, type Counter, type Kind, type KindName, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
-import { building, facesOf, filesIn, Making, parseRecipe, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
+import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
+import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
 import { Clock } from './clock.ts';
@@ -39,6 +40,11 @@ export interface EditorState {
   step: string | null;
   /** The step that is being given another part to work on, by its id. */
   mending: string | null;
+  /** Every version of the scene, the oldest first, and which one is open. */
+  versions: readonly { id: string; name: string; steps: number }[];
+  version: string;
+  /** Another version that stands beside this one, and what bringing it in would do. */
+  compare: { id: string; name: string; scene: Scene; picks: Readonly<Record<string, Side>>; merging: Merging } | null;
   /** Whether the left side shows the history instead of the objects. */
   history: boolean;
   /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
@@ -100,6 +106,7 @@ export class EditorStore {
     this.#making = new Making(startWith(parseScene(STARTER)));
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
+      ...versionsState(this.#making.recipe), compare: null,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -142,6 +149,7 @@ export class EditorStore {
   setMode(mode: WorkMode): void {
     if (mode === this.#state.mode) return;
     const { selection, panel, scene } = this.#state;
+    if (mode === 'animate') this.stopComparing();
     if (mode === 'animate') this.stopPlay(); // Recording needs everything to stand still.
     if (mode === 'animate') this.openTimeline(scene.timelines[0]?.id ?? null); else if (this.#state.timelineId) this.openTimeline(null);
     this.#making.seal();
@@ -154,6 +162,7 @@ export class EditorStore {
     if (this.#state.timelineId || this.#state.mode === 'animate') { this.openTimeline(null); this.#set({ mode: 'play' }); }
     this.#making.seal();
     this.lookAt(null);
+    this.stopComparing();
     this.#set({ running: 'play', through: null, shaping: null, notice: null });
   }
   /** Decides what presses and keys do while it runs. */
@@ -334,6 +343,7 @@ export class EditorStore {
   }
 
   openTimeline(id: string | null): void {
+    if (id) this.stopComparing();
     this.#making.seal();
     this.clock.pause();
     this.#set({ timelineId: id, mode: id ? 'animate' : this.#state.mode, part: null, panel: null, shaping: null, through: id && this.#state.through === CAMERA ? CAMERA : null });
@@ -438,7 +448,7 @@ export class EditorStore {
   // The history
 
   showHistory(history: boolean): void {
-    if (!history) this.lookAt(null);
+    if (!history) { this.lookAt(null); this.stopComparing(); }
     this.#set({ history, step: null });
   }
   /** Shows the scene as it was after a step, and opens the settings of that step. With null it goes back to now. */
@@ -447,6 +457,7 @@ export class EditorStore {
     const { steps, running, look } = this.#state;
     if (index === null && look === null && !this.#state.mending) return;
     if (running) this.stopPlay();
+    if (index !== null) this.stopComparing();
     this.#making.lookAt(index);
     this.#set({ step: index === null ? this.#state.step : steps[index]?.id ?? null });
     this.#stepped();
@@ -480,6 +491,62 @@ export class EditorStore {
     this.#set({ step: null });
     this.#stepped();
   }
+  // Versions
+
+  /** Begins another version at the step on screen, and opens it. The one that was open stays as it is. */
+  startVersion(): void {
+    this.#settle();
+    const { recipe, look } = this.#making, names = versionsOf(recipe).map((v) => v.name);
+    if (names.length >= MOST_VERSIONS) return this.notify(`A scene can have up to ${MOST_VERSIONS} versions.`);
+    let n = names.length + 1;
+    while (names.includes(`Version ${n}`)) n++;
+    this.#alter(`Start “Version ${n}”`, startVersion(recipe, look ?? recipe.steps.length - 1, `Version ${n}`));
+  }
+  openVersion(id: string): void { this.#settle(); this.#alter(`Open “${this.versionName(id)}”`, openVersion(this.#making.recipe, id)); }
+  deleteVersion(id: string): void { this.#settle(); this.#alter(`Delete “${this.versionName(id)}”`, deleteVersion(this.#making.recipe, id)); }
+  renameVersion(id: string, name: string): void {
+    this.#settle();
+    this.#making.alter('Rename version', renameVersion(this.#making.recipe, id, name.slice(0, 60)), `${id}.name`);
+    this.#afterHistory();
+  }
+  versionName(id: string): string { return this.#state.versions.find((v) => v.id === id)?.name || 'Unnamed'; }
+  #alter(label: string, recipe: Recipe): void {
+    if (recipe === this.#making.recipe) return;
+    this.stopPlay();
+    this.stopComparing();
+    this.#making.alter(label, recipe);
+    this.#set({ step: null });
+    this.#stepped();
+  }
+
+  /** Puts another version beside the open one. */
+  compareWith(id: string): void {
+    this.stopPlay();
+    this.lookAt(null);
+    this.openTimeline(null);
+    this.#set({ history: true, step: null, through: null, mode: this.#state.mode === 'animate' ? 'shape' : this.#state.mode, compare: this.#comparison(id, {}) });
+  }
+  stopComparing(): void { if (this.#state.compare) this.#set({ compare: null }); }
+  pick(key: string, side: Side): void {
+    const { id, picks } = this.#state.compare!;
+    this.#set({ compare: this.#comparison(id, { ...picks, [key]: side }) });
+  }
+  /** Brings the other version's changes into the open one, as one step. */
+  bringIn(): void {
+    this.#settle();
+    const { id, merging: { scene, items, problem } } = this.#state.compare!;
+    if (problem || items.some((i) => i.ask && !i.pick)) return;
+    const mark = this.#making.commit(`Bring in “${this.versionName(id)}”`.slice(0, 200), scene, null, (recipe) => broughtIn(recipe, id));
+    if (mark) return this.notify(mark.text, true);
+    this.#set({ compare: null });
+    this.#stepped();
+    this.notify(`The changes of “${this.versionName(id)}” are in “${this.versionName(this.#state.version)}” now. Undo takes them out again.`);
+  }
+  #comparison(id: string, picks: Readonly<Record<string, Side>>): EditorState['compare'] {
+    const { recipe } = this.#making, other = recipe.others?.find((v) => v.id === id);
+    return other ? { id, name: other.name || 'Unnamed', scene: resultsOf(other.steps).at(-1)!.scene, picks, merging: mergingWith(recipe, id, picks) } : null;
+  }
+
   #labelOf(id: string): string { return (this.#rebuild?.steps ?? this.#making.recipe.steps).find((s) => s.id === id)?.label ?? ''; }
 
   /** Shows the shape as a marked step found it, with the parts that may be meant chosen. The next press picks one. */
@@ -587,7 +654,7 @@ export class EditorStore {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'model';
     let path = `assets/${slug}.glb`;
     for (let i = 2; this.files.has(path); i++) path = `assets/${slug}-${i}.glb`;
-    const asset = freeId([...this.models.keys()].map((id) => ({ id })), 'asset');
+    const asset = freeId([...this.models.keys()].map((id) => ({ id })), 'asset', this.#spent);
     this.files.set(path, bytes);
     this.models.set(asset, model);
 
@@ -660,7 +727,7 @@ export class EditorStore {
     this.#revision = revision;
     this.#savedRecipe = revision ? making.recipe : null;
     this.#set({
-      projectId: id, scene: making.scene, steps: making.recipe.steps, results: making.results, look: null, step: null, mending: null, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', running: null, through: null, shaping: null, undoLabel: null, redoLabel: null,
+      projectId: id, scene: making.scene, steps: making.recipe.steps, results: making.results, look: null, step: null, mending: null, ...versionsState(making.recipe), compare: null, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', running: null, through: null, shaping: null, undoLabel: null, redoLabel: null,
       notice: saved !== undefined && !remade ? { bad: true, text: 'The history of this project does not lead to its saved scene. The scene is kept as it was, and its history starts here.' } : null,
       save: this.#storage ? 'saved' : 'off',
     });
@@ -710,15 +777,16 @@ export class EditorStore {
   }
 
   #afterHistory(): void {
-    const { scene, undoLabel, redoLabel, results, look, recipe: { steps } } = this.#making;
-    const { selection, part, panel, through, timelineId } = this.#state;
+    const { scene, undoLabel, redoLabel, results, look, recipe } = this.#making, { steps } = recipe;
+    const { selection, part, panel, through, timelineId, compare } = this.#state;
     const exists = (id: string) => scene.cameras.some((c) => c.id === id);
     const selected = selection && scene.nodes.some((n) => n.id === selection) ? selection : null;
     const open = timelineId && scene.timelines.some((t) => t.id === timelineId) ? timelineId : null;
     if (!open) this.clock.pause();
     const lost = this.#state.running && this.#state.scene.player && !scene.player;
     this.#set({
-      scene, undoLabel, redoLabel, steps, results, look,
+      scene, undoLabel, redoLabel, steps, results, look, ...versionsState(recipe),
+      compare: compare && this.#comparison(compare.id, compare.picks),
       step: steps.some((s) => s.id === this.#state.step) ? this.#state.step : null,
       shaping: selected ? this.#state.shaping : null,
       selection: selected, part: selected && open ? part : null, timelineId: open,
@@ -734,6 +802,9 @@ export class EditorStore {
     for (const listener of this.#listeners) listener();
   }
 }
+
+const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>
+  ({ version: openOf(recipe).id, versions: versionsOf(recipe).map(({ id, name, steps }) => ({ id, name, steps: steps.length })) });
 
 /** Works for a short while, lets the browser draw, and goes on. Short work is done before this returns. Answers null when it is not wanted any more. */
 function inSlices<T>(work: Generator<void, T>, wanted: () => boolean = () => true): Promise<T | null> {

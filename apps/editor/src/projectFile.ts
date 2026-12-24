@@ -1,8 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { parseScene, type Scene } from '@veyra/core';
-import { filesIn, type Recipe } from '@veyra/core/recipe';
+import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
-/** A project file is a plain zip: scene.json beside its models, and history.json with how it was made. Anyone can open it without Veyra. */
+/** A project file is a plain zip: scene.json beside its models, and history.json with how it was made and its other versions. Anyone can open it without Veyra. */
 export const PROJECT_FILE_SUFFIX = '.veyra.zip';
 const MAX_UNPACKED_BYTES = 250 * 1024 * 1024;
 
@@ -10,7 +10,7 @@ export type AssetFiles = ReadonlyMap<string, ArrayBuffer>;
 
 export function packProject(scene: Scene, files: AssetFiles, recipe?: Recipe): Uint8Array<ArrayBuffer> {
   const entries: Record<string, Uint8Array> = { 'scene.json': strToU8(JSON.stringify(scene, null, 2)) };
-  if (recipe) entries['history.json'] = strToU8(JSON.stringify(recipe));
+  if (recipe) entries['history.json'] = strToU8(JSON.stringify(packRecipe(recipe)));
   for (const { file } of [...scene.assets, ...(recipe ? filesIn(recipe) : [])]) entries[file] ??= new Uint8Array(requireFile(files, file));
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
 }
