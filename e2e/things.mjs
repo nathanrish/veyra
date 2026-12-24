@@ -401,6 +401,22 @@ await run({
     }
     await close();
   },
+  async 'P9-22 P9-23 a solid wall does not keep the floor from becoming solid under a ball or a player'() {
+    const { page, close } = await open();
+    await newProject(page);
+    const { id } = await named(page, 'Box');
+    await page.evaluate((id) => {
+      const { store } = window.veyraEditor;
+      store.add({ name: 'Wall', shape: { type: 'box' }, position: [0, 1.5, -4], scale: [9, 3, 0.2], body: 'solid' });
+      store.setRole(id, 'player');
+    }, id);
+    assert.equal((await named(page, 'Floor')).body, 'solid');
+    await button(page, 'Undo').click();
+    assert.notEqual((await named(page, 'Floor')).body, 'solid');
+    await addMore(page, 'Bouncy ball');
+    assert.equal((await named(page, 'Floor')).body, 'solid');
+    await close();
+  },
   async 'P9-20 P9-21 their settings undo as one step, and a published switch works its lamp'() {
     const { page, close } = await open();
     await newProject(page);

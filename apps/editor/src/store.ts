@@ -245,7 +245,7 @@ export class EditorStore {
   /** The first player gets the ground to stand on, or the first try of every new game would be a fall. */
   setRole(id: string, role: Role): void {
     const next = setRole(this.#state.scene, id, role);
-    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next) : { scene: next, grounds: '' };
+    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next, id) : { scene: next, grounds: '' };
     this.commit(`Change the part of ${this.nameOf(id)}`, scene);
     if (grounds) this.notify(`${grounds} became solid too, so the player has something to stand on.`);
   }
@@ -255,7 +255,7 @@ export class EditorStore {
   addThing(is: ReadyMade, at: [number, number, number]): string | null {
     if (is === 'lamp' && !this.#lampFits()) return null;
     const { scene: next, id } = addThing(this.#state.scene, is, at, this.#spent);
-    const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next) : { scene: next, grounds: '' };
+    const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next, id) : { scene: next, grounds: '' };
     // A new switch works the nearest thing that no other one does, so that it does something at once.
     const joined = is === 'switch' ? nearestToJoin(standing, id) : null;
     const scene = joined ? join(standing, id, [joined.id]) : standing;
@@ -275,7 +275,7 @@ export class EditorStore {
     if (typeof next === 'string') return this.notify(next);
     // Someone has to walk for a character to show it.
     const played = is === 'character' && !scene.player ? setRole(next, id, 'player') : next;
-    this.commit(is ? `Make ${name} ${aKind(is)}` : `Make ${name} just an object`, (is && NEEDS_GROUND.has(is)) || played !== next ? grounded(played).scene : played);
+    this.commit(is ? `Make ${name} ${aKind(is)}` : `Make ${name} just an object`, (is && NEEDS_GROUND.has(is)) || played !== next ? grounded(played, id).scene : played);
     if (played !== next) this.notify(`${name} is the player now, so visitors walk around as it.`);
   }
   changeKind(id: string, change: Partial<Kind>, mergeKey?: string): void {
@@ -835,12 +835,23 @@ function inSlices<T>(work: Generator<void, T>, wanted: () => boolean = () => tru
   });
 }
 
-/** Whether there is something solid to stand on, apart from things such as a door frame. */
-export const hasGround = (scene: Scene): boolean => scene.nodes.some((n) => n.body === 'solid' && !thingOf(scene, n.id));
+/** Whether something solid lies under a node, apart from things such as a door frame. A wall beside it does not carry it. */
+export function hasGround(scene: Scene, id: string): boolean {
+  let above = scene.nodes.find((n) => n.id === id)!;
+  for (let up; (up = above.parent && scene.nodes.find((n) => n.id === above.parent)); above = up);
+  const [x, y, z] = above.position;
+  return scene.nodes.some((n) => {
+    if (n.body !== 'solid' || thingOf(scene, n.id) || withDescendants(scene, above.id).has(n.id)) return false;
+    // Only a rough look: what is inside something else, turned or a model is given the benefit of the doubt.
+    if (n.parent || !n.shape || (!isGround(n) && n.rotation.some((r) => r))) return true;
+    const [w, h, d] = n.shape.type === 'plane' ? [n.scale[0], 0, n.scale[1]] : n.scale;
+    return Math.abs(x - n.position[0]) <= w / 2 && Math.abs(z - n.position[2]) <= d / 2 && n.position[1] - h / 2 <= y;
+  });
+}
 
-/** Makes the ground solid, unless something is already. Answers with the names of what it changed. */
-function grounded(scene: Scene): { scene: Scene; grounds: string } {
-  const grounds = hasGround(scene) ? [] : scene.nodes.filter(isGround);
+/** Makes the ground solid, unless something solid is under a node already. Answers with the names of what it changed. */
+function grounded(scene: Scene, id: string): { scene: Scene; grounds: string } {
+  const grounds = hasGround(scene, id) ? [] : scene.nodes.filter((n) => isGround(n) && n.body !== 'solid' && n.id !== id);
   return { scene: grounds.reduce((s, n) => setRole(s, n.id, 'solid'), scene), grounds: grounds.map((n) => n.name || n.id).join(' and ') };
 }
 

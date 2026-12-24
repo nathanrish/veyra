@@ -15,7 +15,7 @@ export function RolePanel({ store, state: { scene }, node }: { store: EditorStor
   const role = roleOf(scene, node.id);
   const { player } = scene;
   const done = () => store.seal();
-  const nothingSolid = role === 'player' && !hasGround(scene);
+  const nothingSolid = role === 'player' && !hasGround(scene, node.id);
   return (
     <>
       <Field label="In a game">
@@ -26,7 +26,7 @@ export function RolePanel({ store, state: { scene }, node }: { store: EditorStor
         )}
       </Field>
       <p className="quiet">{ROLES.find((r) => r.role === role)!.hint}</p>
-      {nothingSolid && <p className="error">Nothing is solid yet, so the player will fall. Select the ground and make it solid.</p>}
+      {nothingSolid && <p className="error">Nothing solid is under the player, so it will fall. Select the ground and make it solid.</p>}
       {role === 'player' && player && <>
         <Field label="Speed">
           {(id) => <NumberInput id={id} value={player.speed} min={0.1} max={20} step={0.5} onDone={done} onChange={(speed) => store.changePlayer({ speed }, 'speed')} />}
