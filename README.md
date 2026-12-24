@@ -19,7 +19,8 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 7 | The workspace: a dark studio with four modes, better light, materials, one style everywhere | Done, but for one person's verdict |
 | 8 | The first ten minutes: a start window, a guided first game, one-press movements | Done, apart from trying it with a newcomer |
 | 9 | Things that work by themselves: doors, cars and lamps, and playing inside the studio while building | First slice done, apart from trying it on a phone. [Recognising imported models and seven more kinds](specs/phase-9-things-that-work.md) are not built |
-| 10 to 14 | A history that can be changed, acting and filming, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
+| 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | First slice done. [Two versions side by side, and characters that adapt](specs/phase-10-change-the-past.md) are not built |
+| 11 to 14 | Acting and filming, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -48,7 +49,7 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 
 | Folder | What it holds | May depend on |
 | --- | --- | --- |
-| `packages/core` | Scene format, validation, edits, undo, keyframe playback. No 3D code | zod |
+| `packages/core` | Scene format, validation, edits, undo, the steps that made a scene (`@veyra/core/recipe`), keyframe playback. No 3D code | zod |
 | `packages/player` | Drawing (`view.ts`), model loading, reactions, physics, and what makes doors, cars and lamps work (`things.ts`) | core, three.js |
 | `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
 | `apps/playground` | The playground, login and admin pages | core, player, scenes, React |
@@ -77,6 +78,8 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 
 ## Known limits
 
+- A project file holds the whole history, also things that were deleted. Folding early steps into one removes them for good. A published page never holds it.
+- A step that worked on one face, edge or corner finds it again by where it came from. When an earlier change took it away, or two parts fit equally well, the step is marked instead.
 - Models must be self-contained `.glb` files under 10 MB and 500,000 triangles, and 40 MB together in a project. Draco and KTX2 compression are not supported; meshopt is.
 - An open animation records every change to placement, colour and camera. Choose another mode to edit the scene itself.
 - A shape can have up to 2,000 faces. Shapes cannot be joined together or cut out of each other yet.

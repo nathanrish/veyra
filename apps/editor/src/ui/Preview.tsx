@@ -12,7 +12,7 @@ export function Preview({ store, firstStop, onClose }: { store: EditorStore; fir
     dialog.current?.showModal();
     let player: Player | undefined;
     let closed = false;
-    const { scene } = store.state;
+    const { finished: scene } = store;
     const page = stage.current!;
     page.innerHTML = pageHtml(scene); // Everything the author typed is escaped there.
     mount(page.querySelector<HTMLElement>('.veyra-scene')!, scene, { scroller: page.parentElement!, firstStop, loadAsset: async (file) => store.files.get(file)! }).then(
@@ -24,7 +24,7 @@ export function Preview({ store, firstStop, onClose }: { store: EditorStore; fir
   return (
     <dialog ref={dialog} className="preview" onClose={onClose} aria-label="Preview">
       <style>{PAGE_CSS}</style>
-      <div className="stage" style={{ background: store.state.scene.background }}><div ref={stage} className="veyra-page" /></div>
+      <div className="stage" style={{ background: store.finished.background }}><div ref={stage} className="veyra-page" /></div>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="primary" onClick={() => dialog.current?.close()}>Back to editing</button>
     </dialog>

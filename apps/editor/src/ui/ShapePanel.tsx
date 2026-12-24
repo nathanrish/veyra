@@ -26,7 +26,7 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
   );
   return (
     <>
-      <div className="when"><h2>Shape of {store.nameOf(node.id)}</h2><button className="primary" onClick={() => store.stopShaping()}>Done</button></div>
+      <div className="when"><h2>{store.state.mending ? 'Choose another part' : `Shape of ${store.nameOf(node.id)}`}</h2><button className="primary" onClick={() => store.stopShaping()}>{store.state.mending ? 'Cancel' : 'Done'}</button></div>
       <div className="row" role="group" aria-label="Choose">
         {MODES.map((m) => <button key={m.mode} aria-pressed={mode === m.mode} onClick={() => store.setShapeMode(m.mode)}>{m.name}</button>)}
       </div>
@@ -38,7 +38,9 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
         <button disabled={!chosen.length} onClick={() => store.choosePart(null, false)}>None</button>
       </div>
       <label className="check"><input type="checkbox" checked={several} onChange={(e) => store.chooseSeveral(e.target.checked)} />Choose several (or hold Shift)</label>
+      {store.state.mending && <button className="primary" disabled={!chosen.length} onClick={() => store.mended()}>Use the chosen {chosen.length > 1 ? 'parts' : 'part'}</button>}
 
+      {!store.state.mending && <>
       <h2>Change</h2>
       <Field label="Amount">
         {(id) => <NumberInput id={id} value={amount} min={0.01} max={100} step={0.05} onDone={done} onChange={setAmount} />}
@@ -66,7 +68,7 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
         <h2>Move</h2>
         <VectorField label="Middle" value={middle.map(round) as Vec3} onDone={done} onChange={(v, which) => {
           const i = AXES.indexOf(which as 'X');
-          store.moveParts('Move part of', (c) => c.map((value, j) => (j === i ? value + v[i]! - middle[i]! : value)) as Vec3, `middle.${which}`);
+          store.moveParts('Move part of', { by: middle.map((from, j) => (j === i ? v[i]! - from : 0)) as Vec3 }, `middle.${which}`);
         }} />
         {cornersOf(mesh, shaping).size > 1 && <>
           <div className="when">
@@ -74,27 +76,16 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
             <select aria-label="Turn around" value={axis} onChange={(e) => setAxis(Number(e.target.value))}>
               {AXES.map((a, i) => <option key={a} value={i}>around {a}</option>)}
             </select>
-            <button onClick={() => store.moveParts('Turn part of', turned(middle, axis, turn))}>Turn</button>
+            <button onClick={() => store.moveParts('Turn part of', { turn: { around: AXES.map((_, i) => Number(i === axis)) as Vec3, degrees: turn } })}>Turn</button>
           </div>
           <div className="when">
             <NumberInput label="Percent" value={size} step={5} min={1} max={1000} onDone={done} onChange={setSize} />
             <span>percent</span>
-            <button onClick={() => store.moveParts('Resize part of', (c) => c.map((v, i) => middle[i]! + ((v - middle[i]!) * size) / 100) as Vec3)}>Resize</button>
+            <button onClick={() => store.moveParts('Resize part of', { size: { by: [size / 100, size / 100, size / 100] } })}>Resize</button>
           </div>
         </>}
       </>}
+      </>}
     </>
   );
-}
-
-function turned(middle: Vec3, axis: number, degrees: number): (corner: Vec3) => Vec3 {
-  const [cos, sin] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
-  const [a, b] = [(axis + 1) % 3, (axis + 2) % 3] as [number, number];
-  return (corner) => {
-    const at = [...corner] as Vec3;
-    const [x, y] = [corner[a]! - middle[a]!, corner[b]! - middle[b]!];
-    at[a] = middle[a]! + x * cos - y * sin;
-    at[b] = middle[b]! + x * sin + y * cos;
-    return at;
-  };
 }

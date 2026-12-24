@@ -1,13 +1,13 @@
 import {
-  BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh as Drawn, MeshBasicMaterial, Object3D, Points,
-  PointsMaterial, Vector3, type PerspectiveCamera,
+  BufferGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Mesh as Drawn, MeshBasicMaterial, Object3D, Points,
+  PointsMaterial, Quaternion, Vector3, type PerspectiveCamera,
 } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { edgeOf, edgesOf, endsOf, normalOf, type Mesh } from '@veyra/core';
 import { geometryOf } from '@veyra/player/geometry';
-import { middleIn, moved, partsIn, type Shaping, type Vec3 } from './shaping.ts';
+import { middleIn, moveParts, partsIn, type Movement3, type Shaping, type Vec3 } from './shaping.ts';
 
 const CHOSEN = 0xff7a00, EDGES = 0x15172b;
 /** How far from an edge or a corner a press still means it, in pixels. A finger needs more. */
@@ -24,7 +24,7 @@ export class ShapeView {
   #shaping: Shaping | null = null;
   #object: Object3D | null = null;
   #scale: Vec3 = [1, 1, 1];
-  #start = new Matrix4();
+  #start = { at: new Vector3(), turn: new Quaternion() };
 
   constructor(readonly parent: Object3D) {
     this.#holder.add(this.grip);
@@ -54,7 +54,7 @@ export class ShapeView {
     }
     this.grip.scale.set(1, 1, 1);
     this.grip.updateMatrix();
-    this.#start.copy(this.grip.matrix).invert();
+    this.#start = { at: this.grip.position.clone(), turn: this.grip.quaternion.clone() };
   }
 
   hide(): void {
@@ -63,12 +63,26 @@ export class ShapeView {
     this.#mesh = this.#object = this.#shaping = null;
   }
 
-  /** The shape as the grip has moved it so far. */
-  get dragged(): Mesh {
-    this.grip.updateMatrix();
-    const change = this.grip.matrix.clone().multiply(this.#start);
-    return moved(this.#mesh!, this.#scale, this.#shaping!, (c) => new Vector3(...c).applyMatrix4(change).toArray());
+  /** What the grip has done so far. */
+  get movement(): Movement3 {
+    const { at, turn } = this.#start, { position, quaternion, scale } = this.grip;
+    const exact = (v: number) => Math.round(v * 1e5) / 1e5 || 0;
+    const by = position.clone().sub(at).toArray().map(exact) as Vec3;
+    const turned = quaternion.clone().multiply(turn.clone().invert()).normalize();
+    if (turned.w < 0) turned.set(-turned.x, -turned.y, -turned.z, -turned.w);
+    const degrees = exact((2 * Math.acos(Math.min(turned.w, 1)) * 180) / Math.PI);
+    const size = scale.toArray().map(exact) as Vec3;
+    const slanted = Math.abs(turn.w) < 1 - 1e-9;
+    return {
+      ...(by.some(Boolean) ? { by } : {}),
+      ...(degrees ? { turn: { around: new Vector3(turned.x, turned.y, turned.z).normalize().toArray().map(exact) as Vec3, degrees } } : {}),
+      ...(size.some((v) => v !== 1) ? { size: { by: size, ...(slanted ? { along: turn.toArray().map(exact) as [number, number, number, number] } : {}) } } : {}),
+    };
   }
+  /** The size people see, which also counts the size of the things around the object. */
+  get scale(): Vec3 { return this.#scale; }
+  /** The shape as the grip has moved it so far. */
+  get dragged(): Mesh { return moveParts(this.#mesh!, this.#scale, this.#shaping!, this.movement); }
 
   /** Shows a drag while it lasts, without keeping it. */
   preview(): void {

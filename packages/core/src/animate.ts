@@ -1,6 +1,6 @@
 import { CAMERA, type Key, type Property, type Scene, type SceneNode, type Timeline, type Track } from './format.ts';
 import { sampleTrack } from './playback.ts';
-import { freeId } from './edit.ts';
+import { freeId, type Spent } from './edit.ts';
 
 /** Edits to animations and reactions. Like the other edits, each returns a new valid scene. */
 
@@ -66,8 +66,8 @@ export function nearestRotation(before: readonly number[], after: readonly numbe
   return (distance(flipped) < distance(direct) - 1e-6 ? flipped : direct) as [number, number, number];
 }
 
-export function addTimeline(scene: Scene): { scene: Scene; id: string } {
-  const id = freeId(scene.timelines, 'animation');
+export function addTimeline(scene: Scene, spent?: Spent): { scene: Scene; id: string } {
+  const id = freeId(scene.timelines, 'animation', spent);
   const names = new Set(scene.timelines.map((t) => t.name));
   let n = scene.timelines.length + 1;
   while (names.has(`Animation ${n}`)) n++;
@@ -80,14 +80,14 @@ export type Movement = 'spin' | 'bob' | 'pulse';
 const MOVEMENT_SECONDS: Record<Movement, number> = { spin: 4, bob: 2, pulse: 1.2 };
 
 /** Adds an animation of a common movement, around where the node is now, that plays when the page opens. */
-export function addMovement(scene: Scene, node: string, movement: Movement): { scene: Scene; id: string } {
+export function addMovement(scene: Scene, node: string, movement: Movement, spent?: Spent): { scene: Scene; id: string } {
   const { position: [, y], rotation: [, turn], scale } = scene.nodes.find((n) => n.id === node)!;
   const seconds = MOVEMENT_SECONDS[movement];
   const thereAndBack = (from: number, to: number): Key[] => [{ t: 0, v: from, ease: 'inOut' }, { t: seconds / 2, v: to, ease: 'inOut' }, { t: seconds, v: from, ease: 'inOut' }];
   const tracks: Track[] = movement === 'spin' ? [{ node, property: 'rotation.y', keys: [{ t: 0, v: turn, ease: 'linear' }, { t: seconds, v: turn + 360, ease: 'linear' }] }]
     : movement === 'bob' ? [{ node, property: 'position.y', keys: thereAndBack(y, y + 0.4) }]
       : (['x', 'y', 'z'] as const).map((axis, i) => ({ node, property: `scale.${axis}` as const, keys: thereAndBack(scale[i]!, scale[i]! * 1.2) }));
-  const { scene: next, id } = addTimeline(scene);
+  const { scene: next, id } = addTimeline(scene, spent);
   return {
     id,
     scene: {

@@ -17,13 +17,16 @@ function completeNode(node: { id: string } & Partial<Omit<SceneNode, 'id' | 'sha
   return { ...complete, parent: parent ?? null, ...(asset ? { asset } : {}) };
 }
 
-export function freeId(taken: Iterable<{ id: string }>, prefix: string): string {
-  const used = new Set([...taken].map((x) => x.id));
+/** Ids that are not free, although nothing has them now. A step of a recipe may still speak of what had them. */
+export type Spent = Iterable<string>;
+
+export function freeId(taken: Iterable<{ id: string }>, prefix: string, spent: Spent = []): string {
+  const used = new Set([...[...taken].map((x) => x.id), ...spent]);
   for (let i = 1; ; i++) if (!used.has(`${prefix}-${i}`)) return `${prefix}-${i}`;
 }
 
-export function addNode(scene: Scene, node: NewNode): { scene: Scene; id: string } {
-  const id = node.id ?? freeId(scene.nodes, 'node');
+export function addNode(scene: Scene, node: NewNode, spent?: Spent): { scene: Scene; id: string } {
+  const id = node.id ?? freeId(scene.nodes, 'node', spent);
   return { id, scene: { ...scene, nodes: [...scene.nodes, completeNode({ ...node, id })] } };
 }
 
@@ -114,8 +117,8 @@ export function setRole(scene: Scene, id: string, role: Role): Scene {
   };
 }
 
-export function addCounter(scene: Scene): { scene: Scene; id: string } {
-  const id = freeId(scene.counters, 'counter');
+export function addCounter(scene: Scene, spent?: Spent): { scene: Scene; id: string } {
+  const id = freeId(scene.counters, 'counter', spent);
   const names = new Set(scene.counters.map((c) => c.name));
   let name = 'Points';
   for (let n = 2; names.has(name); n++) name = `Points ${n}`;
@@ -138,8 +141,8 @@ export function removeCounter(scene: Scene, id: string): Scene {
   };
 }
 
-export function addCamera(scene: Scene, camera: Omit<Shot, 'id'>): { scene: Scene; id: string } {
-  const id = freeId(scene.cameras, 'camera');
+export function addCamera(scene: Scene, camera: Omit<Shot, 'id'>, spent?: Spent): { scene: Scene; id: string } {
+  const id = freeId(scene.cameras, 'camera', spent);
   return { id, scene: { ...scene, cameras: [...scene.cameras, { ...camera, name: camera.name ?? freeName(scene.cameras, 'Camera'), id }] } };
 }
 
@@ -185,12 +188,12 @@ function renamedParts(kind: Kind, renamed: ReadonlyMap<string, string>): Kind {
 }
 
 /** Copies a node, its contents and their reactions, one unit to the side. Animations stay with the original. */
-export function duplicateNode(scene: Scene, id: string): { scene: Scene; id: string } {
+export function duplicateNode(scene: Scene, id: string, idFor?: (original: string) => string): { scene: Scene; id: string } {
   const ids = withDescendants(scene, id);
   const renamed = new Map<string, string>();
   const copies: SceneNode[] = [];
   const originals = scene.nodes.filter((n) => ids.has(n.id));
-  for (const n of originals) renamed.set(n.id, freeId([...scene.nodes, ...[...renamed.values()].map((v) => ({ id: v }))], 'node'));
+  for (const n of originals) renamed.set(n.id, idFor?.(n.id) ?? freeId([...scene.nodes, ...[...renamed.values()].map((v) => ({ id: v }))], 'node'));
   for (const n of originals) {
     const copy = { ...n, id: renamed.get(n.id)! };
     if (n.id === id) {

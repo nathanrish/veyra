@@ -306,7 +306,7 @@ export class Viewport {
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
     const { shaping } = this.#shown;
     const object = through || this.#playing ? null
-      : shaping ? (shaping.chosen.length ? this.#shape.grip : null)
+      : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
     if (object !== (this.#handles.object ?? null)) {
@@ -381,7 +381,10 @@ export class Viewport {
     const object = this.#handles.object;
     if (this.#shown.shaping) {
       const mesh = this.#shape.dragged, before = meshOf(this.store.shaped!);
-      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) this.store.setMesh(`${LABELS[tool]} part of`, mesh);
+      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) {
+        const { scale } = this.store.shaped!, within = this.#shape.scale.map((v, i) => (scale[i] ? Number((v / scale[i]!).toPrecision(6)) : 1)) as [number, number, number];
+        this.store.moveParts(`${LABELS[tool]} part of`, { ...this.#shape.movement, ...(within.some((v) => v !== 1) ? { within } : {}) });
+      }
       return;
     }
     if (!id && object && panel && panel !== 'journey') {

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseScene, removeNode, updateNode } from '@veyra/core';
+import { Making, parseRecipe, same, startWith } from '@veyra/core/recipe';
 import { packProject, unpackProject } from '../src/projectFile.ts';
 import { ConflictError, ProjectStorage } from '../src/storage.ts';
 
@@ -17,6 +18,17 @@ describe('project files', () => {
     const opened = unpackProject(packProject(scene, files).buffer);
     expect(opened.scene).toEqual(scene);
     expect(new Uint8Array(opened.files.get('assets/robot.glb')!)).toEqual(new Uint8Array(files.get('assets/robot.glb')!));
+  });
+  it('P10-20 carry the history, with models that only an earlier step used, and survive a damaged one', () => {
+    const making = new Making(startWith(scene));
+    making.commit('Delete robot', { do: 'remove', list: 'nodes', id: 'robot' });
+    expect(making.finished.assets).toEqual([]);
+    const opened = unpackProject(packProject(making.finished, files, making.recipe).buffer);
+    const recipe = parseRecipe(opened.recipe)!;
+    expect(same(recipe, making.recipe)).toBe(true);
+    expect(opened.files.size).toBe(1);
+    const damaged = unpackProject(zip({ 'scene.json': '{"formatVersion":1,"nodes":[]}', 'history.json': '{' }));
+    expect([damaged.recipe, damaged.scene.nodes]).toEqual([null, []]);
   });
   it.each([
     ['text', strToU8('hello').slice().buffer, /not a Veyra project/],
@@ -67,5 +79,13 @@ describe('ProjectStorage', () => {
     await storage.save('pp', scene, files, 0);
     await storage.remove('p');
     expect((await storage.load('pp')).files.size).toBe(1);
+  });
+  it('P10-20 keeps the history, and the models that only an earlier step used', async () => {
+    const making = new Making(startWith(scene));
+    making.commit('Delete robot', { do: 'remove', list: 'nodes', id: 'robot' });
+    await storage.save('p', making.finished, files, 0, making.recipe);
+    const loaded = await storage.load('p');
+    expect(loaded.recipe).toEqual(making.recipe);
+    expect(loaded.files.size).toBe(1);
   });
 });
