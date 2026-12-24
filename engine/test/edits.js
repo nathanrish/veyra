@@ -3,7 +3,7 @@ import { startEngine } from '/host/engine.js';
 
 let started;
 window.ready = new Promise((done) => (started = done));
-const engine = await startEngine({ url: '/', worker: '/host/worker.js', session: '/host/engine_session.py' });
+const engine = await startEngine({ url: '/', host: '/host/' });
 await engine.edit('bpy.ops.wm.read_factory_settings(use_empty=True)');
 
 /** Every triangle as text, sorted, so that order and places don't matter. */

@@ -1,6 +1,7 @@
-// Holds one running engine. Blender starts once and then waits for calls.
+// Holds one running engine. Blender starts once and then waits for calls. start.js puts this file behind
+// the build's own script, so createBlenderModule is there already.
 //
-// in:  { id, call: 'start', url, wasm, data, session }  then any of the calls below
+// in:  { id, call: 'start', glue, wasm, data, scripts }  then any of the calls below
 // out: { id, answer } or { id, error }, and { stopped } if the engine ends by itself
 
 const recent = [];
@@ -11,18 +12,16 @@ const print = (line) => {
   if (recent.length > 40) recent.shift();
 };
 
-const start = ({ url, wasm, data, session }) =>
+const start = ({ glue, wasm, data, scripts }) =>
   new Promise((ready, fail) => {
     const stop = (reason) => {
       const message = `The engine stopped: ${reason?.stack ?? reason}\n${recent.join('\n')}`;
       fail(new Error(message));
       self.postMessage({ stopped: message });
     };
-    const glue = new URL('blender.js', url).href;
-    importScripts(glue);
     createBlenderModule({
       arguments: ['--background', '--factory-startup', '--python', '/veyra/start.py'],
-      mainScriptUrlOrBlob: glue,
+      mainScriptUrlOrBlob: new Blob([glue], { type: 'text/javascript' }),
       instantiateWasm: (imports, done) => {
         WebAssembly.instantiate(wasm, imports).then((instance) => done(instance, wasm), stop);
         return {};
@@ -39,7 +38,7 @@ const start = ({ url, wasm, data, session }) =>
           // Keeps Blender alive after the start script. Calls run between two of these.
           module.ENV.BLENDER_WASM_POLL = 'pass';
           module.FS.mkdir('/veyra');
-          module.FS.writeFile('/veyra/engine_session.py', session);
+          for (const [name, text] of Object.entries(scripts)) module.FS.writeFile(`/veyra/${name}`, text);
           module.FS.writeFile(
             '/veyra/start.py',
             'import sys\nsys.path.insert(0, "/veyra")\nimport engine_session\nprint("VEYRA READY", flush=True)\n',
@@ -69,8 +68,40 @@ const look = async (versions) => {
   return { all, shapes };
 };
 
+/** Text for a Python script. JSON writes strings in a way that Python reads the same. */
+const quoted = (value) => JSON.stringify(JSON.stringify(value));
+const ask = (name, input) => run(`import shape_work\nresult = shape_work.call("${name}", ${quoted(input)})`);
+
+/** The arrays that shape_work.py has written, each with memory of its own. */
+const arrays = (list) => {
+  const { buffer, byteOffset } = blender.FS.readFile('/veyra/out.bin');
+  const found = {};
+  let at = byteOffset;
+  for (const [name, kind, length] of list) {
+    found[name] = new (kind === 'f' ? Float32Array : Int32Array)(buffer.slice(at, at + length * 4));
+    at += length * 4;
+  }
+  return found;
+};
+
+/** What the studio uses. The calls below them are for whole scenes. */
+const shaping = {
+  /** One of the calls of shape_work.py. With `look`, the shape it leads to comes along, so a step costs one trip. */
+  shape: async ({ name, input, file, look }) => {
+    if (file) blender.FS.writeFile('/veyra/source.blend', file);
+    const answer = await ask(name, input);
+    if (look && !answer.cannot && !answer.lost && !answer.over && !answer.unknown) {
+      const { looks, arrays: list } = await ask('look', { key: look });
+      Object.assign(answer, { looks, arrays: arrays(list) });
+    }
+    if (name === 'save') answer.file = blender.FS.readFile('/veyra/source.blend').slice();
+    return answer;
+  },
+};
+
 const calls = {
   start,
+  ...shaping,
   /** Runs an edit and looks at once, so an edit costs one trip. */
   edit: async ({ source, versions }) => ({ result: await run(source), ...(await look(versions)) }),
   open: async ({ file }) => {
@@ -94,9 +125,13 @@ const calls = {
 const buffers = (answer) =>
   answer instanceof Uint8Array
     ? [answer.buffer]
-    : Object.values(answer?.shapes ?? {}).flatMap((shape) =>
-        ['places', 'positions', 'normals', 'uvs'].filter((key) => shape[key]).map((key) => shape[key].buffer),
-      );
+    : [
+        ...(answer?.file ? [answer.file.buffer] : []),
+        ...Object.values(answer?.arrays ?? {}).map((array) => array.buffer),
+        ...Object.values(answer?.shapes ?? {}).flatMap((shape) =>
+          ['places', 'positions', 'normals', 'uvs'].filter((key) => shape[key]).map((key) => shape[key].buffer),
+        ),
+      ];
 
 self.onmessage = async ({ data: { id, call, ...input } }) => {
   try {

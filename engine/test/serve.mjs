@@ -27,7 +27,7 @@ export async function serve(build) {
   }
   for (const [folder, names] of [
     [here, ['page.html', 'page.js', 'worker.js', 'edits.html', 'edits.js']],
-    [path.join(here, '../host'), ['engine.js', 'drawn-shape.js', 'engine_session.py', 'worker.js']],
+    [path.join(here, '../host'), ['engine.js', 'start.js', 'drawn-shape.js', 'engine_session.py', 'shape_work.py', 'worker.js']],
   ])
     for (const name of names) served.set(folder === here ? `/${name}` : `/host/${name}`, readFileSync(path.join(folder, name)));
   const server = http.createServer((request, response) => {
