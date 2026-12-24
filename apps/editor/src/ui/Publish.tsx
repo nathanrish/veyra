@@ -17,10 +17,11 @@ export function Publish({ store, onClose }: { store: EditorStore; onClose: () =>
   const [published, setPublished] = useState<Published | null>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
 
+  const marked = store.state.steps.filter((_, i) => store.state.results[i]?.mark);
   // The player is large, so it is fetched only when someone publishes.
   const site = useMemo(async (): Promise<SiteFiles> => {
     const player = await import('virtual:veyra-player');
-    return buildSite(store.state.scene, store.files, player.default);
+    return buildSite(store.finished, store.files, player.default);
   }, [store]);
   const [size, setSize] = useState('');
   useEffect(() => { site.then((s) => setSize(`${(sizeOf(s) / 1024 / 1024).toFixed(1)} MB`), (e) => setError(messageOf(e))); }, [site]);
@@ -41,6 +42,10 @@ export function Publish({ store, onClose }: { store: EditorStore; onClose: () =>
   return (
     <dialog ref={dialog} className="publish" onClose={onClose} aria-labelledby="publish-title">
       <h2 id="publish-title">Publish</h2>
+      {marked.length > 0 && <div className="marked" role="note">
+        <p>{marked.length === 1 ? 'One step does' : `${marked.length} steps do`} not fit any more, so the page is made without {marked.length === 1 ? 'it' : 'them'}:</p>
+        <ul>{marked.slice(0, 5).map((s) => <li key={s.id}>{s.label}</li>)}{marked.length > 5 && <li>and {marked.length - 5} more</li>}</ul>
+      </div>}
       <section>
         <h3>Download the site</h3>
         <p className="quiet">A folder for any web host{size && `, ${size} before compression`}. It is yours: it needs no account and never contacts Veyra.</p>

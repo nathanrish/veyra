@@ -13,6 +13,12 @@ This replaces the decision in phase 6 that steps can only be undone.
 - **Branches are cheap copies of the recipe, merged thing by thing.** Merging inside one shape is left out: nobody could check the result.
 - **Veyra's own shapes come first.** Skeletons and clothes need Blender's engine, and are stories of their own.
 
+- **A change is stored as the values it sets.** Moving a box sets only the axes that moved, so an earlier change to the others stays. When two steps set the same value, the later one wins. Deleting, duplicating and work on shapes are stored as what they do, because their effect depends on what is there.
+- **A face is known by the step that made it and the faces it came from.** The names stand beside the shape and never in the scene. An edge is where two such faces meet.
+- **A step that breaks something is left out whole.** After each step, the scene has to be valid.
+- **The saved scene wins.** If the steps do not lead to it, it becomes the first step of a new history, and the author is told.
+- **Ids are never given out twice in one history.** Otherwise an old step could change a new thing.
+
 ## Not in this phase
 
 Merging inside one shape, several people changing one recipe at the same moment, formulas between numbers, and recipes on published pages.
@@ -23,7 +29,7 @@ Merging inside one shape, several people changing one recipe at the same moment,
 
 ## Stories and criteria
 
-Every criterion is `later` until its slice is built.
+10A is built. P10-20 waits for a run in Firefox and Safari's engine, and P10-21 for branches. The rest of them is built and tested. Every other criterion is `later` until its slice is built.
 
 ### S10-1: See how it was made
 
@@ -31,9 +37,9 @@ As an author, I look back through the steps of a scene, so I understand how I or
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P10-01 | later | The history lists every step in words, such as "Pull out top, 0.4". It can be filtered to the selected thing. |
-| P10-02 | later | Choosing a step shows the scene as it was then, and changes nothing. A slider moves through all of them. |
-| P10-03 | later | Every way of changing a scene makes a step: shaping, colours, lights, animation, cameras, rules, kinds and import. |
+| P10-01 | auto | The history lists every step in words, such as "Pull out top, 0.4". It can be filtered to the selected thing. |
+| P10-02 | auto | Choosing a step shows the scene as it was then, and changes nothing. A slider moves through all of them. |
+| P10-03 | auto | Every way of changing a scene makes a step: shaping, colours, lights, animation, cameras, rules, kinds and import. |
 
 ### S10-2: Change an earlier step
 
@@ -41,11 +47,11 @@ As an author, I change a number from forty steps ago, so I never have to redo th
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P10-04 | later | A step's numbers can be changed, and the step can be turned off, deleted, moved, or have a new one put before it. The later steps are done again. |
-| P10-05 | later | Later steps hit the same part as before, even when an earlier change adds, removes or renumbers faces. |
-| P10-06 | later | The change can be seen while a number is dragged. With 100 steps, a rebuild takes under 300 ms on an ordinary laptop. |
-| P10-07 | later | Animations, rules, cameras and kinds that use a changed thing stay joined to it. |
-| P10-08 | later | Changing the past is itself one undo step. |
+| P10-04 | auto | A step's numbers can be changed, and the step can be turned off, deleted, moved, or have a new one put before it. The later steps are done again. |
+| P10-05 | auto | Later steps hit the same part as before, even when an earlier change adds, removes or renumbers faces. |
+| P10-06 | auto | The change can be seen while a number is dragged. With 100 steps, a rebuild takes under 300 ms on an ordinary laptop. |
+| P10-07 | auto | Animations, rules, cameras and kinds that use a changed thing stay joined to it. |
+| P10-08 | auto | Changing the past is itself one undo step. |
 
 ### S10-3: When a step no longer fits
 
@@ -53,9 +59,9 @@ As an author, I am told what a change has broken, so that nothing goes wrong beh
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P10-09 | later | A step whose target is gone or unclear is marked, with the reason and the likely parts lit up. The author can press the right one, turn the step off, or take the change back. |
-| P10-10 | later | Steps that do not depend on a marked step are still done. |
-| P10-11 | later | A scene with marked steps can be saved, played and published, after saying what is marked. |
+| P10-09 | auto | A step whose target is gone or unclear is marked, with the reason and the likely parts lit up. The author can press the right one, turn the step off, or take the change back. |
+| P10-10 | auto | Steps that do not depend on a marked step are still done. |
+| P10-11 | auto | A scene with marked steps can be saved, played and published, after saying what is marked. |
 
 ### S10-4: Two versions of the same scene
 
@@ -86,10 +92,10 @@ As an author, I keep my old projects, and new ones do not grow without end.
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P10-19 | later | A project from an earlier phase opens with its scene as the first step, and looks the same. |
+| P10-19 | auto | A project from an earlier phase opens with its scene as the first step, and looks the same. |
 | P10-20 | later | Rebuilding a recipe gives exactly the saved scene, every time and in every browser that Veyra supports. If not, the saved scene is kept and the author is told. |
 | P10-21 | later | A recipe of 1,000 steps with ten branches stays under 5 MB, without models. The author can fold old steps into one, after a warning that it cannot be undone later. |
-| P10-22 | later | A published page contains no recipe. An author who shares a project file is told that it does. |
+| P10-22 | auto | A published page contains no recipe. An author who shares a project file is told that it does. |
 
 ## Test cases
 

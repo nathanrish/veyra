@@ -55,10 +55,13 @@ const press = (seed) => async () => {
     }
     // Loading checks the whole scene, so surviving a reload means it stayed valid.
     await page.waitForFunction(() => window.veyraEditor.store.state.save === 'saved');
-    const before = await page.evaluate(() => window.veyraEditor.store.state.scene);
+    // Doing every step again has to give the same scene, or the history would be thrown away here.
+    const kept = () => page.evaluate(() => { const { store } = window.veyraEditor; return { scene: store.finished, steps: store.state.steps }; });
+    const before = await kept();
     await page.reload();
     await page.waitForFunction(() => window.veyraEditor?.viewport);
-    assert.deepEqual(await page.evaluate(() => window.veyraEditor.store.state.scene), before);
+    assert.deepEqual(await kept(), before);
+    log.push(`${before.steps.length} steps in the history`);
     await button(page, 'Undo').waitFor();
     await close();
   } catch (e) {

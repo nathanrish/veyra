@@ -1,4 +1,4 @@
-import { freeId, updateNode, withDescendants } from './edit.ts';
+import { freeId, type Spent, updateNode, withDescendants } from './edit.ts';
 import { FEWEST_WHEELS, MOST_LAMPS, parseScene, type Kind, type Scene, type SceneNode } from './format.ts';
 import { bevel, edgesOf, meshFor, middleOf, moveCorners, type Mesh } from './mesh.ts';
 
@@ -79,12 +79,12 @@ export const roomFor = (is: KindName): number => READY[is].half;
 export const countLamps = (nodes: Iterable<SceneNode>): number => [...nodes].filter((n) => n.light?.type === 'lamp').length;
 
 /** Adds a ready-made thing. The scene has to have room for its lamps. */
-export function addThing(scene: Scene, is: KindName, position: Vec3): { scene: Scene; id: string } {
+export function addThing(scene: Scene, is: KindName, position: Vec3, spent?: Spent): { scene: Scene; id: string } {
   const { name, parts } = READY[is];
   const made = parts();
   const taken: { id: string }[] = [...scene.nodes];
   const ids = new Map(made.map((part) => {
-    const id = freeId(taken, 'node');
+    const id = freeId(taken, 'node', spent);
     taken.push({ id });
     return [part.id, id];
   }));
@@ -114,7 +114,7 @@ export function thingOf(scene: Scene, id: string | null): SceneNode | null {
 }
 
 /** Makes something into a thing that works, or with null into a plain one again. Answers in words when it cannot be done. */
-export function setKind(scene: Scene, id: string, is: KindName | null): Scene | string {
+export function setKind(scene: Scene, id: string, is: KindName | null, spent?: Spent): Scene | string {
   const node = scene.nodes.find((n) => n.id === id)!;
   if ((node.kind?.is ?? null) === is) return scene;
   const { kind: _, ...plain } = node;
@@ -141,7 +141,7 @@ export function setKind(scene: Scene, id: string, is: KindName | null): Scene | 
   if (countLamps(scene.nodes) >= MOST_LAMPS) return `A scene can have up to ${MOST_LAMPS} lamps.`;
   // At the top of it, in units of its own.
   const top: Vec3 = node.shape ? middleOf(node.shape.mesh ?? meshFor(node.shape.type), (node.shape.mesh ?? meshFor(node.shape.type)).corners.keys()) : [0, 0.5, 0];
-  const [light] = parseScene({ formatVersion: 1, nodes: [{ id: freeId(scene.nodes, 'node'), name: 'Lamp light', position: top, light: { type: 'lamp', color: node.shape?.color ?? '#ffd9a0', intensity: 8 } }] }).nodes;
+  const [light] = parseScene({ formatVersion: 1, nodes: [{ id: freeId(scene.nodes, 'node', spent), name: 'Lamp light', position: top, light: { type: 'lamp', color: node.shape?.color ?? '#ffd9a0', intensity: 8 } }] }).nodes;
   return {
     ...lit, nodes: [...lit.nodes.map((n) => (n.id === id && n.shape && !n.shape.glow ? { ...n, shape: { ...n.shape, glow: 1.5 } } : n)), { ...light!, parent: id }],
   };
