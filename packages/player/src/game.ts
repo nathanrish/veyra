@@ -2,7 +2,7 @@ import type { Counter, Scene } from '@veyra/core';
 import type { Controls } from './physics.ts';
 import type { Offer } from './things.ts';
 
-/** What a game shows over the scene, and how it is controlled. */
+/** What a game shows over the scene, and how it is controlled. The page around it has styles for buttons too, so hovering is spelled out. */
 
 const CSS = `
 .veyra-game { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 16px; box-sizing: border-box; pointer-events: none; font: 400 18px/1.5 system-ui, sans-serif; color: #15172b; user-select: none; -webkit-user-select: none }
@@ -12,7 +12,7 @@ const CSS = `
 .veyra-dialog h2 { margin: 0 0 8px; font-size: 28px; line-height: 1.15; text-wrap: balance }
 .veyra-dialog p { margin: 0 0 18px; white-space: pre-line }
 .veyra-game .veyra-go { position: static; min-height: 48px; padding: 0 30px; border: 0; border-radius: 12px; background: #2447e8; color: #fff; font: 600 18px system-ui, sans-serif; cursor: pointer }
-.veyra-go:hover { background: #1b37bd }
+.veyra-game button.veyra-go:hover:not(:disabled) { background: #1b37bd }
 .veyra-go:focus-visible { outline: 3px solid #15172b; outline-offset: 3px }
 .veyra-stick, .veyra-jump { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); pointer-events: auto; touch-action: none; border: 2px solid rgb(255 255 255 / .9); border-radius: 50%; background: rgb(21 23 43 / .55) }
 .veyra-stick { left: 24px; width: 124px; height: 124px }
@@ -21,6 +21,7 @@ const CSS = `
 .veyra-jump.veyra-held { background: #15172b }
 .veyra-game .veyra-use { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); translate: -50%; min-height: 48px; max-width: min(320px, 100% - 300px); padding: 0 20px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .94); color: #15172b; font: 600 17px system-ui, sans-serif; cursor: pointer; pointer-events: auto; touch-action: manipulation }
 @media (max-width: 640px) { .veyra-game .veyra-use { bottom: 172px; max-width: calc(100% - 32px) } }
+.veyra-game button.veyra-use:hover:not(:disabled) { background: #fff }
 .veyra-use:focus-visible { outline: 3px solid #2447e8; outline-offset: 3px }
 .veyra-use kbd { margin-left: 8px; padding: 1px 8px; border-radius: 6px; background: #15172b; color: #fff; font: 600 14px system-ui, sans-serif }
 .veyra-things { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); translate: -50% }

@@ -74,7 +74,8 @@ await run({
     const hero = await asPlayer(page, [x - 2.2, 0.5, z]);
     await page.evaluate(([x, z]) => window.veyraEditor.store.add({ name: 'Wall', shape: { type: 'box' }, position: [x + 1.4, 1, z], scale: [0.2, 2, 200], body: 'solid' }), [x, z]);
     await playHere(page);
-    await page.getByRole('button', { name: 'Drive Car' }).waitFor();
+    await page.getByRole('button', { name: 'Drive Car' }).hover();
+    await accessible(page, 'pointing at what can be used'); // The studio's own buttons turn dark.
     await page.keyboard.press('KeyE');
     assert.equal(await live(page, 'driving'), car.id);
     await page.keyboard.down('KeyW');
@@ -185,14 +186,23 @@ await run({
     await page.keyboard.up('KeyD');
     await listed(page, 'Floor').click();
     await page.getByText('Keys go to the studio. Press the picture to play on.').waitFor();
-    let from; // Once it has glided to a stop.
-    await until(page, 'at', hero, (v) => { const still = from && Math.hypot(v[0] - from[0], v[2] - from[2]) < 0.0005; from = v; return still; });
+    // Once it has glided to a stop. Counted in drawn frames, because a slow machine may draw none between two looks.
+    await page.evaluate(async (id) => {
+      const { live } = window.veyraEditor.viewport;
+      const at = live.view.object(id).position;
+      for (let still = 0; still < 10;) {
+        const { x, z } = at;
+        await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+        still = x === at.x && z === at.z ? still + 1 : 0;
+      }
+    }, hero);
+    const from = await live(page, 'at', hero);
     const name = page.getByLabel('Name', { exact: true });
     await name.fill('');
     await name.pressSequentially('wasd12');
     await page.waitForTimeout(400);
     const to = await live(page, 'at', hero);
-    assert.ok(Math.hypot(to[0] - from[0], to[2] - from[2]) < 0.02, 'typing moved the player');
+    assert.ok(Math.hypot(to[0] - from[0], to[2] - from[2]) < 0.02, `typing moved the player from ${from} to ${to}`);
     assert.equal((await nodes(page)).find((n) => n.id === 'node-3').name, 'wasd12');
     await page.locator('.viewport canvas').click({ position: { x: 300, y: 200 } });
     await page.getByText('Keys go to the game.').waitFor();
