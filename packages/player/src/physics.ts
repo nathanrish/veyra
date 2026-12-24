@@ -1,6 +1,8 @@
 import RAPIER, { type Collider, type ColliderDesc, type RigidBody, type World } from '@dimforge/rapier3d-compat';
-import { Box3, Matrix4, Mesh, Object3D, Quaternion, Vector3, type BufferGeometry } from 'three';
-import type { Scene, SceneNode } from '@veyra/core';
+import { Box3, Matrix4, Quaternion, Vector3, type BufferGeometry, type Mesh, type Object3D } from 'three';
+import { sameStand, type Scene, type SceneNode } from '@veyra/core';
+import { boxOf, cornersOf, meshesOf, place, turn, UP } from './space.ts';
+import type { Car, Upright } from './things.ts';
 
 /** Loaded only for scenes that need it: Rapier is larger than the rest of the player. */
 
@@ -15,7 +17,6 @@ const CAMERA_CATCH_UP = 8;
 const LENIENCE = 6;
 /** This far below everything solid, something has left the world. */
 const FALL_DEPTH = 8;
-const UP = new Vector3(0, 1, 0);
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 /** The upward part of the direction a slope of 50 degrees faces. Anything steeper is a wall. */
 const STEEPEST = Math.cos((50 * Math.PI) / 180);
@@ -39,6 +40,15 @@ export interface Stage {
 
 interface Thing { node: SceneNode; object: Object3D; body: RigidBody; collider: Collider; matrix: Matrix4 }
 interface Falling extends Thing { before: Pose; now: Pose }
+/** How things with a kind work, for scenes that have any. */
+export type Works = typeof import('./things.ts');
+export interface PhysicsOptions {
+  /** An earlier world, to carry on in its place after the scene has changed. */
+  before?: Physics;
+  works?: Works | null;
+  /** Nothing falls until something touches it. */
+  still?: boolean;
+}
 interface Pose { position: Vector3; rotation: Quaternion }
 
 export interface Happened { touched: string[]; fell: boolean }
@@ -47,89 +57,213 @@ export const startPhysics = (): Promise<void> => RAPIER.init();
 
 export class Physics {
   #world: World;
+  #scene: Scene;
   #things: Thing[] = [];
   #falling: Falling[] = [];
   #nodeOf = new Map<number, string>();
   #hero: Hero | null = null;
+  #cars = new Map<string, Car>();
+  #driven: Car | null = null;
+  #touching = new Set<string>();
+  /** What an author is moving by hand right now. */
+  #held: string | null = null;
   #bottom: number;
 
-  /** With an earlier world, carries on in its place after the scene has changed. */
-  constructor(scene: Scene, stage: Stage, before?: Physics) {
+  constructor(scene: Scene, private stage: Stage, { before, works, still }: PhysicsOptions = {}) {
+    this.#scene = scene;
     this.#world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.#world.timestep = STEP;
-    const roles = new Set(scene.nodes.filter((n) => n.body || n.id === scene.player?.node).map((n) => n.id));
+    const nodes = new Map(scene.nodes.map((n) => [n.id, n]));
+    const within = (id: string | null, test: (id: string) => boolean): boolean => !!id && (test(id) || within(nodes.get(id)?.parent ?? null, test));
+    const cars = works ? scene.nodes.filter((n) => n.kind?.is === 'car' && works.canWork(scene, n)
+      && !within(n.parent, (id) => nodes.get(id)?.kind?.is === 'car')) : [];
+    const leaves = new Set(works ? scene.nodes.flatMap((n) => (n.kind?.is === 'door' && works.canWork(scene, n) ? [n.kind.leaf ?? n.id] : [])) : []);
+    const roles = new Set(scene.nodes.filter((n) => n.body || leaves.has(n.id) || n.id === scene.player?.node).map((n) => n.id));
     for (const n of scene.nodes) stage.object(n.id).updateWorldMatrix(true, false);
     // Something the player can touch needs an outline, even when nobody gave it a part in the game.
     const touchable = new Set(scene.interactions.flatMap(({ when }) => (when.event === 'touch' ? [when.node] : [])));
     let lowest = Infinity;
-    const insidePlayer = (id: string | null): boolean => !!id
-      && (id === scene.player?.node || insidePlayer(scene.nodes.find((n) => n.id === id)?.parent ?? null));
+    const insidePlayer = (id: string) => within(id, (x) => x === scene.player?.node);
+    const insideCar = (id: string) => within(id, (x) => cars.some((c) => c.id === x));
     for (const node of scene.nodes) {
-      const role = node.body ?? (touchable.has(node.id) ? 'zone' : null);
-      if (!role || insidePlayer(node.id)) continue;
+      const leaf = leaves.has(node.id);
+      const role = leaf ? 'solid' : node.body ?? (touchable.has(node.id) ? 'zone' : null);
+      if (!role || insidePlayer(node.id) || insideCar(node.id)) continue;
       const object = stage.object(node.id);
-      const meshes = meshesOf(object, roles);
+      // A handle would make a leaf as thick as it sticks out.
+      const meshes = leaf && node.shape ? [object as Mesh] : meshesOf(object, roles);
       const position = new Vector3(), rotation = new Quaternion(), scale = new Vector3();
       object.matrixWorld.decompose(position, rotation, scale);
-      const outline = outlineOf(node, role, object, meshes, scale);
+      const outline = outlineOf(leaf ? { ...node, shape: undefined } : node, leaf ? 'falling' : role, object, meshes, scale);
       if (!outline) continue;
-      lowest = Math.min(lowest, worldBox(meshes).min.y);
+      lowest = Math.min(lowest, boxOf(meshes).min.y);
       const desc = role === 'falling' ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.8).setLinearDamping(0.05) : RAPIER.RigidBodyDesc.fixed();
       const body = this.#world.createRigidBody(desc.setTranslation(position.x, position.y, position.z).setRotation(rotation));
       const collider = this.#world.createCollider(outline.setSensor(role === 'zone').setFriction(0.7), body);
       this.#nodeOf.set(collider.handle, node.id);
       const thing = { node, object, body, collider, matrix: object.matrixWorld.clone() };
       if (role === 'falling') {
-        this.#falling.push({ ...thing, before: { position, rotation }, now: { position: position.clone(), rotation: rotation.clone() } });
+        const falling = { ...thing, before: { position, rotation }, now: { position: position.clone(), rotation: rotation.clone() } };
+        const old = (before ? before.#falling : []).find((f) => f.node === node);
+        if (old) carryOn(falling, old); else if (still) body.sleep();
+        this.#falling.push(falling);
       } else this.#things.push(thing);
     }
-    if (scene.player) {
-      this.#hero = new Hero(this.#world, scene.player, stage, roles, before ? before.#hero : null);
-      lowest = Math.min(lowest, this.#hero.feet);
+    for (const node of cars) {
+      if (node.kind?.is !== 'car') continue;
+      const car = new works!.Car(RAPIER, this.#world, STEP, GRAVITY, node, node.kind, scene, stage, before ? before.#cars.get(node.id) : undefined);
+      this.#cars.set(node.id, car);
+      if (!before) lowest = Math.min(lowest, car.lowestPoint);
     }
-    this.#bottom = lowest - FALL_DEPTH;
+    if (scene.player) {
+      const player = nodes.get(scene.player.node)!;
+      const old = before ? before.#scene.nodes.find((n) => n.id === player.id) : undefined;
+      const moved = !!old && !sameStand(old, player);
+      this.#hero = new Hero(this.#world, scene.player, stage, roles, before ? before.#hero : null, moved);
+      lowest = Math.min(lowest, this.#hero.start.y);
+    }
+    if (before) {
+      this.#touching = before.#touching;
+      this.#held = before.#held;
+      this.#driven = (before.#driven && this.#cars.get(before.#driven.id)) ?? null;
+      // Whoever sat in a car that is gone stands where it was.
+      if (this.#driven) this.#hero?.hide(); else if (before.#driven && this.#hero) this.#hero.stepOut([before.#driven.position.add(new Vector3(0, 0.1, 0)), before.#driven.position.add(new Vector3(0, 1, 0))], null);
+    }
+    this.#bottom = (Number.isFinite(lowest) ? lowest : 0) - FALL_DEPTH;
     this.#syncVisible();
   }
 
   /** Whether anything still moves by itself, so drawing can stop when nothing does. */
   get active(): boolean {
-    return this.#hero !== null || this.#falling.some(({ body }) => body.isEnabled() && !body.isSleeping())
-      || [...this.#things, ...this.#falling].some((thing) => this.#changed(thing));
+    return this.#hero !== null || this.#driven !== null || this.#falling.some(({ body }) => body.isEnabled() && !body.isSleeping())
+      || [...this.#cars.values()].some((c) => c.active) || [...this.#things, ...this.#falling].some((thing) => this.#changed(thing));
   }
 
   /** Whether something was hidden or shown since the last step. What fell out of the world stays out. */
   #changed({ object, body, collider }: Thing): boolean { return body.isEnabled() && collider.isEnabled() !== isSeen(object); }
 
   step(controls: Controls): Happened {
+    this.#hold();
     this.#syncVisible();
     this.#syncMoved();
     for (const f of this.#falling) {
       f.before.position.copy(f.now.position);
       f.before.rotation.copy(f.now.rotation);
     }
-    this.#hero?.move(controls);
+    for (const car of this.#cars.values()) car.drive(car === this.#driven ? controls : null);
+    if (!this.#driven) this.#hero?.move(controls);
     this.#world.step();
     for (const { body, now } of this.#falling) {
       now.position.copy(body.translation());
       now.rotation.copy(body.rotation());
       if (now.position.y < this.#bottom) body.setEnabled(false);
     }
-    if (!this.#hero) return { touched: [], fell: false };
-    const fell = this.#hero.position.y < this.#bottom;
-    if (fell) this.#hero.goBack();
-    return { touched: this.#hero.arrivedAt(this.#nodeOf), fell };
+    let fell = false;
+    for (const car of this.#cars.values()) {
+      car.arrive();
+      if (car.position.y > this.#bottom) continue;
+      car.goBack();
+      fell ||= car === this.#driven;
+    }
+    if (this.#driven) this.#hero?.sitIn(this.#driven.position);
+    else if (this.#hero && this.#hero.position.y < this.#bottom) { this.#hero.goBack(); fell = true; }
+    return { touched: this.#arrived(), fell };
+  }
+
+  /** What the player, or the car it drives, has started touching. Leaving takes a wider gap than arriving, or a wobble would count twice. */
+  #arrived(): string[] {
+    const who = this.#driven ?? this.#hero;
+    if (!who) return [];
+    const near = (margin: number) => {
+      const found = new Set<string>();
+      const { shape, position, rotation } = who.outline(margin);
+      this.#world.intersectionsWithShape(position, rotation, shape, (c) => {
+        const id = this.#nodeOf.get(c.handle);
+        if (id && c.isEnabled()) found.add(id);
+        return true;
+      }, undefined, undefined, undefined, who.body);
+      return found;
+    };
+    const arrived = [...near(0.04)].filter((id) => !this.#touching.has(id));
+    const still = near(0.15);
+    this.#touching = new Set([...this.#touching].filter((id) => still.has(id)).concat(arrived));
+    return arrived;
   }
 
   /** Moves the picture to a moment between the last two steps, from 0 to 1. */
   show(share: number): void {
     const position = new Vector3(), rotation = new Quaternion();
-    for (const { object, before, now } of this.#falling) {
+    for (const { node, object, before, now } of this.#falling) {
+      if (node.id === this.#held) continue;
       place(object, position.lerpVectors(before.position, now.position, share), rotation.slerpQuaternions(before.rotation, now.rotation, share));
     }
-    this.#hero?.show(share);
+    for (const car of this.#cars.values()) if (car.id !== this.#held) car.show(share);
+    if (!this.#driven) { if (this.#scene.player?.node !== this.#held) this.#hero?.show(share); return; }
+    if (this.#scene.player?.camera === 'fixed') return;
+    const { position: from, target } = this.#driven.view(share);
+    this.stage.own.position.copy(from);
+    this.stage.own.target.copy(target);
+    this.stage.moveShadows(...(target.round().toArray() as [number, number, number]));
   }
 
   dispose(): void { this.#world.free(); }
+
+  // Driving
+
+  get driving(): string | null { return this.#driven?.id ?? null; }
+  hasCar(id: string): boolean { return this.#cars.has(id); }
+  get carIds(): string[] { return [...this.#cars.keys()]; }
+  car(id: string): Car | undefined { return this.#cars.get(id); }
+
+  getIn(id: string): void {
+    this.getOut();
+    this.#driven = this.#cars.get(id)!;
+    this.#driven.right();
+    this.#driven.release();
+    this.#hero?.hide();
+  }
+
+  getOut(): void {
+    const car = this.#driven;
+    if (!car) return;
+    this.#driven = null;
+    this.#hero?.stepOut(car.exits(this.#hero.radius, this.#hero.height), car);
+  }
+
+  /** Whoever doors open for: the player, or a car with someone in it. */
+  get visitor(): Upright | null {
+    if (this.#driven) {
+      const posts = this.#driven.posts();
+      const [back, middle, front] = posts as [Upright, Upright, Upright];
+      return { ...middle, radius: middle.radius + Math.hypot(front.x - back.x, front.z - back.z) / 2 };
+    }
+    return this.#hero?.upright ?? null;
+  }
+  /** Everyone a door must not push. */
+  get inTheWay(): Upright[] {
+    return [...(this.#hero && !this.#driven ? [this.#hero.upright] : []), ...[...this.#cars.values()].flatMap((c) => c.posts())];
+  }
+
+  // Building while it runs
+
+  /** Lets an author move something by hand, until null lets go of it. */
+  hold(id: string | null): void { this.#held = id; }
+
+  #hold(): void {
+    if (!this.#held) return;
+    this.#cars.get(this.#held)?.hold();
+    if (this.#held === this.#scene.player?.node && !this.#driven) this.#hero?.hold();
+    const falling = this.#falling.find((f) => f.node.id === this.#held);
+    if (!falling) return;
+    const { object, body, now } = falling;
+    object.updateWorldMatrix(true, false);
+    object.getWorldPosition(now.position);
+    object.getWorldQuaternion(now.rotation);
+    body.setTranslation(now.position, true);
+    body.setRotation(now.rotation, true);
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
 
   /** Hidden things cannot be bumped into or touched. */
   #syncVisible(): void {
@@ -159,12 +293,23 @@ export class Physics {
   }
 }
 
+/** Something that was falling goes on as it was. What it rests on may have changed, so it wakes up. */
+function carryOn(now: Falling, old: Falling): void {
+  now.before = old.before;
+  now.now = old.now;
+  now.body.setTranslation(old.body.translation(), true);
+  now.body.setRotation(old.body.rotation(), true);
+  now.body.setLinvel(old.body.linvel(), true);
+  now.body.setAngvel(old.body.angvel(), true);
+  if (!old.body.isEnabled()) now.body.setEnabled(false);
+}
+
 /** The player: a capsule around the object, moved by the controls rather than by forces. */
 class Hero {
   position: Vector3;
   #before: Vector3;
   #start: Vector3;
-  #body: RigidBody;
+  readonly body: RigidBody;
   #capsule: InstanceType<typeof RAPIER.Capsule>;
   #radius: number;
   #half: number;
@@ -184,16 +329,15 @@ class Hero {
   #sinceGround = LENIENCE;
   #sinceJump = LENIENCE;
   #held = false;
-  #touching = new Set<string>();
 
   #cameraAt: Vector3;
   #cameraBefore: Vector3;
   #cameraRest: Vector3;
   #targetRest: Vector3;
 
-  constructor(private world: World, private player: NonNullable<Scene['player']>, private stage: Stage, roles: ReadonlySet<string>, before: Hero | null = null) {
+  constructor(private world: World, private player: NonNullable<Scene['player']>, private stage: Stage, roles: ReadonlySet<string>, before: Hero | null = null, moved = false) {
     this.#object = stage.object(player.node);
-    const box = worldBox(meshesOf(this.#object, roles));
+    const box = boxOf(meshesOf(this.#object, roles));
     const origin = this.#object.getWorldPosition(new Vector3());
     if (box.isEmpty()) box.setFromCenterAndSize(origin, new Vector3(0.6, 1, 0.6)); // An empty group still gets a body.
     const size = box.getSize(new Vector3());
@@ -223,8 +367,8 @@ class Hero {
       this.#before.copy(this.position);
     }
 
-    this.#body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...this.position.toArray()));
-    world.createCollider(RAPIER.ColliderDesc.capsule(this.#half, this.#radius), this.#body);
+    this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...this.position.toArray()));
+    world.createCollider(RAPIER.ColliderDesc.capsule(this.#half, this.#radius), this.body);
     this.#capsule = new RAPIER.Capsule(this.#half, this.#radius);
 
     this.#cameraAt = this.#start.clone();
@@ -232,15 +376,62 @@ class Hero {
     this.#cameraRest = stage.own.position.clone();
     this.#targetRest = stage.own.target.clone();
     if (!before) return;
-    this.#start = before.#start;
+    // Moved by its author, it starts from there from now on.
+    this.#start = moved ? this.position.clone() : before.#start;
     this.#cameraRest = before.#cameraRest;
     this.#targetRest = before.#targetRest;
     this.#cameraAt = before.#cameraAt;
     this.#cameraBefore = before.#cameraBefore;
-    this.#touching = before.#touching;
+    this.#run = before.#run;
+    this.#rise = moved ? 0 : before.#rise;
+    this.#grounded = before.#grounded;
+    this.#sinceGround = before.#sinceGround;
   }
 
-  get feet(): number { return this.position.y - this.#half - this.#radius; }
+  get radius(): number { return this.#radius; }
+  get height(): number { return 2 * (this.#half + this.#radius); }
+  get start(): Vector3 { return this.#start.clone().setY(this.#start.y - this.height / 2); }
+  get upright(): Upright {
+    const { x, y, z } = this.position;
+    return { x, z, radius: this.#radius, low: y - this.height / 2, high: y + this.height / 2 };
+  }
+
+  /** Out of sight, in a car. */
+  hide(): void { this.#object.visible = false; this.body.setEnabled(false); }
+  /** Goes along with the car it sits in. */
+  sitIn(at: Vector3): void {
+    this.position.copy(at);
+    this.#before.copy(at);
+    this.#cameraAt.copy(at);
+    this.#cameraBefore.copy(at);
+  }
+  /** Stands at the first of some places that is free and not behind a wall. */
+  stepOut(places: Vector3[], car: Car | null): void {
+    const free = places.find((at) => {
+      if (!this.#fits(at)) return false;
+      if (!car) return true;
+      const from = car.position.setY(at.y), way = at.clone().sub(from);
+      const wall = this.world.castRay(new RAPIER.Ray(from, way), 1, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, car.body, (c) => c.parent()?.handle !== this.body.handle);
+      return !wall;
+    }) ?? places.at(-1)!;
+    this.position.copy(free);
+    this.#before.copy(free);
+    this.#object.visible = true;
+    this.body.setEnabled(true);
+    this.body.setTranslation(free, true);
+    this.#run.set(0, 0, 0);
+    this.#rise = 0;
+    this.show(1);
+  }
+  /** Stands wherever its author holds it. */
+  hold(): void {
+    this.#object.updateWorldMatrix(true, false);
+    const by = new Quaternion().setFromAxisAngle(UP, this.#heading - this.#facing);
+    this.position.copy(this.#object.getWorldPosition(new Vector3())).sub(this.#toOrigin.clone().applyQuaternion(by));
+    this.#before.copy(this.position);
+    this.#run.set(0, 0, 0);
+    this.#rise = 0;
+  }
 
   move({ right, ahead, jump }: Controls): void {
     this.#before.copy(this.position);
@@ -271,7 +462,7 @@ class Hero {
     this.#grounded = !rising && (ground || (this.#grounded && this.#reach(-this.#stepHeight)));
     if (this.#grounded) { this.#rise = 0; this.#sinceGround = 0; } else this.#sinceGround++;
     if (ceiling) this.#rise = Math.min(this.#rise, 0);
-    this.#body.setNextKinematicTranslation(this.position);
+    this.body.setNextKinematicTranslation(this.position);
     this.#cameraAt.lerp(this.position, 1 - Math.exp(-CAMERA_CATCH_UP * STEP));
   }
 
@@ -334,7 +525,7 @@ class Hero {
         found.push({ normal: new Vector3().copy(contact.normal1), depth: -contact.distance, body: c.parent() });
       }
       return true;
-    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, this.#body);
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, this.body);
     return found;
   }
 
@@ -348,26 +539,13 @@ class Hero {
   goBack(): void {
     this.position.copy(this.#start);
     this.#before.copy(this.#start);
-    this.#body.setTranslation(this.#start, true);
+    this.body.setTranslation(this.#start, true);
     this.#run.set(0, 0, 0);
     this.#rise = 0;
   }
 
-  /** What the player has started touching. Leaving takes a wider gap than arriving, or a wobble would count twice. */
-  arrivedAt(nodeOf: ReadonlyMap<number, string>): string[] {
-    const near = (margin: number) => {
-      const found = new Set<string>();
-      this.world.intersectionsWithShape(
-        this.position, UPRIGHT, new RAPIER.Capsule(this.#half, this.#radius * (1 + margin)),
-        (c) => { const id = nodeOf.get(c.handle); if (id && c.isEnabled()) found.add(id); return true; },
-        undefined, undefined, undefined, this.#body,
-      );
-      return found;
-    };
-    const arrived = [...near(0.08)].filter((id) => !this.#touching.has(id));
-    const still = near(0.3);
-    this.#touching = new Set([...this.#touching].filter((id) => still.has(id)).concat(arrived));
-    return arrived;
+  outline(margin: number): { shape: InstanceType<typeof RAPIER.Capsule>; position: Vector3; rotation: typeof UPRIGHT } {
+    return { shape: new RAPIER.Capsule(this.#half, this.#radius * (1 + margin * 2)), position: this.position, rotation: UPRIGHT };
   }
 
   show(share: number): void {
@@ -383,47 +561,9 @@ class Hero {
   }
 }
 
-/** The shorter way round from one heading to another. */
-const turn = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
-
 function isSeen(object: Object3D): boolean {
   for (let o: Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
   return true;
-}
-
-/** Puts an object at a place in the world, whatever it is inside. */
-function place(object: Object3D, position: Vector3, rotation: Quaternion): void {
-  const parent = object.parent!;
-  parent.updateWorldMatrix(true, false);
-  object.position.copy(parent.worldToLocal(position.clone()));
-  object.quaternion.copy(parent.getWorldQuaternion(new Quaternion()).invert().multiply(rotation));
-}
-
-/** Everything drawn as part of an object, leaving out contents with a part of their own. */
-function meshesOf(root: Object3D, roles: ReadonlySet<string>): Mesh[] {
-  const found: Mesh[] = [];
-  const visit = (o: Object3D) => {
-    if (o instanceof Mesh) found.push(o);
-    for (const child of o.children) if (!roles.has(child.userData.veyraId as string)) visit(child);
-  };
-  root.updateWorldMatrix(true, true);
-  visit(root);
-  return found;
-}
-
-/** A mesh's corners in the world, as it is posed now. */
-function cornersOf(mesh: Mesh): Float32Array {
-  const count = (mesh.geometry as BufferGeometry).getAttribute('position').count;
-  const corners = new Float32Array(count * 3);
-  const corner = new Vector3();
-  for (let i = 0; i < count; i++) mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld).toArray(corners, i * 3);
-  return corners;
-}
-
-function worldBox(meshes: Mesh[]): Box3 {
-  const box = new Box3();
-  for (const mesh of meshes) box.union(new Box3().setFromArray(cornersOf(mesh)));
-  return box;
 }
 
 const PLANE_THICKNESS = 0.1;

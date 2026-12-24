@@ -1,7 +1,7 @@
 import {
-  addCamera, addCounter, addMovement, addNode, addTimeline, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, paintFaces, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
+  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, countLamps, nameOfKind, setKind, thingOf, CAMERA, duplicateNode, flatten, freeId, History, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, paintFaces, parseScene, removeCamera, removeCounter, removeNode, removeTimeline,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Movement, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Kind, type KindName, type Movement, type NewNode, type Property, type Role, type Scene, ShapeError, type Mesh, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
@@ -34,6 +34,8 @@ export interface EditorState {
   tool: Tool;
   /** Which step of the work is being done. It decides which tools are on screen, and never changes the scene. */
   mode: WorkMode;
+  /** While the scene plays inside the 3D view: whether presses and keys play it, or change it as it goes on. */
+  running: 'play' | 'change' | null;
   save: SaveState;
   undoLabel: string | null;
   redoLabel: string | null;
@@ -77,7 +79,7 @@ export class EditorStore {
     this.#history = new History(parseScene(STARTER));
     this.#state = {
       projectId: '', scene: this.#history.scene, selection: null, part: null, timelineId: null,
-      panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape',
+      panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
   }
@@ -113,15 +115,30 @@ export class EditorStore {
   }
   setTool(tool: Tool): void { this.#set({ tool }); }
   selectPart(part: string | null): void { this.#history.seal(); this.#set({ part }); }
-  lookThrough(through: string | null): void { this.#set({ through }); }
+  lookThrough(through: string | null): void { this.#set({ through, running: through ? null : this.#state.running }); }
 
   /** Entering Animate opens an animation. Leaving it closes the animation, so nothing is recorded by accident. */
   setMode(mode: WorkMode): void {
     if (mode === this.#state.mode) return;
     const { selection, panel, scene } = this.#state;
+    if (mode === 'animate') this.stopPlay(); // Recording needs everything to stand still.
     if (mode === 'animate') this.openTimeline(scene.timelines[0]?.id ?? null); else if (this.#state.timelineId) this.openTimeline(null);
     this.#history.seal();
     this.#set({ mode, selection, panel, shaping: null });
+  }
+
+  // Playing inside the studio
+
+  startPlay(): void {
+    if (this.#state.timelineId || this.#state.mode === 'animate') { this.openTimeline(null); this.#set({ mode: 'play' }); }
+    this.#history.seal();
+    this.#set({ running: 'play', through: null, shaping: null, notice: null });
+  }
+  /** Decides what presses and keys do while it runs. */
+  setHands(running: 'play' | 'change'): void { if (this.#state.running) this.#set({ running, shaping: running === 'play' ? null : this.#state.shaping }); }
+  stopPlay(why?: string): void {
+    if (!this.#state.running) return;
+    this.#set({ running: null, ...(why ? { notice: { text: why, bad: false } } : {}) });
   }
 
   // Editing a shape
@@ -130,7 +147,7 @@ export class EditorStore {
     const node = this.#state.shaping && this.#state.scene.nodes.find((n) => n.id === this.#state.selection);
     return node?.shape ? node : null;
   }
-  startShaping(): void { this.#history.seal(); this.#set({ shaping: { mode: 'face', chosen: [], several: false } }); }
+  startShaping(): void { this.#history.seal(); this.#set({ running: this.#state.running && 'change', shaping: { mode: 'face', chosen: [], several: false } }); }
   stopShaping(): void { this.#history.seal(); this.#set({ shaping: null }); }
   setShapeMode(mode: Mode): void {
     const { shaping } = this.#state;
@@ -193,11 +210,36 @@ export class EditorStore {
 
   /** The first player gets the ground to stand on, or the first try of every new game would be a fall. */
   setRole(id: string, role: Role): void {
-    let scene = setRole(this.#state.scene, id, role);
-    const grounds = role === 'player' && !this.#state.scene.player && !scene.nodes.some((n) => n.body === 'solid') ? scene.nodes.filter(isGround) : [];
-    for (const ground of grounds) scene = setRole(scene, ground.id, 'solid');
+    const next = setRole(this.#state.scene, id, role);
+    const { scene, grounds } = role === 'player' && !this.#state.scene.player ? grounded(next) : { scene: next, grounds: '' };
     this.commit(`Change the part of ${this.nameOf(id)}`, scene);
-    if (grounds.length) this.notify(`${grounds.map((n) => n.name || n.id).join(' and ')} became solid too, so the player has something to stand on.`);
+    if (grounds) this.notify(`${grounds} became solid too, so the player has something to stand on.`);
+  }
+
+  // Things that work
+
+  addThing(is: KindName, at: [number, number, number]): string | null {
+    if (is === 'lamp' && !this.#lampFits()) return null;
+    const { scene: next, id } = addThing(this.#state.scene, is, at);
+    const { scene, grounds } = is === 'car' ? grounded(next) : { scene: next, grounds: '' };
+    this.commit(`Add ${nameOfKind(is).toLowerCase()}`, scene);
+    this.select(id);
+    if (grounds) this.notify(`${grounds} became solid too, so the car has something to stand on.`);
+    return id;
+  }
+  setKind(id: string, is: KindName | null): void {
+    const { scene } = this.#state;
+    const name = this.nameOf(id);
+    if ((is === 'door' || is === 'car') && scene.player && withDescendants(scene, id).has(scene.player.node)) {
+      return this.notify(`${name} is the player, or has the player inside it, so it cannot be a ${is}.`);
+    }
+    const next = setKind(scene, id, is);
+    if (typeof next === 'string') return this.notify(next);
+    this.commit(is ? `Make ${name} a ${is}` : `Make ${name} just an object`, is === 'car' ? grounded(next).scene : next);
+  }
+  changeKind(id: string, change: Partial<Kind>, mergeKey?: string): void {
+    const { kind } = this.#state.scene.nodes.find((n) => n.id === id)!;
+    this.change(id, `Change ${this.nameOf(id)}`, { kind: { ...kind!, ...change } as Kind }, mergeKey);
   }
   changePlayer(change: Partial<NonNullable<Scene['player']>>, mergeKey?: string): void {
     const { scene } = this.#state;
@@ -359,8 +401,8 @@ export class EditorStore {
   }
 
   /** Whether one more lamp fits. Says so if not. */
-  #lampFits(): boolean {
-    const fits = this.#state.scene.nodes.filter((n) => n.light?.type === 'lamp').length < MOST_LAMPS;
+  #lampFits(more = 1): boolean {
+    const fits = countLamps(this.#state.scene.nodes) + more <= MOST_LAMPS;
     if (!fits) this.notify(`A scene can have up to ${MOST_LAMPS} lamps.`);
     return fits;
   }
@@ -376,7 +418,9 @@ export class EditorStore {
   }
   remove(id: string): void { this.commit(`Delete ${this.nameOf(id)}`, removeNode(this.#state.scene, id)); }
   duplicate(id: string): void {
-    if (this.#state.scene.nodes.find((n) => n.id === id)?.light?.type === 'lamp' && !this.#lampFits()) return;
+    const copied = withDescendants(this.#state.scene, id);
+    const lamps = countLamps(this.#state.scene.nodes.filter((n) => copied.has(n.id)));
+    if (lamps && !this.#lampFits(lamps)) return;
     const { scene, id: copy } = duplicateNode(this.#state.scene, id);
     this.commit(`Duplicate ${this.nameOf(id)}`, scene);
     this.select(copy);
@@ -471,7 +515,7 @@ export class EditorStore {
     this.#revision = revision;
     this.#savedScene = revision ? scene : null;
     this.#set({
-      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', through: null, shaping: null, undoLabel: null, redoLabel: null, notice: null,
+      projectId: id, scene, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', running: null, through: null, shaping: null, undoLabel: null, redoLabel: null, notice: null,
       save: this.#storage ? 'saved' : 'off',
     });
     if (!revision) this.#scheduleSave();
@@ -525,12 +569,14 @@ export class EditorStore {
     const selected = selection && scene.nodes.some((n) => n.id === selection) ? selection : null;
     const open = timelineId && scene.timelines.some((t) => t.id === timelineId) ? timelineId : null;
     if (!open) this.clock.pause();
+    const lost = this.#state.running && this.#state.scene.player && !scene.player;
     this.#set({
       scene, undoLabel, redoLabel,
       shaping: selected ? this.#state.shaping : null,
       selection: selected, part: selected && open ? part : null, timelineId: open,
       panel: panel && panel !== 'journey' && !exists(panel.camera) ? null : panel,
       through: through && (through === CAMERA ? open : exists(through)) ? through : null,
+      ...(lost ? { running: null, notice: { text: 'There is no player any more, so play stopped.', bad: false } } : {}),
     });
     this.#scheduleSave();
   }
@@ -539,6 +585,15 @@ export class EditorStore {
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
   }
+}
+
+/** Whether there is something solid to stand on, apart from things such as a door frame. */
+export const hasGround = (scene: Scene): boolean => scene.nodes.some((n) => n.body === 'solid' && !thingOf(scene, n.id));
+
+/** Makes the ground solid, unless something is already. Answers with the names of what it changed. */
+function grounded(scene: Scene): { scene: Scene; grounds: string } {
+  const grounds = hasGround(scene) ? [] : scene.nodes.filter(isGround);
+  return { scene: grounds.reduce((s, n) => setRole(s, n.id, 'solid'), scene), grounds: grounds.map((n) => n.name || n.id).join(' and ') };
 }
 
 /** Something flat that nothing carries: a plane lying down, or a wide thin shape. */

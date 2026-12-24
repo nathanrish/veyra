@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import { CAMERA, flatten, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
+import { CAMERA, flatten, thingOf, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, ExactNumbers, Field, NumberInput, VectorField } from './fields.tsx';
-import { CountersPanel, RolePanel } from './GamePanel.tsx';
+import { CountersPanel, KindPanel, RolePanel } from './GamePanel.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
 import { MaterialPanel } from './MaterialPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
@@ -51,6 +51,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
   const done = () => store.seal();
   const change = (label: string, value: Partial<SceneNode>, key: string) => store.change(node.id, `${label} ${name}`, value, key);
   const { shape, light } = node;
+  const thing = node.kind ? null : thingOf(state.scene, node.parent);
   const parts = animating ? store.partsOf(node) : [];
   const target: Target = state.part ? { node: node.id, part: state.part } : { node: node.id };
   const placing = { store, target, name: state.part ?? name };
@@ -64,6 +65,8 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             onChange={(e) => change('Rename', { name: e.target.value }, 'name')} />}
         </Field>
       ) : <h2>{name}</h2>}
+      {thing && mode !== 'animate' && <button onClick={() => store.select(thing.id)}>Select the whole {thing.name || thing.kind!.is}</button>}
+      {mode === 'shape' && node.kind && <KindPanel {...{ store, node }} />}
       {parts.length > 0 && (
         <Field label="Part">
           {(id) => (
@@ -120,7 +123,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
           <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
         </div>
       </>}
-      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <><RolePanel {...{ store, state, node }} /><Reactions {...{ store, state, node }} /></>)}
+      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <><KindPanel {...{ store, node }} />{(!node.kind || node.kind.is === 'lamp') && <RolePanel {...{ store, state, node }} />}<Reactions {...{ store, state, node }} /></>)}
     </>
   );
 }

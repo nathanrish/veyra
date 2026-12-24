@@ -37,7 +37,7 @@ function world(nodes: object[], extra: object = {}, dress?: (stage: Stage) => vo
     }
   };
   const at = (id = 'hero') => objects.get(id)!.getWorldPosition(new Vector3());
-  const replace = () => { physics = new Physics(scene, stage, physics); };
+  const replace = () => { physics = new Physics(scene, stage, { before: physics }); };
   return { get physics() { return physics; }, replace, stage, objects, go, at, touched, get falls() { return falls; } };
 }
 const touch = (node: string) => ({ when: { event: 'touch', node }, do: [{ action: 'hide', node }] });

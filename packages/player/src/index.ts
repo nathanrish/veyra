@@ -1,11 +1,13 @@
 import { LoopOnce, LoopRepeat, Vector3 } from 'three';
 import {
-  Director, GameRules, isGame, Journey, parseScene, Playback, usesPhysics, type Action, type Arrival, type Scene, type SceneEvent, type Timeline, type Track,
+  Director, GameRules, hasKinds, isGame, Journey, parseScene, Playback, sameStand, usesPhysics, type Action, type Arrival, type Scene, type SceneNode, type SceneEvent, type Timeline, type Track,
 } from '@veyra/core';
 import { download, readModel, type Model } from './models.ts';
 import type { GameScreen } from './game.ts';
 import type { Physics } from './physics.ts';
+import './space.ts'; // Shared by the parts loaded on demand, so it belongs to the first one.
 import { Steps } from './steps.ts';
+import type { Offer, Things } from './things.ts';
 import { SceneView, type Setter } from './view.ts';
 
 export { SceneError } from '@veyra/core';
@@ -17,6 +19,10 @@ const TAP_SLOP_PX = 10;
 
 /** From the end of a game's opening to where it is played from. */
 const TO_THE_PLAYER: Arrival = { seconds: 1, ease: 'inOut' };
+/** Getting into a car, and out again. */
+const TO_THE_CAR: Arrival = { seconds: 0.7, ease: 'inOut' };
+/** The player can use a thing this near with the E key. A press on it works from anywhere. */
+const IN_REACH = 1.6;
 
 export interface MountOptions {
   /** Where the scene's relative asset paths start. Defaults to the page's address. */
@@ -30,6 +36,11 @@ export interface MountOptions {
   /** The stop of the journey to begin at, counted from zero. */
   firstStop?: number;
   onFrame?: (info: FrameInfo) => void;
+  /**
+   * Plays in a picture that is already there, and that stays when play ends. It begins at once, without its
+   * opening, and is ready for any change that update() may bring.
+   */
+  inside?: { view: SceneView; models: Map<string, Model>; draw: () => void };
 }
 
 export interface FrameInfo {
@@ -51,8 +62,17 @@ export interface Player {
   readonly view: SceneView;
   /** How fast time passes: 1 is normal, 0 stands still. */
   speed: number;
-  /** Shows a changed scene without starting over. The models and animations have to be the same ones. */
+  /**
+   * Shows a changed scene without starting over. What did not change carries on from where play has taken it.
+   * Outside a picture of its own ("inside"), the models and the kinds of things in it have to be the same ones.
+   */
   update(scene: Scene): void;
+  /** Whether the visitor's keys and presses reach the scene. */
+  listening: boolean;
+  /** Lets an author move something by hand while everything goes on, until null lets go of it. */
+  hold(node: string | null): void;
+  /** How things stand, for tools built around a playing scene. */
+  readonly live: { driving: string | null; value(counter: string): number; isOpen(node: string): boolean; isOn(node: string): boolean };
   /** Starts over from the beginning. */
   restart(): void;
   /** Gives the keyboard to the scene, or to the game's Start button. */
@@ -62,23 +82,26 @@ export interface Player {
 
 /** Draws a scene in a container and plays it. Rejects with SceneError when the scene is not valid. */
 export async function mount(container: HTMLElement, json: unknown, options: MountOptions = {}): Promise<Player> {
-  const data = parseScene(json);
+  // The studio's own scene is valid already, and has to stay the same object for update() to see what changed.
+  const data = options.inside ? json as Scene : parseScene(json);
   const baseUrl = new URL(options.baseUrl ?? '.', document.baseURI);
-  const models = new Map(await Promise.all(
+  const { inside } = options;
+  const models = inside?.models ?? new Map(await Promise.all(
     data.assets.map(async (a) => {
       const bytes = await (options.loadAsset?.(a.file) ?? download(new URL(a.file, baseUrl), a.file));
       return [a.id, await readModel(bytes, a.file)] as const;
     }),
   ));
   // Most scenes are not games, so their visitors never download these.
-  const [screen, physics] = await Promise.all([
-    isGame(data) || data.counters.some((c) => c.show) ? import('./game.ts') : null,
-    usesPhysics(data) ? import('./physics.ts').then(async (m) => { await m.startPhysics(); return m; }) : null,
+  const [screen, physics, things] = await Promise.all([
+    inside || isGame(data) || hasKinds(data) || data.counters.some((c) => c.show) ? import('./game.ts') : null,
+    inside || usesPhysics(data) ? import('./physics.ts').then(async (m) => { await m.startPhysics(); return m; }) : null,
+    inside || hasKinds(data) ? import('./things.ts') : null,
   ]);
-  return new ScenePlayer(container, data, models, options, { screen, physics });
+  return new ScenePlayer(container, data, models, options, { screen, physics, things });
 }
 
-interface Extras { screen: typeof import('./game.ts') | null; physics: typeof import('./physics.ts') | null }
+interface Extras { screen: typeof import('./game.ts') | null; physics: typeof import('./physics.ts') | null; things: typeof import('./things.ts') | null }
 
 class ScenePlayer implements Player {
   readonly canvas: HTMLCanvasElement;
@@ -92,7 +115,8 @@ class ScenePlayer implements Player {
   #rules: GameRules;
   #screen: GameScreen | null;
   #physics: Physics | null = null;
-  #makePhysics: ((before?: Physics) => Physics) | null;
+  #things: Things | null = null;
+  #extras: Extras;
   #steps: Steps;
 
   #options: MountOptions;
@@ -108,7 +132,7 @@ class ScenePlayer implements Player {
   #journey: Journey | null = null;
 
   /** Animations that follow the page instead of the clock. */
-  #scrolled: Timeline[];
+  #scrolled: Timeline[] = [];
   #calm: boolean;
 
   #setters = new Map<Track, Setter>();
@@ -119,34 +143,100 @@ class ScenePlayer implements Player {
 
   constructor(container: HTMLElement, public scene: Scene, private models: Map<string, Model>, options: MountOptions, extras: Extras) {
     this.#options = options;
+    this.#extras = extras;
+    const { inside } = options;
     // Resizing clears the canvas, so draw at once to avoid a flash.
-    this.view = new SceneView(container, scene, models, () => this.view.draw());
+    this.view = inside?.view ?? new SceneView(container, scene, models, () => this.view.draw());
     this.canvas = this.view.canvas;
-    this.canvas.setAttribute('role', 'img');
-    this.canvas.setAttribute('aria-label', scene.name);
-    this.canvas.style.touchAction = 'manipulation';
+    if (inside) { this.view.update(scene, models); this.view.rest(); } else {
+      this.canvas.setAttribute('role', 'img');
+      this.canvas.setAttribute('aria-label', scene.name);
+      this.canvas.style.touchAction = 'manipulation';
+    }
 
     this.#bind();
     this.playback = new Playback(scene, (track, value) => this.#setters.get(track)!(value));
-    const follows = scene.interactions.filter((it) => it.when.event === 'scroll').flatMap((it) => it.do);
-    this.#scrolled = scene.timelines.filter((t) => follows.some((a) => a.action === 'play' && a.timeline === t.id));
     this.#calm = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const game = isGame(scene);
-    this.#stage = game ? 'ready' : 'playing';
+    this.#stage = game && !inside ? 'ready' : 'playing';
     this.#rules = new GameRules(scene, (it) => this.#react(it.do));
     this.#director = this.#direct();
-    this.#screen = extras.screen && new extras.screen.GameScreen(container, scene);
+    this.#screen = extras.screen && new extras.screen.GameScreen(container, scene, (id) => this.#use(id));
     this.#steps = new Steps(extras.physics?.STEP ?? 1);
-    // With reduced motion, things that would fall as soon as the page opens stay where they are.
-    this.#makePhysics = extras.physics && (game || !this.#calm) ? (before) => new extras.physics!.Physics(this.scene, this.view, before) : null;
-    this.#physics = this.#makePhysics?.() ?? null;
+    this.#build();
     this.#listen();
     if (!game) this.#setOff();
     this.#start();
     this.#scrub();
     this.#showScore();
-    if (game) void this.#screen!.start().then(() => this.#begin(true));
+    if (game && !inside) void this.#screen!.start().then(() => this.#begin(true)); else this.#screen?.setPlaying(true);
+  }
+
+  /** Makes what works by itself, for the scene as it is now. With "going on", from how it stands. */
+  #build(goingOn = false): void {
+    const { physics, things } = this.#extras;
+    const game = isGame(this.scene), kinds = hasKinds(this.scene);
+    const oldThings = this.#things, old = this.#physics;
+    this.#things = things && kinds ? new things.Things(this.scene, this.view, goingOn && oldThings || undefined) : null;
+    // With reduced motion, things that would fall as soon as the page opens stay where they are.
+    const still = this.#calm && !game;
+    this.#physics = physics && usesPhysics(this.scene) && (!still || kinds)
+      ? new physics.Physics(this.scene, this.view, { before: goingOn && old || undefined, works: things, still }) : null;
+    old?.dispose();
+    if (this.#screen) this.#screen.driving = !!this.#physics?.driving;
+  }
+
+  // Things that work
+
+  /** Works a thing, as a press on it or the E key does. */
+  #use(id: string): void {
+    if (this.#stage !== 'playing') return;
+    const physics = this.#physics;
+    if (physics?.hasCar(id)) {
+      if (physics.driving === id) physics.getOut(); else physics.getIn(id);
+      this.#screen!.driving = physics.driving !== null;
+      if (physics.driving) this.#screen!.setPlaying(true); // Lets go of a key held while walking.
+      if (this.#listening) this.#takeKeys(); // The button that was pressed is about to go, and would keep the next key.
+      if (this.scene.player?.camera !== 'fixed') this.#director.settle(() => this.view.poseOf(null), TO_THE_CAR);
+    } else if (this.#things?.has(id)) {
+      const { visitor } = physics ?? {};
+      const from = visitor ? { x: visitor.x, y: (visitor.low + visitor.high) / 2, z: visitor.z } : this.view.camera.position;
+      if (this.#things.use(id, from)) this.trigger({ event: 'open', node: id });
+    }
+    this.#wake();
+  }
+
+  #works(id: string): boolean { return !!this.#physics?.hasCar(id) || !!this.#things?.has(id); }
+
+  /** Says on screen what the visitor could use now. */
+  #offer(): void {
+    if (!this.#screen || !this.#things) { this.#screen?.offer([], false); return; }
+    const physics = this.#physics;
+    if (physics?.driving) return this.#screen.offer([{ id: physics.driving, verb: 'Get out of' }], true);
+    const offers: Offer[] = [...this.#things.offers(), ...(physics?.carIds ?? []).map((id) => ({ id, verb: 'Drive' }))];
+    const who = physics?.visitor;
+    if (!who) return this.#screen.offer(offers, false);
+    const near = offers.map((o) => ({ o, d: physics.car(o.id)?.distance(who) ?? this.#things!.distance(o.id, who) }))
+      .filter(({ d }) => d < IN_REACH).sort((a, b) => a.d - b.d)[0];
+    this.#screen.offer(near ? [near.o] : [], true);
+  }
+
+  #listening = true;
+  get listening(): boolean { return this.#listening; }
+  set listening(listening: boolean) {
+    this.#listening = listening;
+    if (this.#screen) { this.#screen.listening = listening; if (!listening) this.#screen.release(); }
+    if (!listening) { this.#down = null; this.#setHovered(null); this.canvas.style.cursor = ''; }
+  }
+
+  hold(node: string | null): void { this.#physics?.hold(node); this.#wake(); }
+
+  get live() {
+    return {
+      driving: this.#physics?.driving ?? null, value: (counter: string) => this.#rules.value(counter),
+      isOpen: (id: string) => !!this.#things?.isOpen(id), isOn: (id: string) => !!this.#things?.isOn(id),
+    };
   }
 
   #direct(): Director { return new Director(() => this.view.poseOf(null), this.#calm); }
@@ -154,7 +244,7 @@ class ScenePlayer implements Player {
   /** Begins the journey, if there is one. In a game it is the opening. */
   #setOff(onEnd?: () => void): void {
     const { journey: stops } = this.scene;
-    if (!stops.length) return;
+    if (!stops.length || this.#options.inside) return;
     const first = this.#options.firstStop ?? 0;
     this.#journey = new Journey({
       stops, director: this.#director, look: (id) => this.view.poseOf(id), calm: this.#calm,
@@ -176,10 +266,12 @@ class ScenePlayer implements Player {
 
   /** Finds the things that tracks and reactions refer to. */
   #bind(): void {
+    const follows = this.scene.interactions.filter((it) => it.when.event === 'scroll').flatMap((it) => it.do);
+    this.#scrolled = this.scene.timelines.filter((t) => follows.some((a) => a.action === 'play' && a.timeline === t.id));
     this.#setters.clear();
     this.#clickable.clear();
     this.#hoverable.clear();
-    for (const { tracks } of this.scene.timelines) for (const track of tracks) this.#setters.set(track, this.view.bind(track));
+    for (const { tracks } of this.scene.timelines) for (const track of tracks) this.#setters.set(track, this.#setterOf(track));
     for (const { when } of this.scene.interactions) {
       if (when.event === 'click') this.#clickable.add(when.node);
       if (when.event === 'hoverStart' || when.event === 'hoverEnd') this.#hoverable.add(when.node);
@@ -187,31 +279,42 @@ class ScenePlayer implements Player {
     for (const { next } of this.scene.journey) if (next.event === 'click') this.#clickable.add(next.node);
   }
 
+  /** In the studio a model can lack a part that an animation moves. It plays without. */
+  #setterOf(track: Track): Setter {
+    const lacking = this.#options.inside && track.part !== undefined && !this.view.part(track.node, track.part);
+    return lacking ? () => {} : this.view.bind(track);
+  }
+
   update(scene: Scene): void {
+    if (scene === this.scene) return;
+    const { player } = this.scene;
+    const touchable = (s: Scene) => s.interactions.flatMap(({ when }) => (when.event === 'touch' ? [when.node] : [])).sort().join();
+    let rebuild = scene.player !== player || touchable(scene) !== touchable(this.scene);
     const before = new Map(this.scene.nodes.map((n) => [n.id, { node: n, object: this.view.object(n.id) }]));
     const now = new Map([...before].map(([id, { object }]) => [id, { position: object.position.clone(), rotation: object.quaternion.clone(), scale: object.scale.clone(), visible: object.visible }]));
+    const { own } = this.view, { camera } = this.scene;
+    const seenFrom = { position: own.position.clone(), target: own.target.clone(), fov: own.fov };
     this.scene = scene;
     this.view.update(scene, this.models);
+    if (scene.camera === camera) { own.position.copy(seenFrom.position); own.target.copy(seenFrom.target); own.fov = seenFrom.fov; }
     // Only what was changed goes where the scene says. The rest carries on from where play has taken it.
-    let moved = scene.nodes.length !== before.size;
+    rebuild ||= scene.nodes.length !== before.size;
     for (const node of scene.nodes) {
       const old = before.get(node.id)?.node;
-      if (!old || old === node) { moved ||= !old; continue; }
+      if (!old || old === node) { rebuild ||= !old; continue; }
+      rebuild ||= !sameWorks(old, node);
       const object = this.view.object(node.id);
       const live = now.get(node.id)!;
-      if (same(old.position, node.position)) object.position.copy(live.position); else moved = true;
-      if (same(old.rotation, node.rotation)) object.quaternion.copy(live.rotation); else moved = true;
-      if (same(old.scale, node.scale)) object.scale.copy(live.scale); else moved = true;
+      if (same(old.position, node.position)) object.position.copy(live.position);
+      if (same(old.rotation, node.rotation)) object.quaternion.copy(live.rotation);
+      if (same(old.scale, node.scale)) object.scale.copy(live.scale);
       if (old.visible === node.visible) object.visible = live.visible;
     }
     this.playback.replace(scene);
     this.#rules.replace(scene);
+    this.#screen?.replace(scene);
     this.#bind();
-    if (moved && this.#physics) {
-      const old = this.#physics;
-      this.#physics = this.#makePhysics!(old);
-      old.dispose();
-    }
+    if (rebuild) this.#build(true); else this.#things?.refresh();
     this.#wake();
   }
 
@@ -228,8 +331,7 @@ class ScenePlayer implements Player {
     for (const entry of this.view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
     this.#hovered = null;
     this.view.rest();
-    this.#physics?.dispose();
-    this.#physics = this.#makePhysics?.() ?? null;
+    this.#build();
     this.#steps.reset();
     this.#director = this.#direct();
     this.#journey = null;
@@ -237,7 +339,7 @@ class ScenePlayer implements Player {
     if (!game) this.#setOff();
     else if (opening) this.#setOff(() => this.#play());
     if (game && this.#journey) this.#stage = 'opening'; else this.#play();
-    if (game) this.#takeKeys();
+    if (game && this.#listening) this.#takeKeys();
     this.#start();
     this.#scrub();
     this.#showScore();
@@ -280,7 +382,9 @@ class ScenePlayer implements Player {
     this.#abort.abort();
     this.#screen?.dispose();
     this.#physics?.dispose();
-    this.view.dispose();
+    this.canvas.style.cursor = '';
+    if (!this.#options.inside) return this.view.dispose();
+    for (const entry of this.view.clips.values()) { entry.mixer.stopAllAction(); entry.playing = 0; }
   }
 
   // Interactions
@@ -355,23 +459,26 @@ class ScenePlayer implements Player {
       (this.#options.scroller ?? window).addEventListener('scroll', () => this.#scrub(), { signal, passive: true });
       window.addEventListener('resize', () => this.#scrub(), { signal });
     }
-    on('pointerdown', (e) => { if (e.isPrimary && e.button === 0) this.#down = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+    on('pointerdown', (e) => { if (this.#listening && e.isPrimary && e.button === 0) this.#down = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
     on('pointercancel', () => { this.#down = null; });
     on('pointerup', (e) => {
       const down = this.#down;
       if (!down || down.id !== e.pointerId) return;
       this.#down = null;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > TAP_SLOP_PX) return;
-      const node = this.#stage === 'opening' ? null : this.#pick(e, this.#clickable);
+      const under = this.#stage === 'opening' ? [] : this.view.pick(e.clientX, e.clientY);
+      const node = under.find((id) => this.#clickable.has(id)) ?? null;
+      const thing = under.find((id) => this.#works(id));
       const tapped = !node || this.#journey?.next?.event === 'tap'; // Asked first: the click may lead on by itself.
       if (node) this.trigger({ event: 'click', node });
+      if (thing) this.#use(thing);
       if (tapped) this.#tap();
     });
     // Touch has no hover: a finger resting on something is about to tap it.
-    on('pointermove', (e) => { if (e.pointerType === 'mouse') this.#hover(e); });
+    on('pointermove', (e) => { if (this.#listening && e.pointerType === 'mouse') this.#hover(e); });
     on('pointerleave', () => this.#setHovered(null));
     on('keydown', (e) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.#listening || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       const { next } = this.#journey ?? {};
       if ((e.code === 'Enter' || e.code === 'Space') && (this.#stage === 'opening' || next?.event === 'tap')) {
         e.preventDefault();
@@ -385,10 +492,12 @@ class ScenePlayer implements Player {
   }
 
   #hover(e: PointerEvent): void {
-    if (this.#clickable.size || this.#journey) {
-      this.canvas.style.cursor = this.#journey?.next?.event === 'tap' || this.#pick(e, this.#clickable) ? 'pointer' : '';
-    }
-    if (this.#hoverable.size) this.#setHovered(this.#pick(e, this.#hoverable));
+    const works = !!this.#things || !!this.#physics?.carIds.length;
+    if (!this.#clickable.size && !this.#journey && !works && !this.#hoverable.size) return;
+    // The nearest visible thing under the pointer decides; whatever is behind it is not reachable.
+    const under = this.view.pick(e.clientX, e.clientY);
+    this.canvas.style.cursor = this.#journey?.next?.event === 'tap' || under.some((id) => this.#clickable.has(id) || this.#works(id)) ? 'pointer' : '';
+    if (this.#hoverable.size) this.#setHovered(under.find((id) => this.#hoverable.has(id)) ?? null);
   }
 
   #setHovered(node: string | null): void {
@@ -397,12 +506,6 @@ class ScenePlayer implements Player {
     this.#hovered = node;
     if (before) this.trigger({ event: 'hoverEnd', node: before });
     if (node) this.trigger({ event: 'hoverStart', node });
-  }
-
-  /** The nearest visible thing under the pointer decides; whatever is behind it is not reachable. */
-  #pick(e: PointerEvent, wanted: Set<string>): string | null {
-    if (!wanted.size) return null;
-    return this.view.pick(e.clientX, e.clientY).find((id) => wanted.has(id)) ?? null;
   }
 
   // Drawing
@@ -415,7 +518,9 @@ class ScenePlayer implements Player {
   #advance(seconds: number): void {
     this.playback.advance(seconds);
     for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
-    if (this.#stage === 'playing') this.#rules.advance(seconds);
+    if (this.#stage !== 'playing') return;
+    this.#rules.advance(seconds);
+    for (const node of this.#things?.step(seconds, this.#physics?.visitor ?? null, this.#physics?.inTheWay ?? []) ?? []) this.trigger({ event: 'open', node });
   }
 
   /** One even step of everything. Answers whether to go on with the next. */
@@ -440,15 +545,20 @@ class ScenePlayer implements Player {
     this.#journey?.advance(seconds);
     this.view.aim(this.#director.pose());
     const moving = this.#speed > 0 && (this.playback.active || this.#director.active || this.#journey?.active || [...this.view.clips.values()].some((c) => c.playing > 0)
-      || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active)));
+      || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active || !!this.#things?.active)));
     if (this.#stage === 'playing') this.#showScore();
-    this.view.draw();
+    this.#offer();
+    (this.#options.inside?.draw ?? (() => this.view.draw()))();
     this.#last = moving ? now : null;
     const { calls, triangles } = this.view.renderer.info.render;
     this.#options.onFrame?.({ gapMs, drawCalls: calls, triangles });
     if (moving) this.#wake();
   };
 }
+
+/** Whether two versions of something bump, move and work alike, whatever they look like. */
+const sameWorks = (a: SceneNode, b: SceneNode): boolean => sameStand(a, b) && a.body === b.body && a.kind === b.kind && a.asset === b.asset
+  && a.shape?.type === b.shape?.type && a.shape?.mesh === b.shape?.mesh && a.shape?.glow === b.shape?.glow && a.light === b.light;
 
 const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => v === b[i]);
 

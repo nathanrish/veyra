@@ -11,6 +11,9 @@ Ideas 1 and 3 (for one person) of [the six features](the-six-features.md). You p
 - **Only a sure guess acts by itself.** It says so and undoes in one press. An unsure one asks. No guess is better than a wrong one.
 - **Parts must be separate to move.** Loose pieces inside one mesh are split. A car whose wheels are melted into its body stays a plain model, and Veyra says why.
 - **You can play inside the studio.** This replaces the decision in phase 4 that games run only in Preview. Nothing moves until the author presses Play here, and Preview stays for seeing the published page.
+- **One press decides who has the hands.** While it runs, the bar over the picture has Play it and Change it. In Play it, presses and keys go to the game. In Change it, the game runs on while the author turns the view and moves things by their handles.
+- **E uses what is near.** So does a press on it. A scene without a player can be used too: everything answers to a press, or to Tab and Enter.
+- **A door waits.** It never shuts on someone in its way, and never pushes them.
 - **Only what the author changes is kept.** Where play has pushed things is forgotten when it stops.
 
 ## Not in this phase
@@ -23,7 +26,7 @@ Kinds made by users, objects with several kinds, steering that feels like a raci
 
 ## Stories and criteria
 
-Every criterion is `later` until its slice is built.
+Slice 9A is built. Every other criterion is `later` until its slice is.
 
 ### S9-1: Ready-made things
 
@@ -31,10 +34,10 @@ As someone building a room, I add a door, a car or a lamp and it works, so I nev
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-01 | later | The add bar offers a door, a car and a lamp. Each works in play with no further setting. |
-| P9-02 | later | A door opens when the player walks up to it or clicks it, away from the player, stops at its widest angle, and closes again. It never passes through its frame. |
-| P9-03 | later | The player can get into a car, drive and steer it with the movement keys, and get out. Its wheels turn as far as it travels, and the front ones steer. |
-| P9-04 | later | A lamp turns on and off when clicked, and lights what is near it. It counts towards the limit of eight lamps. |
+| P9-01 | auto | The add bar offers a door, a car and a lamp. Each works in play with no further setting. |
+| P9-02 | auto | A door opens when the player walks up to it or clicks it, away from the player, stops at its widest angle, and closes again. It never passes through its frame. |
+| P9-03 | auto | The player can get into a car, drive and steer it with the movement keys, and get out. Its wheels turn as far as it travels, and the front ones steer. |
+| P9-04 | auto | A lamp turns on and off when clicked, and lights what is near it. It counts towards the limit of eight lamps. |
 
 ### S9-2: Settings that make sense
 
@@ -42,9 +45,9 @@ As an author, I change how a thing behaves in its own words, so I never see phys
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-05 | later | A thing's panel says what it is and offers only its own settings, such as hinge side and widest angle for a door, and top speed for a car. |
-| P9-06 | later | The kind can be changed or removed. Every such change is one undo step, and saving, reopening and publishing keep it. |
-| P9-07 | later | A thing with a kind can still have reactions, such as "when the door opens, count one". |
+| P9-05 | auto | A thing's panel says what it is and offers only its own settings, such as hinge side and widest angle for a door, and top speed for a car. |
+| P9-06 | auto | The kind can be changed or removed. Every such change is one undo step, and saving, reopening and publishing keep it. |
+| P9-07 | auto | A thing with a kind can still have reactions, such as "when the door opens, count one". |
 
 ### S9-3: Build while it runs
 
@@ -52,11 +55,11 @@ As an author, I change the scene while I walk around in it, so I feel each chang
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-08 | later | "Play here" starts the scene inside the studio's 3D view, with the panels still in use. Escape stops it. |
-| P9-09 | later | While it runs, things can be added, moved, recoloured, reshaped, deleted and given a kind. Each change shows within 100 ms, and the player, the counters and everything not changed carry on. |
-| P9-10 | later | Stopping puts everything back where the author left it. Only the author's changes are kept, and each one can be undone, also while it runs. |
-| P9-11 | later | Deleting what the player stands on, drives or is, never breaks play. The player falls, stands beside the car, or play stops and says why. |
-| P9-12 | later | Keys go either to the game or to the studio, and the screen says which. Typing in a field never moves the player. |
+| P9-08 | auto | "Play here" starts the scene inside the studio's 3D view, with the panels still in use. Escape stops it. |
+| P9-09 | auto | While it runs, things can be added, moved, recoloured, reshaped, deleted and given a kind. Each change shows within 100 ms, and the player, the counters and everything not changed carry on. |
+| P9-10 | auto | Stopping puts everything back where the author left it. Only the author's changes are kept, and each one can be undone, also while it runs. |
+| P9-11 | auto | Deleting what the player stands on, drives or is, never breaks play. The player falls, stands beside the car, or play stops and says why. |
+| P9-12 | auto | Keys go either to the game or to the studio, and the screen says which. Typing in a field never moves the player. |
 
 ### S9-4: Imported models that are recognised
 
@@ -96,9 +99,10 @@ As a visitor, I open a page with working things as quickly and safely as before.
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-24 | later | Older scenes open unchanged. The first download stays within 250 KB, and pages without kinds do not load their code. |
-| P9-25 | later | A scene with a damaged or made-up kind is refused with the reason, and never runs anything. |
-| P9-26 | later | A room with 20 working things runs at 30 frames a second or better on a mid-range phone, and all controls work by keyboard and by touch. |
+| P9-24 | auto | Older scenes open unchanged. The first download stays within 250 KB, and pages without kinds do not load their code. |
+| P9-25 | auto | A scene with a damaged or made-up kind is refused with the reason, and never runs anything. |
+| P9-26 | auto | Everything works by keyboard alone, and by touch at the size of a phone. |
+| P9-27 | person | A room with 20 working things runs at 30 frames a second or better on a mid-range phone. |
 
 ## Test cases
 
@@ -130,6 +134,6 @@ As a visitor, I open a page with working things as quickly and safely as before.
 | T9-24 | P9-22 | unit | A slow ball leaves glass whole and a fast one breaks it. The pieces fill the same outline. Play again makes it whole. |
 | T9-25 | P9-23 | browser | A character with a walking clip plays it while moving and stops when standing. One without a clip still moves and turns. |
 | T9-26 | P9-24 | browser | Open the saved projects from every earlier phase. Pictures match, and the size check passes. |
-| T9-27 | P9-25 | unit | Unknown kinds, endless angles, a missing part and a script in a name are each refused, with a message that says where. |
+| T9-27 | P9-25 | unit | Unknown kinds, endless angles, a missing part, extra fields and a script in a part's id are each refused, with a message that says where. A name is only ever shown as plain text. |
 | T9-28 | P9-26 | browser | Do T9-01 by keyboard only, then by touch at phone size. The accessibility checker finds nothing. |
-| T9-29 | P9-26 | person | Rishinath's Android phone runs the 20-thing room at 30 frames a second or better. |
+| T9-29 | P9-27 | person | Rishinath's Android phone runs the 20-thing room at 30 frames a second or better. |

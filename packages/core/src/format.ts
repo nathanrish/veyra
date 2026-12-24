@@ -11,6 +11,9 @@ export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
 /** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
 export const MOST_LAMPS = 8;
+/** Any further, and the leaf would go through its own frame. */
+export const WIDEST_DOOR = 110;
+export const FEWEST_WHEELS = 3;
 
 const id = z.string().check(z.regex(/^[A-Za-z0-9_-]{1,64}$/, 'use letters, digits, _ or -'));
 const finite = z.number();
@@ -55,6 +58,27 @@ const light = z.strictObject({
   intensity: z._default(z.number().check(z.gte(0)), 1),
 });
 
+/** How a thing works, in the words of its owner. The physics behind them are the player's business. */
+const kind = z.discriminatedUnion('is', [
+  z.strictObject({
+    is: z.literal('door'),
+    /** What swings. Without one, the whole thing does. */
+    leaf: z.optional(id),
+    /** The side its hinges are on, as seen from the front. */
+    hinge: z._default(z.enum(['left', 'right']), 'left'),
+    /** Degrees. */
+    widest: z._default(z.number().check(z.gte(10), z.lte(WIDEST_DOOR)), 90),
+  }),
+  z.strictObject({
+    is: z.literal('car'),
+    wheels: z.array(id).check(z.minLength(FEWEST_WHEELS), z.maxLength(8)),
+    /** Units a second. */
+    topSpeed: z._default(z.number().check(z.gte(1), z.lte(40)), 10),
+  }),
+  /** Works every lamp and glowing shape inside it. */
+  z.strictObject({ is: z.literal('lamp'), on: z._default(z.boolean(), true) }),
+]);
+
 const node = z.strictObject({
   id,
   name: z.optional(z.string()),
@@ -70,6 +94,8 @@ const node = z.strictObject({
   light: z.optional(light),
   /** Its part in a game: it blocks, it drops, or it only notices being touched. */
   body: z.optional(z.enum(['solid', 'falling', 'zone'])),
+  /** What it is, if it is something that works by itself. */
+  kind: z.optional(kind),
 });
 
 export const PROPERTIES = [
@@ -150,6 +176,8 @@ const event = z.discriminatedUnion('event', [
   /** Ties animations to the page: its top is their start and its bottom is their end. Only for "play". */
   scrolled,
   z.strictObject({ event: z.literal('touch'), node: id }),
+  /** A door sets off from being shut. */
+  z.strictObject({ event: z.literal('open'), node: id }),
   z.strictObject({ event: z.literal('fall') }),
   counted,
   z.strictObject({ event: z.literal('timer'), seconds: z.number().check(z.gt(0), z.lte(3600)) }),
@@ -236,6 +264,7 @@ export type Shot = Scene['cameras'][number];
 export type Stop = Scene['journey'][number];
 export type Arrival = Stop['arrive'];
 export type SceneNode = Scene['nodes'][number];
+export type Kind = NonNullable<SceneNode['kind']>;
 export type Timeline = Scene['timelines'][number];
 export type Track = Timeline['tracks'][number];
 export type Key = Track['keys'][number];
@@ -266,6 +295,9 @@ export function parseScene(input: unknown): Scene {
   if (problems.length) throw new SceneError(problems);
   return result.data;
 }
+
+/** The other nodes a kind needs in order to work. */
+export const partsOfKind = (kind: Kind | undefined): string[] => (kind?.is === 'door' ? (kind.leaf ? [kind.leaf] : []) : kind?.is === 'car' ? kind.wheels : []);
 
 /** What a schema cannot express: ids that must be unique or exist, and properties that must fit. */
 function findBrokenReferences(scene: Scene): string[] {
@@ -305,6 +337,9 @@ function findBrokenReferences(scene: Scene): string[] {
     const fault = n.shape?.mesh && faultOf(n.shape.mesh);
     if (fault) problems.push(`the shape of "${n.id}" is damaged: ${fault}`);
     if (n.light && n.body) problems.push(`light "${n.id}" cannot be ${n.body}`);
+    if (n.light && n.kind) problems.push(`light "${n.id}" cannot be a ${n.kind.is}`);
+    for (const part of partsOfKind(n.kind)) if (!nodes.has(part)) problems.push(`${n.kind!.is} "${n.id}" is missing its part "${part}"`);
+    if (n.kind?.is === 'car' && new Set(n.kind.wheels).size < n.kind.wheels.length) problems.push(`car "${n.id}" uses a wheel twice`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);
