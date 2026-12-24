@@ -1,4 +1,4 @@
-import type { Scene, Signs } from '@veyra/core';
+import type { DetailOp, Scene, Signs } from '@veyra/core';
 import { same, type Op, type Step } from '@veyra/core/recipe';
 import type { Item, Side } from '@veyra/core/versions';
 
@@ -41,8 +41,10 @@ export function fieldsOf(op: Op): StepField[] {
     });
     return fields.slice(0, MOST_FIELDS);
   }
-  if (op.do !== 'shape') return [];
+  if (op.do !== 'shape' && op.do !== 'engine') return [];
   const { work } = op;
+  if (work.do === 'simplify') return [{ at: ['work', 'share'], label: 'Share', value: work.share }];
+  if (work.do === 'look') return Object.entries(work.look).map(([key, value]) => ({ at: ['work', 'look', key], label: nameOf(key), value }));
   if (work.do === 'paint') return work.color ? [{ at: ['work', 'color'], label: 'Colour', value: work.color }] : [];
   if ('amount' in work) return [{ at: ['work', 'amount'], label: 'Amount', value: work.amount }];
   if (work.do !== 'move') return [];
@@ -72,16 +74,19 @@ function partWords({ mode, all, faces, meet }: Signs): string {
   return Math.abs(out[i]!) > 0.7 ? WAYS[i]![out[i]! > 0 ? 0 : 1] : 'one face';
 }
 
+const spotWords = ({ target: { mode, parts }, work }: DetailOp): string =>
+  (!parts ? work.do === 'begin' || work.do === 'look' ? '' : 'everything' : parts.length > 1 ? `${parts.length} ${mode}s` : `one ${mode}`);
+
 const short = (n: number): string => String(Math.round(n * 100) / 100);
 /** The rest of the line after a step's name, such as "top, 0.4". */
 export function detailOf({ op }: Step): string {
-  if (op.do === 'shape') {
+  if (op.do === 'shape' || op.do === 'engine') {
     const { work } = op;
-    const how = work.do === 'paint' ? work.color ?? ''
+    const how = work.do === 'simplify' ? `to ${Math.round(work.share * 100)}%` : work.do === 'look' ? work.look.color ?? '' : work.do === 'paint' ? work.color ?? ''
       : 'amount' in work ? short(Math.abs(work.amount))
         : work.do !== 'move' ? ''
           : [work.by && work.by.map((v, i) => (v ? `${AXES[i]} ${short(v)}` : '')).filter(Boolean).join(', '), work.turn && `${short(work.turn.degrees)}°`, work.size && work.size.by.map((v) => `${Math.round(v * 100)}%`).filter((v, i, all) => all.indexOf(v) === i).join(', ')].filter(Boolean).join(', ');
-    return [partWords(op.target), how].filter(Boolean).join(', ');
+    return [op.do === 'engine' ? spotWords(op) : partWords(op.target), how].filter(Boolean).join(', ');
   }
   if (op.do !== 'change' || op.edits.some((e) => e.to !== undefined && !isPlain(e.to))) return '';
   return fieldsOf(op).slice(0, 3).map(({ label, value }) => (typeof value === 'number' ? `${label.replace(/^(Position|Rotation|Scale|Look at) /, '')} ${short(value)}` : typeof value === 'string' ? value.slice(0, 30) : '')).filter(Boolean).join(', ');
@@ -90,7 +95,7 @@ export function detailOf({ op }: Step): string {
 /** Whether a step has to do with an object: it changes it, or something that names it. */
 export function isAbout({ op }: Step, id: string): boolean {
   if (op.do === 'start') return true;
-  if (op.do === 'shape') return op.node === id;
+  if (op.do === 'shape' || op.do === 'engine') return op.node === id;
   if (op.do === 'remove') return op.id === id;
   if (op.do === 'copy') return op.id === id || Object.values(op.as).includes(id);
   const names = (value: unknown): boolean => value === id || (typeof value === 'object' && value !== null && Object.values(value).some(names));
