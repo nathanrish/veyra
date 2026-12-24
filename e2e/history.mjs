@@ -273,6 +273,12 @@ await run({
     await page.locator('.steps li').nth(1).locator('> button').click();
     await change(page, 'Amount', 0.5);
     assert.equal(await height(page), 1.7);
+    await page.evaluate(() => { const { store } = window.veyraEditor; for (let i = 0; i < 30; i++) store.commit('Rename', { ...store.state.scene, name: `Name ${i}` }); });
+    await page.locator('.steps li').nth(1).locator('> button').click();
+    await change(page, 'Amount', 0.2);
+    await page.waitForTimeout(100);
+    const { y } = await page.getByLabel('Amount', { exact: true }).boundingBox();
+    assert.ok(y > 44 && y < 700, 'the field stays in sight while the finished scene is shown');
     await close();
   },
 

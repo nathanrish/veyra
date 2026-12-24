@@ -12,8 +12,8 @@ export function HistoryPanel({ store, state }: { store: EditorStore; state: Edit
   const filtered = only && selection !== null;
   const marks = results.filter((r) => r.mark).length;
   const list = useRef<HTMLOListElement>(null);
-  // The newest step, or the one being looked at, stays in sight.
-  useEffect(() => { list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, [at, steps.length]);
+  // The step being changed stays in sight, or else the newest one, or the one being looked at.
+  useEffect(() => { (list.current?.querySelector('[aria-expanded=true]') ?? list.current?.querySelector('[aria-current]'))?.parentElement!.scrollIntoView({ block: 'nearest' }); }, [at, steps.length]);
   return (
     <>
       <div className="look">
