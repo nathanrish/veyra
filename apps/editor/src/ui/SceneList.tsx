@@ -1,4 +1,5 @@
-import type { SceneNode } from '@veyra/core';
+import { useState } from 'react';
+import { thingOf, type SceneNode } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
 import { Icon, type IconName } from './icons.tsx';
 
@@ -30,23 +31,34 @@ export function SceneList({ store, state }: { store: EditorStore; state: EditorS
 
 function Branch({ parent, store, state }: { parent: string | null; store: EditorStore; state: EditorState }) {
   const nodes = state.scene.nodes.filter((n) => n.parent === parent);
+  // A thing is one line until someone wants to see its parts.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const chosen = state.scene.nodes.find((n) => n.id === state.selection);
+  const within = thingOf(state.scene, chosen?.parent ?? null)?.id;
   if (!nodes.length) return null;
   return (
     <ul className="tree">
       {nodes.map((n) => {
         const name = n.name || n.id;
         const verb = n.visible ? 'Hide' : 'Show';
+        const open = !n.kind || opened.has(n.id) || within === n.id;
         return (
           <li key={n.id}>
             <div className={n.visible ? 'item' : 'item hidden-node'}>
               <button data-node={n.id} aria-pressed={state.selection === n.id} onClick={() => store.select(n.id)}>
                 <Icon name={iconOf(n)} fill={n.shape?.color} />{name}
               </button>
+              {n.kind && state.scene.nodes.some((c) => c.parent === n.id) && (
+                <button className="mini parts" aria-expanded={open} aria-label={`Parts of ${name}`} title="Parts" onClick={() => {
+                  if (open && within === n.id) store.select(n.id);
+                  setOpened(new Set(open ? [...opened].filter((x) => x !== n.id) : [...opened, n.id]));
+                }}><Icon name="more" /></button>
+              )}
               <button className="mini" aria-label={`${verb} ${name}`} title={verb} onClick={() => store.change(n.id, `${verb} ${name}`, { visible: !n.visible })}>
                 <Icon name={n.visible ? 'eye' : 'hidden'} />
               </button>
             </div>
-            <Branch parent={n.id} {...{ store, state }} />
+            {open && <Branch parent={n.id} {...{ store, state }} />}
           </li>
         );
       })}
@@ -54,4 +66,5 @@ function Branch({ parent, store, state }: { parent: string | null; store: Editor
   );
 }
 
-const iconOf = (node: SceneNode): IconName => (node.asset ? 'box' : node.light ? (node.light.type === 'lamp' ? 'lamp' : 'light') : node.shape?.type ?? 'group');
+const KIND_ICONS = { door: 'door', car: 'car', lamp: 'floorLamp' } as const;
+const iconOf = (node: SceneNode): IconName => (node.kind ? KIND_ICONS[node.kind.is] : node.asset ? 'box' : node.light ? (node.light.type === 'lamp' ? 'lamp' : 'light') : node.shape?.type ?? 'group');

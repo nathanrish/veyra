@@ -1,4 +1,4 @@
-import { parseScene, type Action, type Counter, type Scene, type SceneNode, type Shot, type Stop } from './format.ts';
+import { FEWEST_WHEELS, parseScene, type Action, type Counter, type Kind, type Scene, type SceneNode, type Shot, type Stop } from './format.ts';
 
 /**
  * Edits are pure functions from one valid scene to the next. Untouched parts keep their identity,
@@ -31,6 +31,12 @@ export function updateNode(scene: Scene, id: string, change: Partial<Omit<SceneN
   return { ...scene, nodes: scene.nodes.map((n) => (n.id === id ? { ...n, ...change } : n)) };
 }
 
+/** Whether an author has left something where it was. */
+export const sameStand = (a: SceneNode, b: SceneNode): boolean => {
+  const same = (x: readonly number[], y: readonly number[]) => x.every((v, i) => v === y[i]);
+  return a.parent === b.parent && same(a.position, b.position) && same(a.rotation, b.rotation) && same(a.scale, b.scale);
+};
+
 /** The node and everything inside it. */
 export function withDescendants(scene: Scene, id: string): Set<string> {
   const found = new Set([id]);
@@ -46,7 +52,7 @@ export function withDescendants(scene: Scene, id: string): Set<string> {
 /** Removes a node, its contents, and every animation, reaction and model file only they used. */
 export function removeNode(scene: Scene, id: string): Scene {
   const gone = withDescendants(scene, id);
-  const nodes = scene.nodes.filter((n) => !gone.has(n.id));
+  const nodes = scene.nodes.flatMap((n) => (gone.has(n.id) ? [] : withoutParts(n, gone)));
   const used = new Set(nodes.map((n) => n.asset));
   return {
     ...(scene.player && gone.has(scene.player.node) ? withoutPlayer(scene) : scene),
@@ -62,6 +68,15 @@ export function removeNode(scene: Scene, id: string): Scene {
       .filter((it) => !('node' in it.when && gone.has(it.when.node)))
       .flatMap((it) => without(it, (a) => 'node' in a && gone.has(a.node))),
   };
+}
+
+/** A thing that has lost a part it cannot work without is only itself again. */
+function withoutParts(node: SceneNode, gone: ReadonlySet<string>): SceneNode {
+  const { kind, ...plain } = node;
+  if (kind?.is === 'door' && kind.leaf && gone.has(kind.leaf)) return plain;
+  if (kind?.is !== 'car' || !kind.wheels.some((w) => gone.has(w))) return node;
+  const wheels = kind.wheels.filter((w) => !gone.has(w));
+  return wheels.length < FEWEST_WHEELS ? plain : { ...node, kind: { ...kind, wheels } };
 }
 
 /** A reaction less some of its steps, or nothing if none are left. */
@@ -163,6 +178,12 @@ function freeName(taken: Iterable<{ name?: string }>, kind: string): string {
   for (let n = 1; ; n++) if (!names.has(`${kind} ${n}`)) return `${kind} ${n}`;
 }
 
+function renamedParts(kind: Kind, renamed: ReadonlyMap<string, string>): Kind {
+  const to = (id: string) => renamed.get(id) ?? id;
+  if (kind.is === 'door') return kind.leaf ? { ...kind, leaf: to(kind.leaf) } : kind;
+  return kind.is === 'car' ? { ...kind, wheels: kind.wheels.map(to) } : kind;
+}
+
 /** Copies a node, its contents and their reactions, one unit to the side. Animations stay with the original. */
 export function duplicateNode(scene: Scene, id: string): { scene: Scene; id: string } {
   const ids = withDescendants(scene, id);
@@ -176,6 +197,7 @@ export function duplicateNode(scene: Scene, id: string): { scene: Scene; id: str
       copy.position = [n.position[0] + 1, n.position[1], n.position[2]];
       copy.name = `${n.name ?? n.id} copy`;
     } else copy.parent = renamed.get(n.parent!)!;
+    if (copy.kind) copy.kind = renamedParts(copy.kind, renamed);
     copies.push(copy);
   }
   const renameIn = <T extends object>(x: T): T => ('node' in x && renamed.has(x.node as string) ? { ...x, node: renamed.get(x.node as string) } : x);

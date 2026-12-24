@@ -98,16 +98,21 @@ export const accessible = async (page, what) => {
 
 /** As many as the machine can draw for at once. More only make each other late. */
 const LANES = availableParallelism() >= 4 ? 3 : 2;
-/** Runs named tests a few at a time, then exits with 1 if any failed. A second argument runs only matching names. */
-export async function run(tests) {
-  const wanted = Object.entries(tests).filter(([name]) => name.includes(process.argv[3] ?? ''));
-  const results = await Promise.all(Array.from({ length: LANES }, async (_, lane) => {
+/**
+ * Runs named tests a few at a time, then exits with 1 if any failed. A second argument runs only matching names.
+ * Tests in alone run after the others, one by one: they draw so much that a page beside them can wait 30 seconds for a click.
+ */
+export async function run(tests, alone = {}) {
+  const wanted = (from) => Object.entries(from).filter(([name]) => name.includes(process.argv[3] ?? ''));
+  const inTurn = async (list) => {
     let failed = 0;
-    for (const [name, run] of wanted.filter((_, i) => i % LANES === lane)) {
+    for (const [name, run] of list) {
       try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!harness)/.test(l)) ?? ''}`); }
     }
     return failed;
-  }));
+  };
+  const results = await Promise.all(Array.from({ length: LANES }, (_, lane) => inTurn(wanted(tests).filter((_, i) => i % LANES === lane))));
+  results.push(await inTurn(wanted(alone)));
   await browser.close();
   await server.close();
   process.exit(results.some(Boolean) ? 1 : 0);

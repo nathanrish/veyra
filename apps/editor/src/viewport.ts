@@ -5,12 +5,14 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ViewHelper } from 'three/addons/helpers/ViewHelper.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { mount, type Player } from '@veyra/player';
+import { showLamp } from '@veyra/player/things';
 import { SceneView, type Setter } from '@veyra/player/view';
-import { CAMERA, flatten, nearestRotation, sampleTrack, type Property, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, type Property, type Scene, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
 import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
 import { meshOf } from './shaping.ts';
-import { round, type EditorState, type EditorStore, type Tool } from './store.ts';
+import { messageOf, round, type EditorState, type EditorStore, type Tool } from './store.ts';
 
 const DEG = 180 / Math.PI;
 const TAP_SLOP_PX = 6;
@@ -44,6 +46,11 @@ export class Viewport {
   /** The version of the animation that #tracks belongs to. */
   #bound: readonly Track[] | null = null;
   #shown: EditorState;
+  /** The scene as it plays, in this same picture. */
+  #live: Player | null = null;
+  /** Where the free view stood before play began, and what is played from if there is nobody to follow. */
+  #left: { position: Vector3; target: Vector3 } | null = null;
+  #playedFrom: Scene['camera'] | null = null;
   #frame = 0;
   #abort = new AbortController();
   #unsubscribe: (() => void)[];
@@ -79,7 +86,7 @@ export class Viewport {
     });
     this.#handles.addEventListener('dragging-changed', (e) => {
       this.#orbit.enabled = !e.value;
-      if (e.value) store.clock.pause(); else this.#commitDrag();
+      if (e.value) { store.clock.pause(); if (!this.#shown.shaping) this.#live?.hold(this.#shown.selection); } else { this.#commitDrag(); this.#live?.hold(null); }
     });
 
     this.#listenForTaps(canvas);
@@ -108,15 +115,20 @@ export class Viewport {
     return (chosen ?? scene.camera).fov;
   }
 
-  /** Where a new object should land: the middle of the view, or beside whatever already stands there. */
-  dropPoint(): [number, number, number] {
-    const [tx, , tz] = rounded(this.#orbit.target);
+  /** Where a new object should land: the middle of the view, or beside whatever already stands there. Something wide needs more room. */
+  dropPoint(half = 0.5): [number, number, number] {
+    const [tx, , tz] = rounded(this.#playing ? this.#view.target : this.#orbit.target);
     let x = Math.round(tx * 2) / 2;
     const z = Math.round(tz * 2) / 2;
     const taken = this.#shown.scene.nodes
       .filter((n) => !n.light && n.shape?.type !== 'plane')
       .map((n) => this.#view.object(n.id).getWorldPosition(new Vector3()));
-    while (taken.some((p) => Math.abs(p.x - x) < 1 && Math.abs(p.z - z) < 1)) x += 1.5;
+    const wide = this.#shown.scene.nodes
+      .filter((n) => !n.parent && !n.light && n.shape?.type !== 'plane' && (n.kind || half > 0.5))
+      .map((n) => new Box3().setFromObject(this.#view.object(n.id)))
+      .filter((b) => !b.isEmpty() && b.max.x - b.min.x < 8); // Not the ground itself.
+    while (taken.some((p) => Math.abs(p.x - x) < 1 && Math.abs(p.z - z) < 1)
+      || wide.some((b) => x + half > b.min.x && x - half < b.max.x && z + half > b.min.z && z - half < b.max.z)) x += 1.5;
     return [x, 0, z];
   }
 
@@ -128,6 +140,23 @@ export class Viewport {
     const shorterFov = this.#fov / DEG;
     this.#orbit.target.copy(center);
     this.#camera.position.copy(center).addScaledVector(away, Math.max(radius, 0.2) * 1.2 / Math.sin(shorterFov / 2));
+    this.#orbit.update();
+    this.#redraw();
+  }
+
+  /** Steps back until something new can be seen whole, with everything else still in the picture. */
+  reveal(id: string): void {
+    if (this.#live) return;
+    const box = new Box3().setFromObject(this.#view.object(id));
+    if (box.isEmpty()) return;
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    this.#view.frame(this.#camera, this.#fov);
+    for (let i = 0; i < 40; i++) {
+      this.#camera.updateMatrixWorld();
+      // The bar at the foot covers part of the picture.
+      if (corners.every((c) => { const p = c.clone().project(this.#camera); return Math.abs(p.x) < 0.95 && p.y < 0.95 && p.y > -0.75 && p.z < 1; })) break;
+      this.#camera.position.sub(this.#orbit.target).multiplyScalar(1.06).add(this.#orbit.target);
+    }
     this.#orbit.update();
     this.#redraw();
   }
@@ -148,7 +177,66 @@ export class Viewport {
     return this.#onPage(object.getWorldPosition(new Vector3()));
   }
 
+  // Playing
+
+  /** Whether presses and keys go to the scene. */
+  get #playing(): boolean { return !!this.#live && this.#shown.running === 'play'; }
+  /** The scene as it plays here. Used by the browser tests. */
+  get live(): Player | null { return this.#live; }
+
+  /** With no player to follow, it is played from where its author is looking. */
+  #staged(scene: Scene): Scene { return scene.player || !this.#playedFrom ? scene : { ...scene, camera: this.#playedFrom }; }
+
+  async #play(): Promise<void> {
+    this.#left = { position: this.#camera.position.clone(), target: this.#orbit.target.clone() };
+    this.#playedFrom = this.currentView();
+    const running = () => this.#shown.running !== null && !this.#abort.signal.aborted;
+    try {
+      const live = await mount(this.#view.container, this.#staged(this.#shown.scene), {
+        inside: { view: this.#view, models: this.store.models, draw: () => this.#render() }, scroller: this.#view.container,
+        // Whoever presses Play here has asked for movement.
+        reducedMotion: false,
+      });
+      if (!running()) { live.dispose(); return this.#backToWork(); }
+      this.#live = live;
+      live.update(this.#staged(this.#shown.scene)); // It may have changed while the player was loading.
+      this.#lend();
+    } catch (e) {
+      if (running()) this.store.stopPlay(`This scene could not play. ${messageOf(e)}`);
+    }
+  }
+
+  /** Gives the presses and keys to the scene or to the studio. */
+  #lend(): void {
+    const live = this.#live!, playing = this.#playing;
+    live.listening = playing;
+    this.#orbit.enabled = !playing;
+    if (playing) live.focus(); else {
+      // The free view takes over from where the picture is now.
+      this.#camera.position.copy(this.#view.camera.position);
+      this.#orbit.target.copy(this.#view.target);
+      this.#orbit.update();
+    }
+    this.#showSelection();
+    this.#redraw();
+  }
+
+  /** Puts everything back where its author left it. */
+  #backToWork(): void {
+    this.#live?.dispose();
+    this.#live = null;
+    this.#view.update(this.#shown.scene, this.store.models);
+    this.#bound = null;
+    if (this.#left) { this.#camera.position.copy(this.#left.position); this.#orbit.target.copy(this.#left.target); }
+    this.#left = null;
+    this.#orbit.enabled = !this.#shown.through;
+    this.#orbit.update();
+    this.#pose();
+  }
+
   dispose(): void {
+    this.#live?.dispose();
+    this.#live = null;
     for (const stop of this.#unsubscribe) stop();
     this.#abort.abort();
     cancelAnimationFrame(this.#frame);
@@ -166,9 +254,11 @@ export class Viewport {
   #sync(state: EditorState): void {
     const before = this.#shown;
     this.#shown = state;
-    if (state.scene !== before.scene) this.#view.update(state.scene, this.store.models);
-    if (state.scene !== before.scene) this.#bound = null; // Objects may have been rebuilt.
-    if (state.scene !== before.scene || state.timelineId !== before.timelineId) this.#pose();
+    if (state.scene !== before.scene) {
+      if (this.#live) this.#live.update(this.#staged(state.scene)); else this.#view.update(state.scene, this.store.models);
+      this.#bound = null; // Objects may have been rebuilt.
+    }
+    if (!this.#live && (state.scene !== before.scene || state.timelineId !== before.timelineId)) this.#pose();
     if (state.scene.cameras !== before.scene.cameras) this.#syncMarkers();
     if (state.scene.nodes !== before.scene.nodes) this.#syncLamps();
     // Stepping out of a camera leaves the free view where it stood, ready to be adjusted from there.
@@ -183,9 +273,12 @@ export class Viewport {
     }
     this.#handles.setSpace(shaped ? 'local' : 'world');
     this.#handles.setMode(state.selection ? state.tool : 'translate');
-    if (!this.#handles.dragging) this.#orbit.enabled = !state.through;
+    if (!this.#handles.dragging) this.#orbit.enabled = !state.through && !this.#playing;
     this.#placeMarkers();
     this.#showSelection();
+    if (state.running !== before.running) {
+      if (!before.running) void this.#play(); else if (!state.running) { if (this.#live) this.#backToWork(); } else if (this.#live) this.#lend();
+    }
     this.#redraw();
   }
 
@@ -202,6 +295,7 @@ export class Viewport {
       }
     }
     this.#view.rest();
+    for (const { id, kind } of this.#shown.scene.nodes) if (kind?.is === 'lamp') showLamp(this.#shown.scene, id, this.#view, kind.on);
     for (const { track, set } of this.#tracks) set(sampleTrack(track, this.store.clock.time));
     this.#outline?.update();
   }
@@ -211,7 +305,7 @@ export class Viewport {
     const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
     const { shaping } = this.#shown;
-    const object = through ? null
+    const object = through || this.#playing ? null
       : shaping ? (shaping.chosen.length ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
@@ -321,7 +415,7 @@ export class Viewport {
     canvas.addEventListener('pointerup', (e) => {
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > down.slop) return;
       down = null;
-      if (this.#shown.through) return;
+      if (this.#shown.through || this.#playing) return;
       if (this.#compass.handleClick(e)) return this.#turn();
       const { shaping } = this.#shown;
       if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
@@ -329,11 +423,18 @@ export class Viewport {
       const marker = this.#shown.timelineId ? null : this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#markers.values()]);
       const bulb = this.#view.reach(e.clientX, e.clientY, this.#camera, [...this.#lamps.values()]);
       if (bulb && bulb.distance < Math.min(thing?.distance ?? Infinity, marker?.distance ?? Infinity)) {
-        this.store.select(bulb.chain.find((o) => o.userData.lamp)!.userData.lamp as string);
+        this.#choose(bulb.chain.find((o) => o.userData.lamp)!.userData.lamp as string);
       } else if (marker && marker.distance < (thing?.distance ?? Infinity)) {
         this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
-      } else this.store.select(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
+      } else this.#choose(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
     }, { signal });
+  }
+
+  /** The first press on a thing means all of it. Another press means the part that was pressed. */
+  #choose(id: string | null): void {
+    const { scene, selection } = this.#shown;
+    const thing = thingOf(scene, id);
+    this.store.select(thing && thingOf(scene, selection)?.id !== thing.id ? thing.id : id);
   }
 
   /** The part of the shape being edited that a press means. */
@@ -378,7 +479,9 @@ export class Viewport {
 
   #render(): void {
     const { through } = this.#shown;
-    this.#helpers.visible = !through;
+    this.#helpers.visible = !through && !this.#playing;
+    if (this.#playing) return this.#view.draw();
+    if (this.#live) this.#outline?.update();
     if (through) {
       this.#view.aim(this.#view.poseOf(through === CAMERA ? null : through));
       return this.#view.draw();
