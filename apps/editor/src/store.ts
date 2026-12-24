@@ -1,7 +1,7 @@
 import {
-  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, countLamps, nameOfKind, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
+  addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Kind, type KindName, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
@@ -252,24 +252,31 @@ export class EditorStore {
 
   // Things that work
 
-  addThing(is: KindName, at: [number, number, number]): string | null {
+  addThing(is: ReadyMade, at: [number, number, number]): string | null {
     if (is === 'lamp' && !this.#lampFits()) return null;
     const { scene: next, id } = addThing(this.#state.scene, is, at, this.#spent);
-    const { scene, grounds } = is === 'car' ? grounded(next) : { scene: next, grounds: '' };
+    const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next) : { scene: next, grounds: '' };
+    // A new switch works the nearest thing that no other one does, so that it does something at once.
+    const joined = is === 'switch' ? nearestToJoin(standing, id) : null;
+    const scene = joined ? join(standing, id, [joined.id]) : standing;
     this.commit(`Add ${nameOfKind(is).toLowerCase()}`, scene);
     this.select(id);
-    if (grounds) this.notify(`${grounds} became solid too, so the car has something to stand on.`);
+    if (grounds) this.notify(`${grounds} became solid too, so the ${nameOfKind(is).toLowerCase()} has something to stand on.`);
+    if (is === 'switch') this.notify(joined ? `The switch works ${this.nameOf(joined.id)}. Choose what else it works on the right.` : 'Add a lamp, a fan or a door, then choose here what the switch works.');
     return id;
   }
   setKind(id: string, is: KindName | null): void {
     const { scene } = this.#state;
     const name = this.nameOf(id);
-    if ((is === 'door' || is === 'car') && scene.player && withDescendants(scene, id).has(scene.player.node)) {
-      return this.notify(`${name} is the player, or has the player inside it, so it cannot be a ${is}.`);
+    if (is && !canPlay({ is } as Kind) && scene.player && withDescendants(scene, id).has(scene.player.node)) {
+      return this.notify(`${name} is the player, or has the player inside it, so it cannot be ${aKind(is)}.`);
     }
     const next = setKind(scene, id, is, this.#spent);
     if (typeof next === 'string') return this.notify(next);
-    this.commit(is ? `Make ${name} a ${is}` : `Make ${name} just an object`, is === 'car' ? grounded(next).scene : next);
+    // Someone has to walk for a character to show it.
+    const played = is === 'character' && !scene.player ? setRole(next, id, 'player') : next;
+    this.commit(is ? `Make ${name} ${aKind(is)}` : `Make ${name} just an object`, (is && NEEDS_GROUND.has(is)) || played !== next ? grounded(played).scene : played);
+    if (played !== next) this.notify(`${name} is the player now, so visitors walk around as it.`);
   }
   changeKind(id: string, change: Partial<Kind>, mergeKey?: string): void {
     const { kind } = this.#state.scene.nodes.find((n) => n.id === id)!;
@@ -802,6 +809,11 @@ export class EditorStore {
     for (const listener of this.#listeners) listener();
   }
 }
+
+/** Kinds that would fall if there were nothing solid. */
+const NEEDS_GROUND: ReadonlySet<KindName> = new Set(['car', 'ball', 'glass']);
+/** A kind in the middle of a sentence. */
+export const aKind = (is: KindName): string => (is === 'cloth' || is === 'glass' ? is : is === 'drawer' ? 'a chest of drawers' : `a ${is}`);
 
 const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>
   ({ version: openOf(recipe).id, versions: versionsOf(recipe).map(({ id, name, steps }) => ({ id, name, steps: steps.length })) });

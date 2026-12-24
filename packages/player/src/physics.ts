@@ -1,8 +1,8 @@
 import RAPIER, { type Collider, type ColliderDesc, type RigidBody, type World } from '@dimforge/rapier3d-compat';
 import { Box3, Matrix4, Quaternion, Vector3, type BufferGeometry, type Mesh, type Object3D } from 'three';
 import { sameStand, type Scene, type SceneNode } from '@veyra/core';
-import { boxOf, cornersOf, meshesOf, place, turn, UP } from './space.ts';
-import type { Car, Upright } from './things.ts';
+import { boxOf, cornersOf, meshesOf, PAST_SHARDS, place, turn, UP } from './space.ts';
+import type { Car, Company, Glass, Place, Round, Upright } from './things.ts';
 
 /** Loaded only for scenes that need it: Rapier is larger than the rest of the player. */
 
@@ -20,6 +20,9 @@ const FALL_DEPTH = 8;
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 };
 /** The upward part of the direction a slope of 50 degrees faces. Anything steeper is a wall. */
 const STEEPEST = Math.cos((50 * Math.PI) / 180);
+
+/** How a kicked ball sets off, in units a second. */
+const KICK = { away: 7, up: 2.6 };
 
 export interface Controls {
   /** Sideways and forwards as seen by the camera, each from -1 to 1. */
@@ -51,7 +54,7 @@ export interface PhysicsOptions {
 }
 interface Pose { position: Vector3; rotation: Quaternion }
 
-export interface Happened { touched: string[]; fell: boolean }
+export interface Happened { touched: string[]; /** Panes that have just been broken. */ broke: string[]; fell: boolean }
 
 export const startPhysics = (): Promise<void> => RAPIER.init();
 
@@ -63,6 +66,7 @@ export class Physics {
   #nodeOf = new Map<number, string>();
   #hero: Hero | null = null;
   #cars = new Map<string, Car>();
+  #glass: Glass[] = [];
   #driven: Car | null = null;
   #touching = new Set<string>();
   /** What an author is moving by hand right now. */
@@ -77,8 +81,18 @@ export class Physics {
     const within = (id: string | null, test: (id: string) => boolean): boolean => !!id && (test(id) || within(nodes.get(id)?.parent ?? null, test));
     const cars = works ? scene.nodes.filter((n) => n.kind?.is === 'car' && works.canWork(scene, n)
       && !within(n.parent, (id) => nodes.get(id)?.kind?.is === 'car')) : [];
-    const leaves = new Set(works ? scene.nodes.flatMap((n) => (n.kind?.is === 'door' && works.canWork(scene, n) ? [n.kind.leaf ?? n.id] : [])) : []);
-    const roles = new Set(scene.nodes.filter((n) => n.body || leaves.has(n.id) || n.id === scene.player?.node).map((n) => n.id));
+    // What moves or breaks is solid by itself, whatever part its author gave it.
+    const leaves = new Set<string>(), balls = new Set<string>(), sliding = new Set<string>(), panes = new Map<string, SceneNode>();
+    for (const n of works ? scene.nodes : []) {
+      if (!n.kind || !works!.canWork(scene, n)) continue;
+      if (n.kind.is === 'door') leaves.add(n.kind.leaf ?? n.id);
+      if (n.kind.is === 'ball') balls.add(n.id);
+      if (n.kind.is === 'glass') panes.set(n.kind.pane ?? n.id, n);
+      if (n.kind.is === 'drawer') for (const id of n.kind.drawers.length ? n.kind.drawers : [n.id]) sliding.add(id);
+    }
+    const cloths = new Set(works ? scene.nodes.flatMap((n) => (n.kind?.is === 'cloth' ? [n.kind.sheet ?? n.id] : [])) : []);
+    const working = new Set([...leaves, ...balls, ...sliding, ...panes.keys()]);
+    const roles = new Set(scene.nodes.filter((n) => n.body || working.has(n.id) || n.id === scene.player?.node).map((n) => n.id));
     for (const n of scene.nodes) stage.object(n.id).updateWorldMatrix(true, false);
     // Something the player can touch needs an outline, even when nobody gave it a part in the game.
     const touchable = new Set(scene.interactions.flatMap(({ when }) => (when.event === 'touch' ? [when.node] : [])));
@@ -86,18 +100,19 @@ export class Physics {
     const insidePlayer = (id: string) => within(id, (x) => x === scene.player?.node);
     const insideCar = (id: string) => within(id, (x) => cars.some((c) => c.id === x));
     for (const node of scene.nodes) {
-      const leaf = leaves.has(node.id);
-      const role = leaf ? 'solid' : node.body ?? (touchable.has(node.id) ? 'zone' : null);
+      const leaf = leaves.has(node.id), ball = balls.has(node.id);
+      const role = ball ? 'falling' : working.has(node.id) ? 'solid' : cloths.has(node.id) ? null : node.body ?? (touchable.has(node.id) ? 'zone' : null);
       if (!role || insidePlayer(node.id) || insideCar(node.id)) continue;
       const object = stage.object(node.id);
       // A handle would make a leaf as thick as it sticks out.
       const meshes = leaf && node.shape ? [object as Mesh] : meshesOf(object, roles);
       const position = new Vector3(), rotation = new Quaternion(), scale = new Vector3();
       object.matrixWorld.decompose(position, rotation, scale);
-      const outline = outlineOf(leaf ? { ...node, shape: undefined } : node, leaf ? 'falling' : role, object, meshes, scale);
+      const outline = ball ? roundOf(object, meshes) : outlineOf(leaf ? { ...node, shape: undefined } : node, leaf ? 'falling' : role, object, meshes, scale);
       if (!outline) continue;
       lowest = Math.min(lowest, boxOf(meshes).min.y);
-      const desc = role === 'falling' ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.8).setLinearDamping(0.05) : RAPIER.RigidBodyDesc.fixed();
+      if (ball && node.kind?.is === 'ball') outline.setRestitution(node.kind.bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max);
+      const desc = role === 'falling' ? RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(ball ? 0.35 : 0.8).setLinearDamping(0.05) : RAPIER.RigidBodyDesc.fixed();
       const body = this.#world.createRigidBody(desc.setTranslation(position.x, position.y, position.z).setRotation(rotation));
       const collider = this.#world.createCollider(outline.setSensor(role === 'zone').setFriction(0.7), body);
       this.#nodeOf.set(collider.handle, node.id);
@@ -108,6 +123,9 @@ export class Physics {
         if (old) carryOn(falling, old); else if (still) body.sleep();
         this.#falling.push(falling);
       } else this.#things.push(thing);
+      const pane = panes.get(node.id);
+      if (pane?.kind?.is !== 'glass') continue;
+      this.#glass.push(new works!.Glass(RAPIER, this.#world, pane, pane.kind, node, collider, stage, before ? before.#glass.find((g) => g.id === pane.id) : undefined));
     }
     for (const node of cars) {
       if (node.kind?.is !== 'car') continue;
@@ -136,7 +154,7 @@ export class Physics {
   /** Whether anything still moves by itself, so drawing can stop when nothing does. */
   get active(): boolean {
     return this.#hero !== null || this.#driven !== null || this.#falling.some(({ body }) => body.isEnabled() && !body.isSleeping())
-      || [...this.#cars.values()].some((c) => c.active) || [...this.#things, ...this.#falling].some((thing) => this.#changed(thing));
+      || [...this.#cars.values()].some((c) => c.active) || this.#glass.some((g) => g.active) || [...this.#things, ...this.#falling].some((thing) => this.#changed(thing));
   }
 
   /** Whether something was hidden or shown since the last step. What fell out of the world stays out. */
@@ -152,7 +170,10 @@ export class Physics {
     }
     for (const car of this.#cars.values()) car.drive(car === this.#driven ? controls : null);
     if (!this.#driven) this.#hero?.move(controls);
+    const speeds = this.#glass.some((g) => !g.broken) ? this.#speeds() : null;
     this.#world.step();
+    const broke = speeds ? this.#hits(speeds) : [];
+    for (const glass of this.#glass) glass.arrive(this.#bottom);
     for (const { body, now } of this.#falling) {
       now.position.copy(body.translation());
       now.rotation.copy(body.rotation());
@@ -167,7 +188,32 @@ export class Physics {
     }
     if (this.#driven) this.#hero?.sitIn(this.#driven.position);
     else if (this.#hero && this.#hero.position.y < this.#bottom) { this.#hero.goBack(); fell = true; }
-    return { touched: this.#arrived(), fell };
+    return { touched: this.#arrived(), broke, fell };
+  }
+
+  /** How fast everything goes that could break something. */
+  #speeds(): { body: RigidBody; speed: Vector3 }[] {
+    const bodies = [...this.#falling.map((f) => f.body), ...[...this.#cars.values()].map((c) => c.body)];
+    return bodies.filter((b) => b.isEnabled() && b.isDynamic() && !b.isSleeping()).map((body) => ({ body, speed: new Vector3().copy(body.linvel()) }));
+  }
+
+  /** Breaks the panes that were hit hard enough. What broke them flies on, a little slower. */
+  #hits(before: { body: RigidBody; speed: Vector3 }[]): string[] {
+    const broke: string[] = [];
+    for (const glass of this.#glass) {
+      if (glass.broken || !glass.collider.isEnabled()) continue;
+      for (const { body, speed } of before) {
+        if (Math.abs(speed.dot(glass.through)) < glass.kind.strength) continue;
+        let met = false;
+        this.#world.contactPair(glass.collider, body.collider(0), (contact) => { met ||= contact.numContacts() > 0; });
+        if (!met) continue;
+        glass.shatter(new Vector3().copy(body.translation()), speed);
+        body.setLinvel(speed.clone().multiplyScalar(0.8), true);
+        broke.push(glass.id);
+        break;
+      }
+    }
+    return broke;
   }
 
   /** What the player, or the car it drives, has started touching. Leaving takes a wider gap than arriving, or a wobble would count twice. */
@@ -198,6 +244,7 @@ export class Physics {
       place(object, position.lerpVectors(before.position, now.position, share), rotation.slerpQuaternions(before.rotation, now.rotation, share));
     }
     for (const car of this.#cars.values()) if (car.id !== this.#held) car.show(share);
+    for (const glass of this.#glass) glass.show(share);
     if (!this.#driven) { if (this.#scene.player?.node !== this.#held) this.#hero?.show(share); return; }
     if (this.#scene.player?.camera === 'fixed') return;
     const { position: from, target } = this.#driven.view(share);
@@ -206,7 +253,10 @@ export class Physics {
     this.stage.moveShadows(...(target.round().toArray() as [number, number, number]));
   }
 
-  dispose(): void { this.#world.free(); }
+  dispose(): void {
+    for (const glass of this.#glass) glass.leave();
+    this.#world.free();
+  }
 
   // Driving
 
@@ -229,6 +279,37 @@ export class Physics {
     this.#driven = null;
     this.#hero?.stepOut(car.exits(this.#hero.radius, this.#hero.height), car);
   }
+
+  /** A pane, for tests. */
+  glass(id: string): Glass | undefined { return this.#glass.find((g) => g.id === id); }
+
+  // Balls
+
+  get balls(): (Round & { id: string })[] {
+    return this.#falling.flatMap(({ node, body, collider, now }) => (node.kind?.is === 'ball' && body.isEnabled() ? [{ id: node.id, ...middleOf(collider, now), radius: collider.radius() }] : []));
+  }
+
+  /** Sends a ball off, away from someone. */
+  kick(id: string, from: Place): boolean {
+    const ball = this.balls.find((b) => b.id === id);
+    if (!ball) return false;
+    const way = new Vector3(ball.x - from.x, 0, ball.z - from.z);
+    if (way.lengthSq() < 1e-6) way.set(0, 0, -1);
+    this.throw(id, way.setLength(KICK.away).setY(KICK.up));
+    return true;
+  }
+  /** Gives a ball a speed, rolling along as it goes. */
+  throw(id: string, { x, y, z }: Place): void {
+    const { body, collider } = this.#falling.find((f) => f.node.id === id)!;
+    body.setLinvel({ x, y, z }, true);
+    body.setAngvel({ x: z / collider.radius(), y: 0, z: -x / collider.radius() }, true);
+  }
+
+  /** How fast the player walks, for whoever moves its legs. */
+  get pace(): number { return this.#hero && !this.#driven ? this.#hero.pace : 0; }
+
+  /** Who and what is around, for things that work without physics. */
+  get company(): Company { return { visitor: this.visitor, inTheWay: this.inTheWay, balls: this.balls }; }
 
   /** Whoever doors open for: the player, or a car with someone in it. */
   get visitor(): Upright | null {
@@ -368,7 +449,7 @@ class Hero {
     }
 
     this.body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(...this.position.toArray()));
-    world.createCollider(RAPIER.ColliderDesc.capsule(this.#half, this.#radius), this.body);
+    world.createCollider(RAPIER.ColliderDesc.capsule(this.#half, this.#radius).setCollisionGroups(PAST_SHARDS), this.body);
     this.#capsule = new RAPIER.Capsule(this.#half, this.#radius);
 
     this.#cameraAt = this.#start.clone();
@@ -389,6 +470,7 @@ class Hero {
   }
 
   get radius(): number { return this.#radius; }
+  get pace(): number { return Math.hypot(this.position.x - this.#before.x, this.position.z - this.#before.z) / STEP; }
   get height(): number { return 2 * (this.#half + this.#radius); }
   get start(): Vector3 { return this.#start.clone().setY(this.#start.y - this.height / 2); }
   get upright(): Upright {
@@ -525,7 +607,7 @@ class Hero {
         found.push({ normal: new Vector3().copy(contact.normal1), depth: -contact.distance, body: c.parent() });
       }
       return true;
-    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, this.body);
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, PAST_SHARDS, undefined, this.body);
     return found;
   }
 
@@ -564,6 +646,22 @@ class Hero {
 function isSeen(object: Object3D): boolean {
   for (let o: Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
   return true;
+}
+
+/** The middle of a ball, which is not always the origin of its object. */
+const middleOf = (collider: Collider, { position, rotation }: Pose): Place => {
+  const from = collider.translationWrtParent();
+  const { x, y, z } = new Vector3(from?.x, from?.y, from?.z).applyQuaternion(rotation).add(position);
+  return { x, y, z };
+};
+
+/** A ball around everything that is drawn. */
+function roundOf(object: Object3D, meshes: Mesh[]): ColliderDesc | null {
+  const toBody = new Matrix4().compose(object.getWorldPosition(new Vector3()), object.getWorldQuaternion(new Quaternion()), new Vector3(1, 1, 1)).invert();
+  const box = boxOf(meshes, toBody);
+  if (box.isEmpty()) return null;
+  const size = box.getSize(new Vector3());
+  return RAPIER.ColliderDesc.ball(Math.max(size.x + size.y + size.z, 0.03) / 6).setTranslation(...box.getCenter(new Vector3()).toArray());
 }
 
 const PLANE_THICKNESS = 0.1;

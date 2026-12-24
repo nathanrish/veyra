@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { CAMERA, flatten, thingOf, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
+import { CAMERA, canPlay, flatten, thingOf, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { CameraPanel } from './CameraPanel.tsx';
@@ -66,7 +66,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
         </Field>
       ) : <h2>{name}</h2>}
       {thing && mode !== 'animate' && <button onClick={() => store.select(thing.id)}>Select the whole {thing.name || thing.kind!.is}</button>}
-      {mode === 'shape' && node.kind && <KindPanel {...{ store, node }} />}
+      {mode === 'shape' && node.kind && <KindPanel {...{ store, scene: state.scene, node }} />}
       {parts.length > 0 && (
         <Field label="Part">
           {(id) => (
@@ -123,7 +123,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
           <button className="danger" onClick={() => store.remove(node.id)}>Delete</button>
         </div>
       </>}
-      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <><KindPanel {...{ store, node }} />{(!node.kind || node.kind.is === 'lamp') && <RolePanel {...{ store, state, node }} />}<Reactions {...{ store, state, node }} /></>)}
+      {mode === 'play' && (light ? <p className="quiet">Visitors cannot press a light. Select an object to make it react.</p> : <><KindPanel {...{ store, scene: state.scene, node }} />{canPlay(node.kind) && <RolePanel {...{ store, state, node }} />}<Reactions {...{ store, state, node }} /></>)}
     </>
   );
 }

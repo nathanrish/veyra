@@ -13,6 +13,11 @@ Ideas 1 and 3 (for one person) of [the six features](the-six-features.md). You p
 - **You can play inside the studio.** This replaces the decision in phase 4 that games run only in Preview. Nothing moves until the author presses Play here, and Preview stays for seeing the published page.
 - **One press decides who has the hands.** While it runs, the bar over the picture has Play it and Change it. In Play it, presses and keys go to the game. In Change it, the game runs on while the author turns the view and moves things by their handles.
 - **E uses what is near.** So does a press on it. A scene without a player can be used too: everything answers to a press, or to Tab and Enter.
+- **A switch takes over.** A door that is joined to a switch waits for the switch instead of opening for whoever walks up. A new switch is joined to the nearest lamp or fan, so it does something at once. It turns everything off if anything is on, and otherwise turns everything on.
+- **Cloth is Veyra's own small net of threads, not part of the physics.** So it can never push anybody, and a page with a curtain does not download the physics. It sleeps when nobody is near. Wind keeps it awake.
+- **Glass is hit, not touched.** A ball, a car or something falling breaks it. Walking into it does not. "When it breaks" is a reaction, as "when it opens" is for doors and drawers.
+- **A character uses the clips that came with it,** found by their names. A walk that leaves its place is made to stay there, since moving is up to the player. Without clips it still moves and turns, but its legs stay still. A character that nobody plays only stands.
+- **Whoever asked for less movement** sees fans off, still air and still bystanders. What they set off themselves still moves.
 - **A door waits.** It never shuts on someone in its way, and never pushes them.
 - **Only what the author changes is kept.** Where play has pushed things is forgotten when it stops.
 
@@ -26,7 +31,7 @@ Kinds made by users, objects with several kinds, steering that feels like a raci
 
 ## Stories and criteria
 
-Slice 9A is built. Every other criterion is `later` until its slice is.
+Slices 9A and 9C are built. The other kinds came before recognition, because there has to be something to recognise. Every other criterion is `later` until its slice is.
 
 ### S9-1: Ready-made things
 
@@ -88,10 +93,10 @@ As an author, I have enough kinds to make a room feel alive.
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P9-20 | later | A drawer slides and stops. A switch works the lamps, doors and fans that it is joined to. A fan spins. A ball bounces and rolls. |
-| P9-21 | later | Cloth hangs from its top edge and moves out of the player's way. It holds still when nothing touches it. |
-| P9-22 | later | Glass breaks into pieces when hit hard enough. Playing again makes it whole. |
-| P9-23 | later | A character with a skeleton stands, walks and turns when it is the player, using its own walking clip if it has one. |
+| P9-20 | auto | A drawer slides and stops. A switch works the lamps, doors and fans that it is joined to. A fan spins. A ball bounces and rolls. |
+| P9-21 | auto | Cloth hangs from its top edge and moves out of the player's way. It holds still when nothing touches it. |
+| P9-22 | auto | Glass breaks into pieces when hit hard enough. Playing again makes it whole. |
+| P9-23 | auto | A character with a skeleton stands, walks and turns when it is the player, using its own walking clip if it has one. |
 
 ### S9-7: Safe and light
 

@@ -4,6 +4,14 @@ import { Box3, Mesh, Quaternion, Vector3, type BufferGeometry, type Matrix4, typ
 
 export const UP = new Vector3(0, 1, 0);
 
+/** Splinters are a group of their own. The player and cars pass through them, so that nobody gets stuck on one. */
+const SHARDS = 0x0002;
+const EVERYTHING = 0xffff;
+/** For whoever passes through splinters. */
+export const PAST_SHARDS = ((EVERYTHING << 16) | (EVERYTHING & ~SHARDS)) >>> 0;
+/** For the splinters themselves. */
+export const AS_SHARDS = ((SHARDS << 16) | EVERYTHING) >>> 0;
+
 /** The shorter way round from one heading to another. */
 export const turn = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
