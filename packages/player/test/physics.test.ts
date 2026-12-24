@@ -56,6 +56,11 @@ describe('edited shapes', () => {
     expect(w.at('die').y).toBeGreaterThan(-0.4);
     expect(w.at('die').y).toBeLessThan(1);
   });
+  it.each(['solid', 'falling'])('P9-11 a thin post that Rapier finds no skin for can be %s', (body) => {
+    const w = world([{ ...floor, position: [0, -0.745, 0] }, { ...hero, position: [4, 0, 0] }, { id: 'post', scale: [0.18, 1.49, 0.03], shape: { type: 'cylinder' }, body }]);
+    w.go(3);
+    expect(w.at('post').y).toBeGreaterThan(-0.75);
+  });
 });
 
 describe('the player', () => {

@@ -2,7 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Collider, RigidBody, World } from '@dimforge/rapier3d-compat';
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, Quaternion, Vector3, type Material, type Object3D } from 'three';
 import type { SceneNode } from '@veyra/core';
-import { AS_SHARDS, cornersOf, meshesOf } from './space.ts';
+import { AS_SHARDS, cornersOf, meshesOf, skinAround } from './space.ts';
 import type { KindOf, Objects } from './working.ts';
 
 type Point = [number, number];
@@ -88,7 +88,7 @@ export class Glass {
     const { rapier, world } = this;
     const body = world.createRigidBody(rapier.RigidBodyDesc.dynamic().setTranslation(...at.position.toArray()).setRotation(at.rotation).setAngularDamping(1.2).setLinearDamping(0.1));
     if (old) { body.setLinvel(old.linvel(), true); body.setAngvel(old.angvel(), true); if (!old.isEnabled()) body.setEnabled(false); }
-    const hull = rapier.ColliderDesc.convexHull(corners) ?? rapier.ColliderDesc.ball(this.#thick / 2);
+    const hull = skinAround(rapier, corners) ?? rapier.ColliderDesc.ball(this.#thick / 2);
     world.createCollider(hull.setFriction(0.6).setCollisionGroups(AS_SHARDS), body);
     const copy = () => ({ position: at.position.clone(), rotation: at.rotation.clone() });
     object.position.copy(at.position);

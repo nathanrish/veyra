@@ -1,7 +1,7 @@
 import RAPIER, { type Collider, type ColliderDesc, type RigidBody, type World } from '@dimforge/rapier3d-compat';
 import { Box3, Matrix4, Quaternion, Vector3, type BufferGeometry, type Mesh, type Object3D } from 'three';
 import { sameStand, type Scene, type SceneNode } from '@veyra/core';
-import { boxOf, cornersOf, meshesOf, PAST_SHARDS, place, turn, UP } from './space.ts';
+import { boxOf, cornersOf, meshesOf, PAST_SHARDS, place, skinAround, turn, UP } from './space.ts';
 import type { Car, Company, Glass, Place, Round, Upright } from './things.ts';
 
 /** Loaded only for scenes that need it: Rapier is larger than the rest of the player. */
@@ -691,8 +691,8 @@ function outlineOf(node: SceneNode, role: string, object: Object3D, meshes: Mesh
   });
   // An edited shape stands with all its hollows. When it falls, or only notices, the tightest skin around it has to do.
   if (node.shape && meshes.length === 1 && !(node.shape.mesh && role === 'solid')) {
-    const hull = ColliderDesc.convexHull(parts[0]!.corners);
-    if (hull) return hull; // Something flat has none, and gets a thin box.
+    const skin = skinAround(RAPIER, parts[0]!.corners);
+    if (skin) return skin;
   }
   if (role !== 'solid') {
     const box = new Box3();
