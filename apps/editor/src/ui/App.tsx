@@ -43,7 +43,7 @@ export function App({ store }: { store: EditorStore }) {
   const [guided, setGuided] = useState(() => recall('guide'));
   const guide = (project: string) => { setGuided(project); remember('guide', project); };
   const [firstStop, setFirstStop] = useState(0);
-  const stage = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   // The windows cover the picture, so nothing should go on unseen behind them.
   useEffect(() => { if (open) store.stopPlay(); }, [store, open]);
   const play = (stop: number) => { setFirstStop(stop); setOpen('preview'); };
@@ -101,28 +101,39 @@ export function App({ store }: { store: EditorStore }) {
           <button className="symbol" aria-label="Undo" onClick={() => store.undo()} disabled={!state.undoLabel} title={`Undo${state.undoLabel ? `: ${state.undoLabel}` : ''}`}><Icon name="undo" /></button>
           <button className="symbol" aria-label="Redo" onClick={() => store.redo()} disabled={!state.redoLabel} title={`Redo${state.redoLabel ? `: ${state.redoLabel}` : ''}`}><Icon name="redo" /></button>
           <button onClick={() => setOpen('projects')}>Projects</button>
-          <button onClick={download} title="Download the project file">Download</button>
+          <button onClick={download} title="Download the project file. It holds the history too, so whoever gets it can see how the scene was made.">Download</button>
           <button className="play-here" aria-pressed={state.running !== null} title="Play the scene right here, and change it while it runs" onClick={() => (state.running ? store.stopPlay() : store.startPlay())}>
             <Icon name={state.running ? 'stop' : 'play'} fill="currentColor" />{state.running ? 'Stop' : 'Play here'}</button>
           <button className="to-preview" onClick={() => play(0)}>Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
       </header>
-      <SceneList {...{ store, state }} />
-      <main ref={stage} className="viewport">
+      <SceneList {...{ store, state, viewport }} />
+      <main className={state.compare ? 'viewport comparing' : 'viewport'}>
+        <div ref={stage} className="picture" />
+        {state.compare && <>
+          <Beside viewport={viewport} />
+          <p className="which">{store.versionName(state.version)}</p>
+          <p className="which there">{state.compare.name}</p>
+        </>}
         <div className="tools" role="group" aria-label="Tool">
           {TOOLS.map(({ tool, name, key, icon }) => (
             <button key={tool} className="symbol" aria-label={name} aria-pressed={state.tool === tool} title={`${name} (${key.toUpperCase()})`} onClick={() => store.setTool(tool)}><Icon name={icon} /></button>
           ))}
         </div>
+        {state.look !== null && !state.running && <div className="banner past">
+          {state.mending && state.shaping ? <p>Press the part that “{state.steps.find((s) => s.id === state.mending)?.label}” should work on</p>
+            : <p>Step {state.look + 1} of {state.steps.length}. A change made here goes in after it.</p>}
+          <button onClick={() => store.lookAt(null)}>Back to now</button>
+        </div>}
         {state.running && <PlayBar {...{ store }} running={state.running} />}
-        {state.timelineId && <div className="banner">
+        {state.timelineId && state.look === null && <div className="banner">
           <p className="recording">Recording into {store.timelineName(state.timelineId)}</p>
           <button aria-pressed={state.through === CAMERA} onClick={() => store.lookThrough(state.through ? null : CAMERA)}>Visitor's view</button>
         </div>}
-        {state.through && state.through !== CAMERA && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
-        {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && <AddBar {...{ store, viewport }} />}
-        {guided === state.projectId && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
+        {state.through && state.through !== CAMERA && state.look === null && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
+        {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && !state.compare && <AddBar {...{ store, viewport }} />}
+        {guided === state.projectId && !state.compare && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
@@ -137,6 +148,13 @@ export function App({ store }: { store: EditorStore }) {
       {open === 'preview' && <Preview store={store} firstStop={firstStop} onClose={() => setOpen(null)} />}
     </div>
   );
+}
+
+/** Where the 3D view draws the other version. */
+function Beside({ viewport }: { viewport: Viewport | null }) {
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => viewport?.besides(place.current!), [viewport]);
+  return <div ref={place} className="picture there" />;
 }
 
 function Shortcuts({ onClose }: { onClose: () => void }) {

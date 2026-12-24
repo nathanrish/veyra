@@ -18,6 +18,8 @@ const press = (seed) => async () => {
   page.on('dialog', (d) => d.dismiss());
   const next = random(seed);
   const log = [];
+  // Every other run starts with two versions, or it would rarely get to comparing them.
+  if (seed % 2 === 0) { await button(page, 'History').click(); await button(page, 'New version').click(); }
   try {
     for (let i = 0; i < steps; i++) {
       const roll = next(), a = next(), b = next();
@@ -55,10 +57,13 @@ const press = (seed) => async () => {
     }
     // Loading checks the whole scene, so surviving a reload means it stayed valid.
     await page.waitForFunction(() => window.veyraEditor.store.state.save === 'saved');
-    const before = await page.evaluate(() => window.veyraEditor.store.state.scene);
+    // Doing every step again has to give the same scene, or the history would be thrown away here.
+    const kept = () => page.evaluate(() => { const { store } = window.veyraEditor; return { scene: store.finished, steps: store.state.steps, versions: store.state.versions }; });
+    const before = await kept();
     await page.reload();
     await page.waitForFunction(() => window.veyraEditor?.viewport);
-    assert.deepEqual(await page.evaluate(() => window.veyraEditor.store.state.scene), before);
+    assert.deepEqual(await kept(), before);
+    log.push(`${before.steps.length} steps in the history`);
     await button(page, 'Undo').waitFor();
     await close();
   } catch (e) {

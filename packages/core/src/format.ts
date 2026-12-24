@@ -9,6 +9,7 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+export const MOST_COUNTERS = 10;
 /** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
 export const MOST_LAMPS = 8;
 /** Any further, and the leaf would go through its own frame. */
@@ -250,7 +251,7 @@ const sceneSchema = z.strictObject({
   timelines: z._default(z.array(timeline), []),
   /** Its presence makes the scene a game. */
   player: z.optional(player),
-  counters: z._default(z.array(counter).check(z.maxLength(10)), []),
+  counters: z._default(z.array(counter).check(z.maxLength(MOST_COUNTERS)), []),
   interactions: z._default(
     z.array(z.strictObject({ when: event, do: z.array(action).check(z.minLength(1)) })), [],
   ),
@@ -288,9 +289,7 @@ export function parseScene(input: unknown): Scene {
     ]);
   }
   const result = sceneSchema.safeParse(input);
-  if (!result.success) {
-    throw new SceneError(result.error.issues.map((i) => `${i.path.join('.') || 'scene'}: ${i.message}`));
-  }
+  if (!result.success) throw new SceneError(inWords(result.error));
   const problems = findBrokenReferences(result.data);
   if (problems.length) throw new SceneError(problems);
   return result.data;
@@ -299,8 +298,18 @@ export function parseScene(input: unknown): Scene {
 /** The other nodes a kind needs in order to work. */
 export const partsOfKind = (kind: Kind | undefined): string[] => (kind?.is === 'door' ? (kind.leaf ? [kind.leaf] : []) : kind?.is === 'car' ? kind.wheels : []);
 
+/** Shapes that were found in order. They never change, so one look is enough. */
+const sound = new WeakSet<object>();
+
+/** What does not fit the format in a scene, or in some parts of one. */
+export function findMisfits(scene: Partial<Scene>): string[] {
+  const result = sceneSchema.safeParse(scene);
+  return result.success ? [] : inWords(result.error);
+}
+const inWords = (error: { issues: { path: PropertyKey[]; message: string }[] }): string[] => error.issues.map((i) => `${i.path.join('.') || 'scene'}: ${i.message}`);
+
 /** What a schema cannot express: ids that must be unique or exist, and properties that must fit. */
-function findBrokenReferences(scene: Scene): string[] {
+export function findBrokenReferences(scene: Scene): string[] {
   const problems: string[] = [];
   const unique = (kind: string, items: { id: string }[]) => {
     const seen = new Set<string>();
@@ -334,8 +343,9 @@ function findBrokenReferences(scene: Scene): string[] {
     if ([n.asset, n.shape, n.light].filter(Boolean).length > 1) {
       problems.push(`node "${n.id}" can be a model, a shape or a light, not several`);
     }
-    const fault = n.shape?.mesh && faultOf(n.shape.mesh);
+    const fault = n.shape?.mesh && !sound.has(n.shape.mesh) && faultOf(n.shape.mesh);
     if (fault) problems.push(`the shape of "${n.id}" is damaged: ${fault}`);
+    else if (n.shape?.mesh) sound.add(n.shape.mesh);
     if (n.light && n.body) problems.push(`light "${n.id}" cannot be ${n.body}`);
     if (n.light && n.kind) problems.push(`light "${n.id}" cannot be a ${n.kind.is}`);
     for (const part of partsOfKind(n.kind)) if (!nodes.has(part)) problems.push(`${n.kind!.is} "${n.id}" is missing its part "${part}"`);

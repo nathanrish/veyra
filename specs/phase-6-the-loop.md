@@ -19,7 +19,7 @@ It is a thin version of each step, joined up. It does not try to match either pr
 | Question | Choice | Why, and what it costs |
 | --- | --- | --- |
 | Own mesh code or a library? | Our own small set of operations in `packages/core`, with no 3D code in it. | No maintained library with an open licence does this. See below. Costs us tests for every operation. |
-| How is an edited shape stored? | As corners and many-sided faces in the scene, not as triangles or as a list of steps. | Faces stay whole, so they can be edited again. A scene grows by about 1 KB for every 30 faces. Steps cannot be changed afterwards, only undone. |
+| How is an edited shape stored? | As corners and many-sided faces in the scene, not as triangles or as a list of steps. | Faces stay whole, so they can be edited again. A scene grows by about 1 KB for every 30 faces. Phase 10 keeps the steps beside the scene, so they can be changed. |
 | When does a box become editable? | On its first change in shape mode. Until then it stays a plain box. | Old scenes stay as they are, and physics keeps its exact, cheap outline for plain shapes. |
 | What do edited shapes bump with? | Standing still: their real surface. Falling: the tightest outline without hollows. | Hollow falling things act as if they were filled. |
 | Is a journey part of the timeline? | No. It is its own list of stops. A stop names a camera, how to get there, and what moves on to the next one. | A timeline has one clock, and a journey may wait for a click. A scene uses a journey or an animated camera, not both. |

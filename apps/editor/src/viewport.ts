@@ -1,5 +1,5 @@
 import {
-  Box3, BoxGeometry, BoxHelper, BufferGeometry, Euler, Float32BufferAttribute, Color, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh,
+  Box3, Box3Helper, BoxGeometry, BoxHelper, BufferGeometry, Euler, Float32BufferAttribute, Color, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh,
   MeshBasicMaterial, PerspectiveCamera, Quaternion, SphereGeometry, Vector3, type Object3D,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -9,6 +9,7 @@ import { mount, type Player } from '@veyra/player';
 import { showLamp } from '@veyra/player/things';
 import { SceneView, type Setter } from '@veyra/player/view';
 import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, type Property, type Scene, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import type { Item, Side } from '@veyra/core/versions';
 import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
 import { meshOf } from './shaping.ts';
@@ -22,6 +23,9 @@ const GROUPS: Record<Tool, string> = { translate: 'position', rotate: 'rotation'
 
 /** The same as what is chosen in the panels. */
 const ACCENT = 0x7aa2ff;
+
+/** What only this version changed, what only the other one did, and what both did. The same as in the list of differences. */
+const MARKS: Record<Item['by'], number> = { here: 0x7aa2ff, there: 0x62cf8a, both: 0xf2b84b };
 
 /** Closer than this to the free camera, a camera in the scene would only fill the picture with its own lines. */
 const TOO_CLOSE = 0.8;
@@ -51,6 +55,9 @@ export class Viewport {
   /** Where the free view stood before play began, and what is played from if there is nobody to follow. */
   #left: { position: Vector3; target: Vector3 } | null = null;
   #playedFrom: Scene['camera'] | null = null;
+  /** Another version of the scene in a picture of its own, seen from the same place. */
+  #other: { view: SceneView; camera: PerspectiveCamera; orbit: OrbitControls } | null = null;
+  #differences = new Map<SceneView, Group>();
   #frame = 0;
   #abort = new AbortController();
   #unsubscribe: (() => void)[];
@@ -134,8 +141,12 @@ export class Viewport {
 
   focus(id: string): void {
     const box = new Box3().setFromObject(this.#view.object(id));
-    const center = box.isEmpty() ? this.#view.object(id).getWorldPosition(new Vector3()) : box.getCenter(new Vector3());
-    const radius = box.isEmpty() ? 1 : Math.min(box.getSize(new Vector3()).length() / 2, 15);
+    if (box.isEmpty()) box.setFromCenterAndSize(this.#view.object(id).getWorldPosition(new Vector3()), new Vector3(1, 1, 1).multiplyScalar(2 / Math.sqrt(3)));
+    this.#frameBox(box);
+  }
+  #frameBox(box: Box3): void {
+    const center = box.getCenter(new Vector3());
+    const radius = Math.min(box.getSize(new Vector3()).length() / 2, 15);
     const away = this.#camera.position.clone().sub(this.#orbit.target).normalize();
     const shorterFov = this.#fov / DEG;
     this.#orbit.target.copy(center);
@@ -175,6 +186,74 @@ export class Viewport {
     this.#render(); // A change made just now may not have been drawn yet.
     const object = this.#markers.get(id) ?? this.#view.object(id);
     return this.#onPage(object.getWorldPosition(new Vector3()));
+  }
+
+  // Comparing
+
+  /** Draws the version that is compared with in another place, until the answer is called. */
+  besides(container: HTMLElement): () => void {
+    const { compare } = this.#shown;
+    if (!compare) return () => {};
+    const view = new SceneView(container, compare.scene, this.store.models, () => this.#render());
+    view.canvas.style.touchAction = 'none';
+    view.canvas.setAttribute('aria-label', `3D view of ${compare.name}`);
+    // Turning either picture turns both.
+    const orbit = new OrbitControls(this.#camera, view.canvas);
+    orbit.target = this.#orbit.target;
+    orbit.maxDistance = this.#orbit.maxDistance;
+    orbit.addEventListener('change', this.#redraw);
+    this.#other = { view, camera: new PerspectiveCamera(40, 1, 0.05, 500), orbit };
+    this.#markDifferences();
+    this.#redraw();
+    return () => {
+      if (this.#other?.view !== view) return;
+      this.#other = null;
+      orbit.dispose();
+      this.#markDifferences();
+      view.dispose();
+      this.#redraw();
+    };
+  }
+
+  /** Puts a box around everything that differs, in both pictures. */
+  #markDifferences(): void {
+    for (const group of this.#differences.values()) { group.removeFromParent(); for (const box of group.children as Box3Helper[]) box.dispose(); }
+    this.#differences.clear();
+    const { compare } = this.#shown;
+    if (!compare || !this.#other) return;
+    for (const [side, view] of [['here', this.#view], ['there', this.#other.view]] as const) {
+      const group = new Group();
+      for (const item of compare.merging.items) {
+        const box = this.#boxOf(item, side);
+        if (box) group.add(new Box3Helper(box.expandByScalar(0.03), MARKS[item.ask ? 'both' : item.by]));
+      }
+      view.three.add(group);
+      this.#differences.set(view, group);
+    }
+  }
+  /** The room that something takes up in one of the two versions, or null if it is not there. */
+  #boxOf(item: Item, side: Side): Box3 | null {
+    const view = side === 'here' ? this.#view : this.#other?.view, scene = side === 'here' ? this.#shown.scene : this.#shown.compare?.scene;
+    const box = new Box3();
+    if (!view || !scene) return null;
+    for (const { id, light } of scene.nodes) {
+      if (!item.nodes.includes(id) || (light && light.type !== 'lamp')) continue;
+      const object = view.object(id);
+      object.updateWorldMatrix(true, true);
+      if (light) box.union(new Box3().setFromCenterAndSize(object.getWorldPosition(new Vector3()), new Vector3(0.3, 0.3, 0.3))); else box.expandByObject(object);
+    }
+    return box.isEmpty() ? null : box;
+  }
+  /** Goes to something that differs, wherever it is. */
+  showItem(item: Item): void {
+    const boxes = (['here', 'there'] as const).flatMap((side) => this.#boxOf(item, side) ?? []);
+    if (boxes.length) this.#frameBox(boxes.reduce((all, b) => all.union(b)));
+    const { scene } = this.#shown;
+    if (scene.nodes.some((n) => n.id === item.id)) this.store.select(item.id);
+  }
+  /** The two scenes as they are drawn. Used by the browser tests. */
+  get marks(): { here: number; there: number } | null {
+    return this.#other && { here: this.#differences.get(this.#view)!.children.length, there: this.#differences.get(this.#other.view)!.children.length };
   }
 
   // Playing
@@ -248,6 +327,9 @@ export class Viewport {
     this.#outline?.dispose();
     for (const marker of [...this.#markers.values(), ...this.#lamps.values()]) freeMarker(marker);
     this.#shape.dispose();
+    this.#other?.orbit.dispose();
+    this.#other?.view.dispose();
+    this.#other = null;
     this.#view.dispose();
   }
 
@@ -257,6 +339,10 @@ export class Viewport {
     if (state.scene !== before.scene) {
       if (this.#live) this.#live.update(this.#staged(state.scene)); else this.#view.update(state.scene, this.store.models);
       this.#bound = null; // Objects may have been rebuilt.
+    }
+    if (this.#other && state.compare && state.compare !== before.compare) {
+      if (state.compare.scene !== before.compare?.scene) this.#other.view.update(state.compare.scene, this.store.models);
+      this.#markDifferences();
     }
     if (!this.#live && (state.scene !== before.scene || state.timelineId !== before.timelineId)) this.#pose();
     if (state.scene.cameras !== before.scene.cameras) this.#syncMarkers();
@@ -274,6 +360,7 @@ export class Viewport {
     this.#handles.setSpace(shaped ? 'local' : 'world');
     this.#handles.setMode(state.selection ? state.tool : 'translate');
     if (!this.#handles.dragging) this.#orbit.enabled = !state.through && !this.#playing;
+    if (this.#other) this.#other.orbit.enabled = !state.through;
     this.#placeMarkers();
     this.#showSelection();
     if (state.running !== before.running) {
@@ -306,7 +393,7 @@ export class Viewport {
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
     const { shaping } = this.#shown;
     const object = through || this.#playing ? null
-      : shaping ? (shaping.chosen.length ? this.#shape.grip : null)
+      : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
     if (object !== (this.#handles.object ?? null)) {
@@ -381,7 +468,10 @@ export class Viewport {
     const object = this.#handles.object;
     if (this.#shown.shaping) {
       const mesh = this.#shape.dragged, before = meshOf(this.store.shaped!);
-      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) this.store.setMesh(`${LABELS[tool]} part of`, mesh);
+      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) {
+        const { scale } = this.store.shaped!, within = this.#shape.scale.map((v, i) => (scale[i] ? Number((v / scale[i]!).toPrecision(6)) : 1)) as [number, number, number];
+        this.store.moveParts(`${LABELS[tool]} part of`, { ...this.#shape.movement, ...(within.some((v) => v !== 1) ? { within } : {}) });
+      }
       return;
     }
     if (!id && object && panel && panel !== 'journey') {
@@ -484,12 +574,21 @@ export class Viewport {
     if (this.#live) this.#outline?.update();
     if (through) {
       this.#view.aim(this.#view.poseOf(through === CAMERA ? null : through));
+      this.#other?.view.aim(this.#view.poseOf(through === CAMERA ? null : through));
+      this.#other?.view.draw();
       return this.#view.draw();
     }
     this.#placeMarkers();
     this.#view.frame(this.#camera, this.#fov);
     this.#grid.show(this.#orbit.target, this.#camera.position, new Color(this.#shown.scene.background));
     this.#view.draw(this.#camera, this.#orbit.target);
+    if (this.#other) {
+      const { view, camera } = this.#other;
+      camera.position.copy(this.#camera.position);
+      camera.quaternion.copy(this.#camera.quaternion);
+      view.frame(camera, this.#fov);
+      view.draw(camera, this.#orbit.target);
+    }
     const { renderer } = this.#view;
     renderer.autoClear = false;
     this.#compass.render(renderer);

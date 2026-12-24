@@ -1,7 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { parseScene, type Scene } from '@veyra/core';
+import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
-interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene }
+interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene; /** How it was made. Projects from before phase 10 have none. */ recipe?: object }
 interface Schema extends DBSchema {
   projects: { key: string; value: ProjectRow };
   /** Keyed by [project id, file path], so a project's models can be listed and removed together. */
@@ -33,22 +34,19 @@ export class ProjectStorage {
     return rows.map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  async load(id: string): Promise<{ scene: Scene; files: Map<string, ArrayBuffer>; revision: number }> {
+  async load(id: string): Promise<{ scene: Scene; recipe: unknown; files: Map<string, ArrayBuffer>; revision: number }> {
     const tx = this.db.transaction(['projects', 'assets']);
     const row = await tx.objectStore('projects').get(id);
     if (!row) throw new Error('That project is no longer in this browser');
     const files = new Map<string, ArrayBuffer>();
-    for (const { file } of row.scene.assets) {
-      const bytes = await tx.objectStore('assets').get([id, file]);
-      if (!bytes) throw new Error(`${file} is missing from this browser's storage`);
-      files.set(file, bytes);
-    }
+    for (const [, file] of await tx.objectStore('assets').getAllKeys(projectRange(id))) files.set(file, (await tx.objectStore('assets').get([id, file]))!);
+    for (const { file } of row.scene.assets) if (!files.has(file)) throw new Error(`${file} is missing from this browser's storage`);
     // Checked like any other file, so a scene saved by an older Veyra gains new defaults.
-    return { scene: parseScene(row.scene), files, revision: row.revision };
+    return { scene: parseScene(row.scene), recipe: row.recipe, files, revision: row.revision };
   }
 
   /** Writes the scene and its models together, so a crash never leaves one without the other. */
-  async save(id: string, scene: Scene, files: ReadonlyMap<string, ArrayBuffer>, revision: number): Promise<number> {
+  async save(id: string, scene: Scene, files: ReadonlyMap<string, ArrayBuffer>, revision: number, recipe?: Recipe): Promise<number> {
     const tx = this.db.transaction(['projects', 'assets'], 'readwrite');
     const projects = tx.objectStore('projects');
     const assets = tx.objectStore('assets');
@@ -57,12 +55,12 @@ export class ProjectStorage {
       await tx.done.catch(() => {});
       throw new ConflictError();
     }
-    const wanted = new Set(scene.assets.map((a) => a.file));
+    const wanted = new Set([...scene.assets, ...(recipe ? filesIn(recipe) : [])].map((a) => a.file));
     for (const [owner, file] of await assets.getAllKeys(projectRange(id))) {
       if (!wanted.delete(file)) await assets.delete([owner, file]);
     }
     for (const file of wanted) await assets.put(files.get(file)!, [id, file]);
-    await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene });
+    await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene, ...(recipe ? { recipe: packRecipe(recipe) } : {}) });
     await tx.done;
     return revision + 1;
   }

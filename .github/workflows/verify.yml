@@ -1,7 +1,9 @@
 # The live editor is built from main. Push work to staging: when every test passes, main moves to it.
 name: Verify
 on:
+  # A pull request tests its own branch, so pushes are only tested where nothing else does.
   push:
+    branches: [staging, main]
   pull_request:
 permissions:
   contents: read

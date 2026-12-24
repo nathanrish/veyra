@@ -1,26 +1,28 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { parseScene, type Scene } from '@veyra/core';
+import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
-/** A project file is a plain zip: scene.json beside its models. Anyone can open it without Veyra. */
+/** A project file is a plain zip: scene.json beside its models, and history.json with how it was made and its other versions. Anyone can open it without Veyra. */
 export const PROJECT_FILE_SUFFIX = '.veyra.zip';
 const MAX_UNPACKED_BYTES = 250 * 1024 * 1024;
 
 export type AssetFiles = ReadonlyMap<string, ArrayBuffer>;
 
-export function packProject(scene: Scene, files: AssetFiles): Uint8Array<ArrayBuffer> {
+export function packProject(scene: Scene, files: AssetFiles, recipe?: Recipe): Uint8Array<ArrayBuffer> {
   const entries: Record<string, Uint8Array> = { 'scene.json': strToU8(JSON.stringify(scene, null, 2)) };
-  for (const { file } of scene.assets) entries[file] = new Uint8Array(requireFile(files, file));
+  if (recipe) entries['history.json'] = strToU8(JSON.stringify(packRecipe(recipe)));
+  for (const { file } of [...scene.assets, ...(recipe ? filesIn(recipe) : [])]) entries[file] ??= new Uint8Array(requireFile(files, file));
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
 }
 
 /** Opens a project file from an untrusted source. */
-export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): { scene: Scene; files: Map<string, ArrayBuffer> } {
+export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): { scene: Scene; recipe?: unknown; files: Map<string, ArrayBuffer> } {
   let total = 0;
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(new Uint8Array(bytes), {
       filter: ({ name, originalSize }) => {
-        if (name !== 'scene.json' && !/\.glb$/i.test(name)) return false;
+        if (name !== 'scene.json' && name !== 'history.json' && !/\.glb$/i.test(name)) return false;
         total += originalSize;
         if (total > limit) throw new RangeError();
         return true;
@@ -33,13 +35,13 @@ export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): {
   let json: unknown;
   try { json = JSON.parse(strFromU8(entries['scene.json'])); } catch { throw new Error('The scene in this project file is damaged'); }
   const scene = parseScene(json);
-  const files = new Map<string, ArrayBuffer>();
-  for (const { file } of scene.assets) {
-    const entry = Object.hasOwn(entries, file) ? entries[file] : undefined;
-    if (!entry) throw new Error(`This project file is missing ${file}`);
-    files.set(file, entry.slice().buffer);
-  }
-  return { scene, files };
+  const files = new Map(Object.entries(entries).filter(([name]) => !name.endsWith('.json')).map(([name, bytes]) => [name, bytes.slice().buffer]));
+  for (const { file } of scene.assets) if (!files.has(file)) throw new Error(`This project file is missing ${file}`);
+  if (!entries['history.json']) return { scene, files };
+  // A damaged history costs only the history.
+  let recipe: unknown = null;
+  try { recipe = JSON.parse(strFromU8(entries['history.json'])); } catch { /* The store says so. */ }
+  return { scene, recipe, files };
 }
 
 function requireFile(files: AssetFiles, file: string): ArrayBuffer {
