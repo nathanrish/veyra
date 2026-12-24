@@ -1,0 +1,108 @@
+diff --git a/cmake/blender-wasm-headless-cache.cmake b/cmake/blender-wasm-headless-cache.cmake
+index 05658c4..a46dee0 100644
+--- a/cmake/blender-wasm-headless-cache.cmake
++++ b/cmake/blender-wasm-headless-cache.cmake
+@@ -44,3 +44,10 @@ set(WITH_NANOVDB              OFF CACHE BOOL "" FORCE)
+ set(WITH_OPENIMAGEIO         ON  CACHE BOOL "" FORCE)
+ set(WITH_IMAGE_CINEON        OFF CACHE BOOL "" FORCE)
+ set(WITH_IMAGE_WEBP          OFF CACHE BOOL "" FORCE)
++
++# --- Smooth subdivision and voxel remesh -----------------------------------
++# With these off the Subdivision Surface modifier returns its input and voxel
++# Remesh returns an empty mesh, both without an error.
++set(WITH_OPENSUBDIV          ON  CACHE BOOL "" FORCE)
++set(WITH_OPENVDB             ON  CACHE BOOL "" FORCE)
++set(WITH_OPENVDB_BLOSC       OFF CACHE BOOL "" FORCE)
+diff --git a/scripts/build_all_deps.sh b/scripts/build_all_deps.sh
+index 26dd503..48a721f 100755
+--- a/scripts/build_all_deps.sh
++++ b/scripts/build_all_deps.sh
+@@ -60,13 +60,17 @@ wave ocio ocio
+ # Wave 6: OpenImageIO (OpenEXR, OCIO, png, jpeg, fmt, robin-map, zstd).
+ wave oiio oiio
+ 
++# Wave 7: smooth subdivision (TBB) and voxel volumes (TBB, zlib).
++wave surfaces opensubdiv openvdb
++
+ # --- WebGPU shader toolchain: GLSL --(shaderc)--> SPIR-V --(Tint)--> WGSL. -----
+ # Needed by the WITH_WEBGPU_BACKEND build/link (libtint_*.a, libSPIRV-Tools*.a,
+ # libshaderc_combined.a). Run one heavy build per wave (NOT parallel) so the
+ # huge Tint/shaderc/glslang compiles don't OOM the runner. Tint clones Dawn and
+ # must precede spirv_tools (which reuses Dawn's SPIRV-Tools source tree).
+ # GUI only, and the GUI is a pthread build: the single-threaded flavour is headless.
+-if [ "$THREADS" = 1 ]; then
++# GUI_DEPS=0 skips it for a headless-only build.
++if [ "$THREADS" = 1 ] && [ "${GUI_DEPS:-1}" = 1 ]; then
+   wave tint    tint
+   wave spirv   spirv_tools
+   wave shaderc shaderc
+diff --git a/scripts/build_opensubdiv.sh b/scripts/build_opensubdiv.sh
+new file mode 100644
+index 0000000..c9ec7ad
+--- /dev/null
++++ b/scripts/build_opensubdiv.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# OpenSubdiv 3.7.0 -> wasm sysroot. Without it the Subdivision Surface and
++# Multires modifiers return their input unchanged and report no error.
++# CPU evaluator only; the version and checksum are the ones Blender pins.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://codeload.github.com/PixarAnimationStudios/OpenSubdiv/tar.gz/refs/tags/v3_7_0" \
++  "opensubdiv-v3_7_0.tar.gz" "OpenSubdiv-3_7_0")
++echo "470d53c4d4335a601c33a052ce7c33b4  $DL/opensubdiv-v3_7_0.tar.gz" | md5sum -c - >&2
++no_tbb=OFF; [ "$THREADS" = 0 ] && no_tbb=ON
++flags=()
++for f in EXAMPLES TUTORIALS REGRESSION PTEX DOC OMP CUDA OPENCL CLEW OPENGL METAL DX \
++         TESTS GLTESTS GLEW GLFW MACOS_FRAMEWORK; do flags+=("-DNO_$f=ON"); done
++em_cmake "$src" opensubdiv "${flags[@]}" -DNO_TBB="$no_tbb" -DTBB_LOCATION="$SYSROOT"
++log "done"
+diff --git a/scripts/build_openvdb.sh b/scripts/build_openvdb.sh
+new file mode 100644
+index 0000000..b1724a4
+--- /dev/null
++++ b/scripts/build_openvdb.sh
+@@ -0,0 +1,20 @@
++#!/usr/bin/env bash
++# OpenVDB 13.0.0 (core library, static) -> wasm sysroot. The voxel Remesh
++# modifier, voxel remesh in sculpt mode and the volume nodes need it.
++# Built without Blosc: only reading external Blosc-compressed .vdb files needs
++# that. The version and checksum are the ones Blender pins.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://codeload.github.com/AcademySoftwareFoundation/openvdb/tar.gz/refs/tags/v13.0.0" \
++  "openvdb-13.0.0.tar.gz" "openvdb-13.0.0")
++echo "7a10f529ed12d9e3ed6d3fd50f157378  $DL/openvdb-13.0.0.tar.gz" | md5sum -c - >&2
++em_cmake "$src" openvdb \
++  -DOPENVDB_CORE_SHARED=OFF -DOPENVDB_CORE_STATIC=ON \
++  -DOPENVDB_BUILD_BINARIES=OFF -DOPENVDB_BUILD_UNITTESTS=OFF \
++  -DOPENVDB_BUILD_PYTHON_MODULE=OFF -DOPENVDB_BUILD_NANOVDB=OFF \
++  -DOPENVDB_USE_DELAYED_LOADING=OFF -DUSE_STATIC_DEPENDENCIES=ON \
++  -DUSE_BLOSC=OFF -DUSE_ZLIB=ON -DUSE_LOG4CPLUS=OFF \
++  -DUSE_CCACHE=OFF -DDISABLE_DEPENDENCY_VERSION_CHECKS=ON \
++  -DTBB_ROOT="$SYSROOT" -DZLIB_ROOT="$SYSROOT"
++log "done"
+diff --git a/scripts/fetch_sources_from_git.sh b/scripts/fetch_sources_from_git.sh
+new file mode 100644
+index 0000000..3c4d02a
+--- /dev/null
++++ b/scripts/fetch_sources_from_git.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# Fetch the dependencies whose release hosts (osgeo.org, savannah.gnu.org,
++# python.org) are often blocked by CI or sandbox network policies from the
++# projects' own Git repositories instead, at the same release tags.
++# Optional: run it before `./build.sh deps`, for the same THREADS flavour.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++get() {  # get <git-url> <tag> <dirname> <archive-name>
++  [ -d "$SRC/$3" ] || git clone -q --depth 1 -b "$2" "$1" "$SRC/$3"
++  # fetch_extract skips the download when the archive is there.
++  [ -f "$DL/$4" ] || tar -C "$SRC" --exclude=.git -czf "$DL/$4" "$3"
++  log "$3 at $(git -C "$SRC/$3" rev-parse HEAD 2>/dev/null || echo cached)"
++}
++get https://gitlab.com/libtiff/libtiff.git v4.7.1 tiff-4.7.1 tiff-4.7.1.tar.gz
++get https://github.com/freetype/freetype.git VER-2-13-3 freetype-2.13.3 freetype-2.13.3.tar.gz
++get https://github.com/python/cpython.git v3.13.13 Python-3.13.13 Python-3.13.13.tar.xz

@@ -2,3 +2,4 @@ node_modules
 dist
 *.log
 apps/editor/public/example.veyra.zip
+__pycache__
