@@ -1,0 +1,184 @@
+# Phase 15: Blender's engine in the studio
+
+Veyra's own shapes stop at 2,000 faces and know a handful of tools. This phase lets an author work on a shape with Blender's engine, in the same scene and with the same buttons. The engine itself is described in [its own spec](engine.md) and is built and tested apart from the studio.
+
+## What we know
+
+Measured on 24 December 2026 in Chromium, on a computer with four cores and no graphics chip.
+
+| Question | Answer |
+| --- | --- |
+| How long does it take to start? | About 6 seconds once it is downloaded. The download is about 36 MB. |
+| How long does an edit take? | A bevel on 50,000 faces reaches the page in 0.2 to 0.3 seconds while the shape stays open, and in 0.25 to 0.4 seconds if it is opened again for every edit. |
+| Does it run under the studio's security rules? | Yes, with one change: they allow workers only from `blob:`, and the engine's come from the site itself. |
+| What does cross-origin isolation break? | By reading, nothing: Google's fonts send the header it needs, signing in leaves the page instead of opening a window, and Preview is part of the page. T15-02 has to prove it. |
+| Does the same edit give the same shape every time? | Pulling out, bevelling, smoothing and cutting do, to 0.0001 units, but **the faces are numbered differently each time**. Simplifying gives a slightly different shape each time. Desktop Blender does the same. |
+
+## Decisions
+
+- **The engine is an extra, not the floor.** Simple shapes stay Veyra's own and open at once. The engine is fetched when an author first asks for something that needs it. The playground and published pages never load it.
+- **No new kind of shape in the scene.** What the engine makes is a model, like an imported GLB, and the node points at it. The `.blend` it can be edited from is kept beside the scene. So the format and the player stay as they are, and a published page can't contain the source.
+- **Colours are steps too.** Veyra can't recolour a model, so for an engine shape the studio sets the material in the engine and makes the model again. Animating the colour of such a shape stays impossible in this phase, and the author is told before converting one that does it.
+- **The page asks for work by name, never with code.** A request is data: what to do, on which part, how much. The engine's side checks it and knows how to do it. This keeps scenes free of code, and it is the only way a step can be stored, read and done again.
+- **A step describes its target and never holds a face number.** Phase 10 already does so for Veyra's own shapes. For the engine it is not a preference: the numbers differ between two runs.
+- **A saved result wins over doing the step again.** Otherwise a simplified shape would change by itself each time the project is opened.
+- **The engine is GPL, so the studio that contains it is too.** `packages/core` and `packages/player` stay MIT and never import from `engine/`. The studio shows its licence and links to the exact source of what it runs.
+
+## How it fits together
+
+```
+apps/editor ── asks for work by name ──> engine/host (page) ──> worker ──> Blender
+     │                                        │
+     │ <── only the triangles that changed ───┘
+     │
+     ├─ packages/core    Step { do: 'engine', node, target, work }    no engine import
+     └─ project          models/<key>.glb    drawn, played and published
+                         sources/<key>.blend  to go on editing, never published
+```
+
+**The interface.** The studio knows only this, so tests can put a stand-in in its place, and another engine could too.
+
+| Call | Meaning |
+| --- | --- |
+| `open(source or mesh)` | Opens a `.blend`, or begins with one of Veyra's own shapes. |
+| `work(target, work)` | Does one step. Answers with what changed, or with why the target is lost and which parts may be meant, in the words of phase 10. |
+| `undo()`, `redo()` | One step, while the shape is open. |
+| `partAt(place)` | Describes the face, edge or corner under the pointer. |
+| `bake()` | Gives the model and the source. |
+| `close()` | Lets go of the shape. The engine stays for the next one. |
+
+**The history.** `perform()` in `recipe.ts` works at once, and the engine does not. So core never calls it:
+
+1. An engine step has a key, made from the key of the step before it on that shape, its target, its settings and the engine's version. Keys are not made from files, because the same work gives files that differ.
+2. `perform()` looks the key up among the known results. If it is there, the node gets that model. If not, the step answers "not worked out yet" and names its key.
+3. The store sends the missing steps of one shape to the engine in one go, keeps the results and does the step again. Until then, the last finished picture stays on screen.
+4. If the engine can't find the target, the step is marked as in S10-3.
+
+**What is kept.** The last result of each shape, one before every tenth step, and those of marked steps. Everything else can be worked out again. `filesIn(recipe)` names all of these, so saving and clearing work as they do for models.
+
+**Where it is served from.** `/engine/<version>/` on the same site, never changed once published. The build takes it from a GitHub release of this repository and checks its SHA-256, so the repository does not hold 36 MB files.
+
+## Not in this phase
+
+Rigs and clothes (S10-5), sculpting, painting on a shape, geometry nodes, rendering with Cycles, animating the colour of engine shapes, phones, and scripts written by an author or an AI.
+
+## Slices
+
+**15A:** S15-1 to S15-3, one shape from start to publishing. **15B:** S15-4 and S15-5, after branching time. **15C:** S15-6.
+
+15A changes `store.ts` and `recipe.ts` only by adding the new step. It starts when [pull request 2](https://github.com/nathanrish/veyra/pull/2) is merged.
+
+## Stories and criteria
+
+Every criterion is `later` until its slice is built.
+
+### S15-1: It is there when I need it
+
+As an author, I use the bigger tools without installing anything, and pay for them only in the scenes that need them.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-01 | later | The studio opens as fast as before and downloads nothing of the engine until it is asked for. The playground and published pages never do. |
+| P15-02 | later | Signing in, fonts, import, Preview, Play here and publishing to GitHub work as before on the isolated page. |
+| P15-03 | later | The first time, the author sees how much is being fetched and how far it is, can go on working, and can cancel. The next time, it comes from the browser's own storage and is ready within 10 seconds. |
+| P15-04 | later | If the browser can't run it, or the download fails, the author is told why, and everything else works. |
+| P15-05 | later | If the engine stops, no finished step is lost. It starts again by itself and opens the shape where it was. |
+| P15-06 | later | The studio shows its licence, and links to the source of the engine version that it runs. |
+
+### S15-2: Work on a detailed shape
+
+As an author, I go on with a shape beyond 2,000 faces with the tools I know.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-07 | later | "Add detail" turns a Veyra shape into an engine shape that looks the same, keeps its place, name, rules and movements, and is one undo step. If something can't come along, such as an animated colour, the author is told first. |
+| P15-08 | later | Pull out, inset, bevel, round, move, turn, resize, delete, fill and paint work on faces, edges and corners as they do on Veyra's own shapes. |
+| P15-09 | later | On 50,000 faces, a finished edit is on screen within half a second, and the page never freezes for longer than 100 ms. |
+| P15-10 | later | Hovering and choosing parts on such a shape follow the pointer without a visible delay. |
+| P15-11 | later | Colour, roughness, metal and glow can be changed, for the whole shape or for chosen faces. |
+| P15-12 | later | Undo and redo go through engine steps and other steps in one order, and never lose a texture layout or a colour. |
+
+### S15-3: Save, play and publish
+
+As an author, I treat an engine shape like everything else in my scene.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-13 | later | A saved project and a project file open again with the shape, and it can be edited further. A browser without the engine still shows and plays it. |
+| P15-14 | later | It is solid, falls, opens as a door and can be clicked, like an imported model. |
+| P15-15 | later | A published page shows it and contains neither the `.blend` nor any part of the engine. |
+| P15-16 | later | The limits for models hold. An author who goes over one is told by how much, and offered to simplify. |
+| P15-17 | later | Files that no step or version needs any more are cleared, and an author who is short of space is told what takes it. |
+
+### S15-4: Shapes that build themselves
+
+As an author, I use the tools that make Blender worth having.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-18 | later | Smooth, mirror, repeat, thickness, cut with another shape, simplify and rebuild evenly can be added, changed, switched off and put in another order. Editing goes on underneath. |
+| P15-19 | later | Each gives the same shape as desktop Blender. Cutting leaves no holes. |
+| P15-20 | later | A tool that can't do its work says so. It never gives back the old shape without a word. |
+
+### S15-5: Bring work from Blender, and take it there
+
+As a Blender user, I move between the two without losing anything.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-21 | later | A `.blend` can be dropped on the studio. The author sees what is in it and chooses what to take. What Veyra can't use is listed, not dropped silently. |
+| P15-22 | later | Scripts inside a `.blend` never run. |
+| P15-23 | later | An engine shape can be saved as a `.blend`, and desktop Blender opens it with its materials, texture layout and changeable tools. |
+
+### S15-6: Change the past of an engine shape
+
+As an author, I change step 3 of a detailed shape, and the rest follows, as in phase 10.
+
+| ID | Proof | Criterion |
+| --- | --- | --- |
+| P15-24 | later | After a change to an early step, later engine steps are done again on the same parts, or marked as in S10-3. |
+| P15-25 | later | Opening, looking back, undoing and switching versions use saved results where there are some, and never change a shape that nobody touched. |
+| P15-26 | later | While steps are being done again, the author sees that it is going on and can stop it. The scene is never half done. |
+
+## Test cases
+
+| ID | Proves | Level | Case and expected result |
+| --- | --- | --- | --- |
+| T15-01 | P15-01 | browser | Open studio, playground and a published page and record all requests. None is for the engine. The size check of the player is unchanged. |
+| T15-02 | P15-02 | browser | Serve the studio with the isolation headers and run every existing browser suite. All pass, and the page reports that it is isolated. |
+| T15-03 | P15-03 | browser | Slow the network and press "Add detail". Progress moves, a box can still be moved, and Cancel stops the download. Finish it, reload, press again with the network off: ready within 10 seconds. |
+| T15-04 | P15-04 | browser | Take away isolation, then WebAssembly threads, then let the download fail and arrive damaged. Each time a sentence says why, and the box can still be edited. |
+| T15-05 | P15-04 | trial | Run the engine's own tests in Firefox and in Safari's engine. Write down what works, and how much memory each needs. This decides which browsers get the button. |
+| T15-06 | P15-05 | browser | Do three steps and stop the worker during a fourth. The shape with three steps is back within 15 seconds, and the fourth can be done again. |
+| T15-07 | P15-06 | browser | Open About. The licence is named, and the link leads to the commit that the engine's version file names. |
+| T15-08 | P15-07 | browser | Convert each plain shape and an edited one with painted faces. Pictures before and after match. A door made of it still opens. With an animated colour, a warning comes first. One undo brings the old shape back. |
+| T15-09 | P15-08 | unit | Do each tool with the same target and amount on a small shape in Veyra's code and in the engine. Corners agree to 0.001, where the two mean the same. |
+| T15-10 | P15-09 | browser | Bevel ten edges of a 50,000-face shape one after another. The middle time is under half a second, and no frame takes longer than 100 ms. |
+| T15-11 | P15-10 | browser | Move the pointer over that shape for five seconds. The part under it lights up, and it is the part that a click then chooses. |
+| T15-12 | P15-11 | browser | Give the shape a colour, then three faces another, then make it metal. The picture shows each, and so does the published page. |
+| T15-13 | P15-12 | browser | Mix ten engine steps with moves and colours of other things. Undo all and redo all. Scene, shape, texture layout and colours are the same as before. |
+| T15-14 | P15-13 | browser | Save, close, open and edit once more. Do the same through a project file in a new browser. Then open it where the engine is blocked: it shows and plays. |
+| T15-15 | P15-14 | browser | Make an engine shape solid, falling, a door and a click target in turn. Each behaves like an imported model. |
+| T15-16 | P15-15 | browser | Publish and search all files for `BLENDER`, `.blend`, step names and engine code. There are none. |
+| T15-17 | P15-16 | browser | Smooth a shape until it goes over the limit. The message has the numbers, and "Simplify" brings it under. |
+| T15-18 | P15-17 | unit | Make thirty engine steps, a version, and delete the shape. After saving, exactly the files that the rules name are left. |
+| T15-19 | P15-18 | browser | Add mirror and smooth, change the shape underneath, swap their order, and switch one off. Each picture matches desktop Blender's. |
+| T15-20 | P15-19 | trial | The engine's own suite: every tool against desktop Blender on ten shapes. Counts, boxes, volumes and open edges agree. |
+| T15-21 | P15-20 | unit | Cut with a shape that has a hole, and rebuild with a size far too large. Each answers with a reason. |
+| T15-22 | P15-21 | browser | Drop a `.blend` with two shapes, a light, a sound and a rig. Shapes and light are offered. The sound and the rig are listed as left out. |
+| T15-23 | P15-22 | browser | Open a `.blend` with a script set to run on opening and one behind a driver. Neither leaves a trace, and no request leaves the page. |
+| T15-24 | P15-23 | trial | Save, open in desktop Blender and compare, as EN-01 does. |
+| T15-25 | P15-24 | browser | Repeat T10-04 with engine steps on a rounded, smoothed box. The second pull is on the same arm each time. |
+| T15-26 | P15-24 | trial | Do 200 random recipes twice in fresh engines, with faces numbered differently. Every step hits the same part both times or is marked both times. |
+| T15-27 | P15-25 | browser | Simplify a shape, save, and open it five times. Its model file is the same each time. Switching versions and back changes nothing. |
+| T15-28 | P15-26 | browser | Change step 1 of 40 engine steps and press Stop half-way. The scene is as before the change. Do it again and wait: all steps are done. |
+
+## Risks
+
+| Risk | What we do about it |
+| --- | --- |
+| Other browsers were never tried with this build. | T15-05 comes first in 15A. Until it passes, the button shows only in Chrome and Edge. |
+| Memory. One engine takes about 1 GB with a large shape open. | One engine for each page. It is stopped after ten minutes without use, and never offered on phones. |
+| The host may not serve files this large, or too little traffic may be free. | A trial upload before any studio work. The engine's address is one setting, so it can move to another host. |
+| Two histories, Blender's and ours, drift apart. | Blender's undo is used only while a shape is open, and only as a quicker way to a result that the history already names. |
+| Updating the engine changes results. | Its version is part of every key, old results stay valid, and a project says which version it used. |
