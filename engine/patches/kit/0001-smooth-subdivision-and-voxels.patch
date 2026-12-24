@@ -194,15 +194,91 @@ index 0000000..3c4d02a
 +get https://github.com/freetype/freetype.git VER-2-13-3 freetype-2.13.3 freetype-2.13.3.tar.gz
 +get https://github.com/python/cpython.git v3.13.13 Python-3.13.13 Python-3.13.13.tar.xz
 diff --git a/scripts/link_blender_headless.sh b/scripts/link_blender_headless.sh
-index b4770f3..ed92048 100755
+index b4770f3..9cb8206 100755
 --- a/scripts/link_blender_headless.sh
 +++ b/scripts/link_blender_headless.sh
-@@ -120,7 +120,7 @@ FLAGS="$THREAD_FLAGS $NAME_FLAGS -lembind \
+@@ -26,10 +26,13 @@
+ #   one, and silently discards the caller's config — preRun never runs, so
+ #   BLENDER_SYSTEM_RESOURCES is never set and Blender cannot find its scripts.
+ #
+-# * MAIN_MODULE=1 enables emscripten's dlopen, which CPython's dynload_shlib
+-#   uses to load numpy's SIDE_MODULE extensions. =1, not =2: =2 prunes exports
+-#   to what it can prove is needed, dropping Python C-API *data* symbols numpy's
+-#   _multiarray_umath needs ('PyExc_ValueError'). Every input must be -fPIC.
++# * MAIN_MODULE enables emscripten's dlopen, which CPython's dynload_shlib uses
++#   to load numpy's SIDE_MODULE extensions. =2, not =1: =1 exports every symbol,
++#   226,000 of them, and each thread makes a JavaScript object for each. That
++#   takes most of a gigabyte in Chromium, and a minute to start in Safari's
++#   engine. =2 exports what it can prove is needed, so the extensions are named
++#   on the command line and everything they import is kept. AUTOLOAD_DYLIBS=0
++#   leaves loading them to Python. Every input must be -fPIC.
+ #
+ # * Undefined symbols. Blender's link leaves ~99 undefined (CPython bz2/sqlite3
+ #   with no backing libs, the fork's two wgpu_* entry points, browser-only
+@@ -104,7 +107,7 @@ if [ "$THREADS" = 0 ]; then
+   THREAD_FLAGS="$ABI_FLAGS -sJSPI"
+ else
+   THREAD_FLAGS="-pthread -sPROXY_TO_PTHREAD -sDEFAULT_PTHREAD_STACK_SIZE=4194304 \
+-  -sPTHREAD_POOL_SIZE=4 -sPTHREAD_POOL_SIZE_STRICT=0"
++  -sPTHREAD_POOL_SIZE=4 -sPTHREAD_POOL_SIZE_STRICT=0 --pre-js $ROOT/scripts/webkit_threads_pre.js"
+ fi
+ 
+ # LINK_NAMES=1 keeps function names (--profiling-funcs), so a trap's stack
+@@ -120,25 +123,41 @@ FLAGS="$THREAD_FLAGS $NAME_FLAGS -lembind \
    -sSTACK_SIZE=16777216 \
    -sFORCE_FILESYSTEM=1 \
    -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall,cwrap,ENV,HEAPU8,HEAPU16,HEAPF32 \
 -  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sERROR_ON_UNDEFINED_SYMBOLS=0 \
 +  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sDYNAMIC_EXECUTION=0 -sERROR_ON_UNDEFINED_SYMBOLS=0 \
    -sMODULARIZE=1 -sEXPORT_ES6=0 -sEXPORT_NAME=createBlenderModule \
-   -sMAIN_MODULE=1 \
+-  -sMAIN_MODULE=1 \
++  -sMAIN_MODULE=2 -sAUTOLOAD_DYLIBS=0 $(find "$STAGE/python3.13" -name '*.so' | tr '\n' ' ') \
    --preload-file $STAGE/$BLENDER_VERSION_DIR@/$BLENDER_VERSION_DIR \
+   --preload-file $STAGE/python3.13@$SYSROOT/lib/python3.13"
+ 
++# Where a thread is woken by a message (webkit_threads_pre.js), one meant for the
++# main thread names it as its target, and emscripten 6.0.1 stops at an assertion.
++accept_messages_to_main() {
++  python3 - "$OUT/blender.js" <<'EOF'
++import sys
++glue = open(sys.argv[1]).read()
++line = "if (d.targetThread) {"
++if glue.count(line) != 1:
++    sys.exit("the glue no longer has the line that relays messages: check accept_messages_to_main")
++open(sys.argv[1], "w").write(glue.replace(line, "if (d.targetThread && d.targetThread != _pthread_self()) {"))
++EOF
++}
++
+ link_once() {
+   local cmd stub
+   cmd=$(cmake_link_cmd "$OUT/blender.js")
+   stub=$(undef_stub_object)
+   log "relinking blender -> $OUT/blender.js ($TARGET, headless, $LINK_OPT)"
+   ( cd "$BLENDER_BUILD" && eval "$cmd $EXTRA_LINK_LIBS $stub $FLAGS" ) 2>&1 | tee "$OUT/link.log"
++  [ "$THREADS" = 0 ] || accept_messages_to_main
+ }
+ 
+ # Unresolved symbols the glue stubs with an abort-on-call; `daemon` has always
+ # been one and is never called.
+ KNOWN_UNRESOLVED="${KNOWN_UNRESOLVED:-daemon}"
++# numpy's extensions also name symbols that they define themselves.
++own_symbols() { find "$STAGE/python3.13" -name '*.so' -exec "$EMSDK/upstream/bin/llvm-nm" --defined-only --format=just-symbols {} +; }
+ new_unresolved() {
+-  unresolved_symbols "$OUT/blender.js" | grep -vxF -f <(tr ' ' '\n' <<< "$KNOWN_UNRESOLVED") || true
++  unresolved_symbols "$OUT/blender.js" | grep -vxF -f <(tr ' ' '\n' <<< "$KNOWN_UNRESOLVED"; own_symbols) || true
+ }
+ 
+ link_once
+diff --git a/scripts/webkit_threads_pre.js b/scripts/webkit_threads_pre.js
+new file mode 100644
+index 0000000..eade451
+--- /dev/null
++++ b/scripts/webkit_threads_pre.js
+@@ -0,0 +1,7 @@
++// WebKit sometimes loses a wake-up from Atomics.waitAsync in a
++// worker. The waiting thread then sleeps until something unrelated wakes it,
++// and Blender hangs for up to 30 seconds while it starts. Seen in WebKitGTK
++// 2.52.6. Without waitAsync, emscripten sends a message instead.
++if (globalThis.Atomics && /AppleWebKit/.test(globalThis.navigator?.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent)) {
++  Atomics.waitAsync = undefined;
++}

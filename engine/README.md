@@ -20,6 +20,15 @@ CHROME=/path/to/chrome node engine/test/edits.mjs ~/engine/dist/blender-wasm-bro
 
 `bpy` is desktop Blender as a Python package. `run.mjs` builds one scene in both, passes files between them and compares every shape. `edits.mjs` checks editing: what is sent to the page, its speed, undo and failures. Its speed check needs a machine that does nothing else.
 
+The tests use Chromium. Other browsers are picked with `BROWSER`:
+
+```
+BROWSER=firefox GECKODRIVER=/path/to/geckodriver FIREFOX=/path/to/firefox node engine/test/edits.mjs <build>
+BROWSER=webkit MINIBROWSER=/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/MiniBrowser xvfb-run -a node engine/test/edits.mjs <build>
+```
+
+The second is Safari's engine on Linux, from Ubuntu's packages `webkit2gtk-driver` and `xvfb`.
+
 ## What is here
 
 - `host/`: the page's side. `engine.js` starts the engine in a worker, and `drawn-shape.js` keeps a shape for drawing up to date with the parts the engine sends.

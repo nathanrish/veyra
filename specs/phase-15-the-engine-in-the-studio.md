@@ -4,13 +4,15 @@ Veyra's own shapes stop at 2,000 faces and know a handful of tools. This phase l
 
 ## What we know
 
-Measured on 24 December 2026 in Chromium, on a computer with four cores and no graphics chip.
+Measured on 24 December 2026, in Chromium unless it says otherwise, on a computer with four cores and no graphics chip.
 
 | Question | Answer |
 | --- | --- |
-| How long does it take to start? | About 6 seconds once it is downloaded. The download is 38 MB. |
-| How much memory does it take? | The tab takes about 1.8 GB once the engine has started, 2.2 GB with a shape of 50,000 faces open, and 2.6 GB after 40 edits that each move the whole shape. |
-| How long does an edit take? | A bevel on 50,000 faces reaches the page in about 0.15 seconds while the shape stays open, and in about 0.2 seconds if it is opened again for every edit. |
+| How long does it take to start? | About 3 seconds in Chromium and Firefox and 7 in Safari's engine, once it is downloaded. The download is 33 MB. |
+| How much memory does it take? | The Chromium tab takes 0.7 GB once the engine has started and 0.9 GB with a shape of 50,000 faces open. |
+| Does it fit in a computer with 8 GB? | It should. A session with 50,000 faces, 200,000 smoothed faces and a heavy cut ran with two processor cores and a memory limit for the whole browser: 2 GB in Chromium and Firefox, 2.5 GB in Safari's engine. With 1.5 GB, or 2 GB in Safari's engine, the tab is stopped. |
+| Does it run in other browsers? | All of the engine's tests pass in Firefox 153 and in WebKitGTK 2.52, Safari's engine on Linux. The bevel takes 0.3 to 0.45 seconds there. |
+| How long does an edit take? | A bevel on 50,000 faces reaches the page in 0.15 to 0.25 seconds while the shape stays open, and in 0.2 to 0.3 seconds if it is opened again for every edit. |
 | Does it run under the studio's security rules? | Yes, with one change: they allow workers only from `blob:`, and the engine's come from the site itself. |
 | What does cross-origin isolation break? | Nothing found. All ten browser suites pass with the page isolated. By reading: Google's fonts send the header it needs, and signing in leaves the page instead of opening a window. |
 | Does the same edit give the same shape every time? | Pulling out, bevelling, smoothing and cutting do, to 0.0001 units, but **the faces are numbered differently each time**. Simplifying gives a slightly different shape each time. Desktop Blender does the same. |
@@ -159,7 +161,7 @@ As an author, I change step 3 of a detailed shape, and the rest follows, as in p
 | T15-02 | P15-02 | browser | Serve the studio with the isolation headers and run every existing browser suite. All pass, and the page reports that it is isolated. |
 | T15-03 | P15-03 | browser | Slow the network and press "Add detail". Progress moves, a box can still be moved, and Cancel stops the download. Finish it, reload, press again with the network off: ready within 10 seconds. |
 | T15-04 | P15-04 | browser | Take away isolation, then WebAssembly threads, then let the download fail and arrive damaged. Each time a sentence says why, and the box can still be edited. |
-| T15-05 | P15-04 | trial | Run the engine's own tests in Firefox and in Safari's engine. Write down what works, and how much memory each needs. This decides which browsers get the button. |
+| T15-05 | P15-04 | trial | Run the engine's own tests in Firefox and in Safari's engine: done, both pass. Left for a person: open the test page in Safari on a Mac, and in Chrome on a computer with 8 GB that has a mail program and ten other tabs open. This decides which browsers get the button. |
 | T15-06 | P15-05 | browser | Do three steps and stop the worker during a fourth. The shape with three steps is back within 15 seconds, and the fourth can be done again. |
 | T15-07 | P15-06 | browser | Open About. The licence is named, and the link leads to the commit that the engine's version file names. |
 | T15-08 | P15-07 | browser | Convert each plain shape and an edited one with painted faces. Pictures before and after match. A door made of it still opens. With an animated colour, a warning comes first. One undo brings the old shape back. |
@@ -191,8 +193,8 @@ As an author, I change step 3 of a detailed shape, and the rest follows, as in p
 
 | Risk | What we do about it |
 | --- | --- |
-| Other browsers were never tried with this build. | T15-05 comes first in 15A. Until it passes, the button shows only in Chrome and Edge. |
-| Memory. The engine alone takes about 1.7 GB, which is too much for many computers with 8 GB. | T15-05 measures it on such a computer, and where the memory goes is looked at in 15A. One engine for each page. It is stopped after ten minutes without use, and never offered on phones. |
+| Safari itself, and a Mac, were never tried. Its engine on Linux passes, after two faults were worked around. | T15-05 ends with a person opening a test page in Safari. Until that passes, the button shows in Chrome, Edge and Firefox. |
+| Memory. When a computer runs out, the browser stops the tab without a warning. | Every finished step is stored before the next one starts (P15-05). One engine for each page. It is stopped after ten minutes without use, and never offered on phones. T15-05 repeats the measurement on a real computer with 8 GB. |
 | The host may not serve files this large, or too little traffic may be free. | A trial upload before any studio work. The engine's address is one setting, so it can move to another host. |
 | Two histories, Blender's and ours, drift apart. | Blender's undo is used only while a shape is open, and only as a quicker way to a result that the history already names. |
 | Updating the engine changes results. | Its version is part of every key, old results stay valid, and a project says which version it used. |

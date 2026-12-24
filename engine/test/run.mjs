@@ -1,6 +1,8 @@
-// Compares a build of the engine, running in Chromium, with desktop Blender.
+// Compares a build of the engine, running in a browser, with desktop Blender.
 //
 //   node engine/test/run.mjs <dist folder of the build> [python with the bpy package]
+//
+// BROWSER picks the browser, see browser.mjs.
 //
 // Prints one line for each criterion of specs/engine.md and fails if any is not met.
 import { execFileSync } from 'node:child_process';
@@ -10,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { differences } from './compare.mjs';
 import { serve } from './serve.mjs';
-import { chromium } from 'playwright-core';
+import { openBrowser } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [build, python = 'python3'] = process.argv.slice(2);
@@ -28,7 +30,8 @@ const check = (id, title, problems) => {
 };
 const only = (names) => (lines) => lines.filter((line) => names.some((name) => line.startsWith(name)));
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome' });
+const browser = await openBrowser();
+console.log(browser.name);
 try {
   desktop('make');
   const page = await browser.newPage();

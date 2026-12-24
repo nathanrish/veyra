@@ -12,15 +12,16 @@ It is not part of the studio, the playground or a published page yet.
 - **Send what changed, not the shape.** After an edit, the engine compares blocks of 256 triangles with what the page has and sends the blocks that differ, straight from Blender's memory. The page never has to know how Blender stores a shape.
 - **The page never waits inside the engine.** An edit is a promise. A worker that waits can't start threads, and Blender starts threads when it likes.
 - **A missing library is a fault, not a smaller build.** Without some of them Blender gives a wrong shape and no error: cuts with holes, a coarse skin, an empty rebuild. So every one that changes a shape is built in, or named under "Not in this step".
+- **Show the page only what it needs.** The first builds exported all 226,000 functions of Blender, and every thread made a JavaScript object for each. Exporting what numpy's extensions import, and nothing else, halved the memory and took the start in Safari's engine from a minute to seven seconds.
 - **The engine stays apart from the rest.** Blender is GPL, and so is everything in `engine/`. The rest of the repository does not import it.
 
 ## Not in this step
 
-The Ocean modifier (it gives back the shape unchanged), fluid simulation, sound, video, and other browsers. Connecting it to the studio is planned in [phase 15](phase-15-the-engine-in-the-studio.md).
+The Ocean modifier (it gives back the shape unchanged), fluid simulation, sound and video. Connecting it to the studio is planned in [phase 15](phase-15-the-engine-in-the-studio.md).
 
 ## Criteria
 
-EN-01 to EN-06 and EN-13 are proved by `engine/test/run.mjs`, which needs a finished build and desktop Blender. EN-07 to EN-12 are proved by `engine/test/edits.mjs`, which needs only the build and runs under the studio's own security rules. They are not part of `npm run verify`.
+EN-01 to EN-06 and EN-13 are proved by `engine/test/run.mjs`, which needs a finished build and desktop Blender. EN-07 to EN-12 are proved by `engine/test/edits.mjs`, which needs only the build and runs under the studio's own security rules. They are not part of `npm run verify`. All pass in Chromium, in Firefox 153 and in WebKitGTK 2.52, which is the engine of Safari on Linux. Safari itself has not been tried.
 
 | ID | Criterion |
 | --- | --- |
@@ -31,7 +32,7 @@ EN-01 to EN-06 and EN-13 are proved by `engine/test/run.mjs`, which needs a fini
 | EN-05 | What worked in the public build still matches: arrays, bevels, text, shape keys, and a rig that moves a shape. |
 | EN-06 | The tab reads a desktop file, and a file it saved itself, as they were. |
 | EN-07 | After every one of 120 random edits, undos and redos, the page has exactly the shape that Blender has. |
-| EN-08 | A typical bevel on an open shape of 50,000 faces reaches the page in less than 300 ms. |
+| EN-08 | A typical bevel on an open shape of 50,000 faces reaches the page in less than 300 ms in Chromium, and 500 ms in other browsers. |
 | EN-09 | That bevel sends under 1,000 of 100,000 triangles, and a place that is drawn leads back to its face. |
 | EN-10 | An edit that fails says why, and the engine goes on. A saved file opens again. |
 | EN-11 | Undo, redo and saving keep the texture layout and the colours of 300 shapes. |
