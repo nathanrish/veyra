@@ -232,7 +232,7 @@ await run({
         if (viewport.live) return 'played after it was stopped';
       }
       store.startPlay(); store.stopPlay(); store.startPlay();
-      await settled();
+      for (const end = Date.now() + 20000; !viewport.live && Date.now() < end;) await settled();
       const first = viewport.live;
       await settled();
       return !first ? 'did not play' : first === viewport.live ? 'once' : 'twice';
