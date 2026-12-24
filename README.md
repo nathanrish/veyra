@@ -18,6 +18,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 6 | The whole loop in one scene: shape, look, cameras, play | Done, apart from one person going all the way in ten minutes |
 | 7 | The workspace: a dark studio with four modes, better light, materials, one style everywhere | Done, but for one person's verdict |
 | 8 | The first ten minutes: a start window, a guided first game, one-press movements | Done, apart from trying it with a newcomer |
+| 9 to 14 | Things that work by themselves, a history that can be changed, acting and filming, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
