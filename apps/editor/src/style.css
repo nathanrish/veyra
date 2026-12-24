@@ -79,6 +79,24 @@ header { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto 1fr
 .look input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--on) }
 .look output { grid-area: 1 / 2; justify-self: end; color: var(--quiet); font-variant-numeric: tabular-nums }
 .list > :is(.check, .error) { padding: 0 6px }
+
+.versions { display: grid; gap: 8px; padding: 0 6px }
+.versions .tree { margin: 0 -6px; padding: 0 }
+.versions .item > button:first-child { flex: 1; justify-content: space-between }
+.versions .item small { font-size: 12px; opacity: .8 }
+.versions .item > .compare { flex: none; width: auto; padding: 0 8px; background: var(--raised); font-size: 12px }
+h3 { margin: 6px 0 -4px; padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--quiet) }
+.differences { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px }
+.differences > li { display: grid; gap: 2px; padding: 5px 6px 6px 9px; border-left: 3px solid #f2b84b }
+.differences.there > li { border-color: #62cf8a }
+.differences.here > li { border-color: #7aa2ff }
+.differences small { color: var(--quiet); font-size: 12px; overflow-wrap: anywhere }
+.name { justify-content: flex-start; min-height: 22px; padding: 0; background: none; font-weight: 500; text-align: left }
+button.name { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 4px }
+.sides button { flex-direction: column; justify-content: flex-start; gap: 1px; padding: 5px 6px; overflow-wrap: anywhere }
+.sides button[aria-pressed=true] small { color: inherit }
+.bring { display: grid; gap: 7px; padding: 6px }
 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px }
 .steps li { border-radius: 5px; content-visibility: auto; contain-intrinsic-size: auto 42px }
 .steps li:has(> [aria-expanded=true]) { background: var(--field) }
@@ -131,7 +149,12 @@ header { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto 1fr
 .keys dt { font-weight: 600 } .keys dd { color: var(--quiet) }
 
 .viewport { position: relative; overflow: hidden; background: var(--field) }
-.viewport canvas { position: absolute; inset: 0 }
+.picture { position: absolute; inset: 0 }
+.picture canvas { position: absolute; inset: 0 }
+.comparing > .picture { right: calc(50% + 1px) }
+.comparing > .picture.there { right: 0; left: calc(50% + 1px) }
+.which { position: absolute; z-index: 1; bottom: 12px; left: 12px; max-width: calc(50% - 24px); padding: 5px 10px; border-radius: 8px; background: var(--panel); font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.which.there { left: calc(50% + 13px) }
 :is(.tools, .add, .banner, .notice) { position: absolute; z-index: 1; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px #0006 }
 .tools { top: 10px; left: 10px; flex-direction: column }
 .tools button:not([aria-pressed=true], :hover), .add button:not(:hover) { background: none }
@@ -249,6 +272,10 @@ textarea { resize: vertical }
   .app { height: auto; min-height: 100%; grid-template: auto 52vh auto auto auto / minmax(0, 1fr) }
   .viewport { grid-row: 2; position: sticky; top: 0; z-index: 2 }
   .timeline { grid-row: 3 }
+  .comparing > .picture { right: 0; bottom: calc(50% + 1px) }
+  .comparing > .picture.there { left: 0; bottom: 0; top: calc(50% + 1px) }
+  .which { bottom: calc(50% + 8px); left: 60px; max-width: calc(100% - 72px) }
+  .which.there { bottom: 8px; left: 60px }
   .timeline.open { height: auto; max-height: none }
   .lanes { overflow: visible }
   .ruler-row { position: static }

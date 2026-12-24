@@ -18,6 +18,11 @@ This replaces the decision in phase 6 that steps can only be undone.
 - **A step that breaks something is left out whole.** After each step, the scene has to be valid.
 - **The saved scene wins.** If the steps do not lead to it, it becomes the first step of a new history, and the author is told.
 - **Ids are never given out twice in one history.** Otherwise an old step could change a new thing.
+- **A branch is called a version, and one of them is open.** Playing, publishing and the saved scene are about the open one.
+- **Two versions remember what they last had in common.** That is where they parted, or what was brought in last, so the same question is not asked twice.
+- **What belongs together is picked together.** A door with its parts is one thing. So is a group that was added or deleted as one.
+- **A merge is one step, holding what it changed.** Later changes in the other version do not follow by themselves. They come in with the next merge.
+- **Up to ten versions.** Ids are shared by all of them, so the same id never means two things.
 
 ## Not in this phase
 
@@ -29,7 +34,7 @@ Merging inside one shape, several people changing one recipe at the same moment,
 
 ## Stories and criteria
 
-10A is built. P10-20 waits for a run in Firefox and Safari's engine, and P10-21 for branches. The rest of them is built and tested. Every other criterion is `later` until its slice is built.
+10A and 10B are built. P10-20 waits for a run in Firefox and Safari's engine. Every other criterion is `later` until its slice is built.
 
 ### S10-1: See how it was made
 
@@ -69,10 +74,10 @@ As an author, I try another version without losing the first, so I can be bold.
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P10-12 | later | A branch can begin at any step, have a name, and be opened, renamed and deleted. The last one cannot be deleted. |
-| P10-13 | later | Two branches can be seen side by side from the same camera, with what differs marked. |
-| P10-14 | later | A branch can be merged into another. Things changed in only one of them are taken over. For a thing changed in both, the author picks one, and sees both before choosing. |
-| P10-15 | later | A merge never leaves a rule, an animation or a camera pointing at something that is gone. It is one undo step. |
+| P10-12 | auto | A branch can begin at any step, have a name, and be opened, renamed and deleted. The last one cannot be deleted. |
+| P10-13 | auto | Two branches can be seen side by side from the same camera, with what differs marked. |
+| P10-14 | auto | A branch can be merged into another. Things changed in only one of them are taken over. For a thing changed in both, the author picks one, and sees both before choosing. |
+| P10-15 | auto | A merge never leaves a rule, an animation or a camera pointing at something that is gone. It is one undo step. |
 
 ### S10-5: Characters that adapt
 
@@ -94,7 +99,7 @@ As an author, I keep my old projects, and new ones do not grow without end.
 | --- | --- | --- |
 | P10-19 | auto | A project from an earlier phase opens with its scene as the first step, and looks the same. |
 | P10-20 | later | Rebuilding a recipe gives exactly the saved scene, every time and in every browser that Veyra supports. If not, the saved scene is kept and the author is told. |
-| P10-21 | later | A recipe of 1,000 steps with ten branches stays under 5 MB, without models. The author can fold old steps into one, after a warning that it cannot be undone later. |
+| P10-21 | auto | A recipe of 1,000 steps with ten branches stays under 5 MB, without models. The author can fold old steps into one, after a warning that it cannot be undone later. |
 | P10-22 | auto | A published page contains no recipe. An author who shares a project file is told that it does. |
 
 ## Test cases

@@ -34,9 +34,24 @@ export type Op =
   | { do: 'remove'; list: Listed; id: string }
   | { do: 'copy'; id: string; as: Record<string, string> }
   | { do: 'shape'; node: string; target: Signs; work: Work };
+export const MOST_VERSIONS = 10;
+/** Only a file made to do harm has more. */
+const MOST_STEPS = 20_000;
 export interface Step { id: string; label: string; op: Op; off?: true }
-/** Numbers of steps are never given out twice, because the names of faces hold them. */
-export interface Recipe { version: 1; next: number; steps: readonly Step[] }
+/** Another version of the same scene. Versions share the steps that they have in common. */
+export interface Version { id: string; name: string; steps: readonly Step[] }
+/** Numbers of steps are never given out twice, also not in two versions, because the names of faces hold them. */
+export interface Recipe {
+  version: 1;
+  next: number;
+  /** The steps of the open version. */
+  steps: readonly Step[];
+  /** Which version is open. Missing while there has only been one. */
+  open?: Omit<Version, 'steps'>;
+  others?: readonly Version[];
+  /** For two versions, the steps that both of them know: where they parted, or what was brought in last. */
+  agreed?: readonly { of: readonly [string, string]; steps: readonly Step[] }[];
+}
 
 /** Why a step was left out. */
 export interface Mark { why: 'gone' | 'unclear' | 'misfit'; text: string; /** Parts that may be meant. */ maybe: string[] }
@@ -51,10 +66,12 @@ const gone = (text = 'What it changes is not there any more.'): Misfit => new Mi
 
 /** Reactions, stops and page sections have no ids. While they are edited they have keys, kept beside the scene. */
 const keysBeside = new WeakMap<object, string[]>();
+/** Lists that came from another version, and bring their keys along. */
+const settled = new WeakSet<object>();
 const KEYLESS = ['interactions', 'journey', 'sections'];
 type List = readonly unknown[];
 
-function keysOf(name: string, list: List): string[] | null {
+export function keysOf(name: string, list: List): string[] | null {
   if (KEYLESS.includes(name)) {
     if (!keysBeside.has(list)) keysBeside.set(list, list.map((_, i) => `b${i}`));
     return keysBeside.get(list)!;
@@ -67,8 +84,8 @@ function keysOf(name: string, list: List): string[] | null {
 const keyless = (scene: Scene): Record<string, List> => ({ interactions: scene.interactions, journey: scene.journey, sections: scene.page.sections });
 
 /** Gives the items of a changed list the keys they had, and new ones to new items. */
-function carryKeys(name: string, before: List, after: List, step: string): string[] {
-  if (before === after) return keysOf(name, before)!;
+export function carryKeys(name: string, before: List, after: List, step: string): string[] {
+  if (before === after || settled.has(after)) return keysOf(name, after)!;
   const old = keysOf(name, before)!;
   const keys: (string | undefined)[] = after.map(() => undefined);
   const free = new Set(before.keys());
@@ -87,6 +104,9 @@ function carryKeys(name: string, before: List, after: List, step: string): strin
   keysBeside.set(after, all);
   return all;
 }
+
+/** Fixes the keys of a list, so that the same item can be found in both versions later. */
+export function settleKeys(list: List, keys: string[]): void { keysBeside.set(list, keys); settled.add(list); }
 
 // Comparing
 
@@ -224,7 +244,7 @@ function carryAll(before: Scene, after: Scene, step: string): Scene {
   return after;
 }
 
-const REMOVE: Record<Listed, (scene: Scene, id: string) => Scene> = { nodes: removeNode, cameras: removeCamera, counters: removeCounter, timelines: removeTimeline };
+export const REMOVE: Record<Listed, (scene: Scene, id: string) => Scene> = { nodes: removeNode, cameras: removeCamera, counters: removeCounter, timelines: removeTimeline };
 
 /** What a piece of work on a shape made, so that doing it again on the same shape costs nothing. */
 const worked = new WeakMap<Op, { mesh: Mesh; scale: readonly number[]; made: { mesh: Mesh; faces: number[] } }>();
@@ -307,14 +327,24 @@ export function build(steps: readonly Step[]): Result[] {
   for (;;) { const next = work.next(); if (next.done) return next.value; }
 }
 
+const outcomes = new WeakMap<readonly Step[], Result[]>();
+/** What some steps lead to. Asking again for the same list costs nothing. */
+export function resultsOf(steps: readonly Step[]): Result[] {
+  if (!outcomes.has(steps)) outcomes.set(steps, build(steps));
+  return outcomes.get(steps)!;
+}
+
 // Recipes
 
 export const startWith = (scene: Scene, label = 'Start'): Recipe => ({ version: 1, next: 2, steps: [{ id: 's1', label, op: { do: 'start', scene } }] });
 
+/** The steps of every version, each of them once. */
+const allSteps = ({ steps, others = [] }: Recipe): Set<Step> => new Set([...steps, ...others.flatMap((v) => v.steps)]);
+
 /** Every id that the recipe has ever given out. */
-export function spentIds({ steps }: Recipe): Set<string> {
+export function spentIds(recipe: Recipe): Set<string> {
   const spent = new Set<string>();
-  for (const { op } of steps) {
+  for (const { op } of new Set([...allSteps(recipe), ...(recipe.agreed ?? []).flatMap((a) => a.steps)])) {
     if (op.do === 'start') for (const name of [...LISTS, 'assets'] as const) for (const { id } of op.scene[name]) spent.add(id);
     else if (op.do === 'copy') for (const id of Object.values(op.as)) spent.add(id);
     else if (op.do === 'change') for (const { at } of op.edits) if (at.length === 2) spent.add(at[1]!);
@@ -323,9 +353,9 @@ export function spentIds({ steps }: Recipe): Set<string> {
 }
 
 /** Every model file that a step uses, also those that are not in the scene any more. */
-export function filesIn({ steps }: Recipe): { id: string; file: string }[] {
+export function filesIn(recipe: Recipe): { id: string; file: string }[] {
   const found = new Map<string, { id: string; file: string }>();
-  for (const { op } of steps) {
+  for (const { op } of allSteps(recipe)) {
     const assets = op.do === 'start' ? op.scene.assets : op.do === 'change' ? op.edits.flatMap(({ at, to }) => (at[0] === 'assets' && at.length === 2 && to ? [to as { id: string; file: string }] : [])) : [];
     for (const a of assets) found.set(a.id, a);
   }
@@ -345,46 +375,97 @@ const vec = z.tuple([z.number(), z.number(), z.number()]);
 const word = z.string().check(z.maxLength(200));
 const words = z.record(word, z.array(word));
 const sign = z.strictObject({ name: word, out: vec, at: vec });
+const stepSchema = z.strictObject({
+  id: z.string().check(z.regex(/^s\d+$/)), label: word, off: z.optional(z.literal(true)),
+  op: z.discriminatedUnion('do', [
+    z.strictObject({ do: z.literal('start'), scene: z.unknown(), keys: z.optional(words), names: z.optional(words) }),
+    z.strictObject({ do: z.literal('change'), edits: z.array(z.strictObject({ at: z.array(word), to: z.optional(z.unknown()), gone: z.optional(z.literal(true)), after: z.optional(z.nullable(word)), order: z.optional(z.array(word)) })) }),
+    z.strictObject({ do: z.literal('remove'), list: z.enum(LISTS), id: word }),
+    z.strictObject({ do: z.literal('copy'), id: word, as: z.record(word, word) }),
+    z.strictObject({
+      do: z.literal('shape'), node: word,
+      target: z.strictObject({
+        mode: z.enum(['face', 'edge', 'corner']), all: z.optional(z.boolean()), none: z.optional(z.boolean()), faces: z.array(sign),
+        meet: z.optional(z.array(z.strictObject({ of: z.array(z.int()), at: vec }))),
+      }),
+      work: z.discriminatedUnion('do', [
+        z.strictObject({ do: z.enum(['extrude', 'inset', 'bevel', 'round']), amount: z.number() }),
+        z.strictObject({ do: z.enum(['delete', 'fill']) }),
+        z.strictObject({ do: z.literal('paint'), color: z.nullable(z.string().check(z.regex(/^#[0-9a-fA-F]{6}$/))) }),
+        z.strictObject({
+          do: z.literal('move'), within: z.optional(vec), by: z.optional(vec), turn: z.optional(z.strictObject({ around: vec, degrees: z.number() })),
+          size: z.optional(z.strictObject({ by: vec, along: z.optional(z.tuple([z.number(), z.number(), z.number(), z.number()])) })),
+        }),
+      ]),
+    }),
+  ]),
+});
+/** Steps that stood in the file before are named by where they stand and how many follow: [first, count]. */
+const listSchema = z.array(z.union([z.tuple([z.int(), z.int()]), stepSchema])).check(z.minLength(1));
+const versionId = z.string().check(z.regex(/^v\d+$/));
 const recipeSchema = z.strictObject({
   version: z.literal(1),
   next: z.int(),
-  steps: z.array(z.strictObject({
-    id: z.string().check(z.regex(/^s\d+$/)), label: word, off: z.optional(z.literal(true)),
-    op: z.discriminatedUnion('do', [
-      z.strictObject({ do: z.literal('start'), scene: z.unknown(), keys: z.optional(words), names: z.optional(words) }),
-      z.strictObject({ do: z.literal('change'), edits: z.array(z.strictObject({ at: z.array(word), to: z.optional(z.unknown()), gone: z.optional(z.literal(true)), after: z.optional(z.nullable(word)), order: z.optional(z.array(word)) })) }),
-      z.strictObject({ do: z.literal('remove'), list: z.enum(LISTS), id: word }),
-      z.strictObject({ do: z.literal('copy'), id: word, as: z.record(word, word) }),
-      z.strictObject({
-        do: z.literal('shape'), node: word,
-        target: z.strictObject({
-          mode: z.enum(['face', 'edge', 'corner']), all: z.optional(z.boolean()), none: z.optional(z.boolean()), faces: z.array(sign),
-          meet: z.optional(z.array(z.strictObject({ of: z.array(z.int()), at: vec }))),
-        }),
-        work: z.discriminatedUnion('do', [
-          z.strictObject({ do: z.enum(['extrude', 'inset', 'bevel', 'round']), amount: z.number() }),
-          z.strictObject({ do: z.enum(['delete', 'fill']) }),
-          z.strictObject({ do: z.literal('paint'), color: z.nullable(z.string().check(z.regex(/^#[0-9a-fA-F]{6}$/))) }),
-          z.strictObject({
-            do: z.literal('move'), within: z.optional(vec), by: z.optional(vec), turn: z.optional(z.strictObject({ around: vec, degrees: z.number() })),
-            size: z.optional(z.strictObject({ by: vec, along: z.optional(z.tuple([z.number(), z.number(), z.number(), z.number()])) })),
-          }),
-        ]),
-      }),
-    ]),
-  })).check(z.minLength(1)),
+  steps: z.array(stepSchema).check(z.minLength(1)),
+  open: z.optional(z.strictObject({ id: versionId, name: word })),
+  others: z.optional(z.array(z.strictObject({ id: versionId, name: word, steps: listSchema })).check(z.maxLength(MOST_VERSIONS - 1))),
+  agreed: z.optional(z.array(z.strictObject({ of: z.tuple([versionId, versionId]), steps: listSchema })).check(z.maxLength(MOST_VERSIONS * MOST_VERSIONS))),
 });
+
+type Packed = (Step | [number, number])[];
+/** A recipe for a file, where a step that several versions share stands only once. */
+export function packRecipe(recipe: Recipe): object {
+  if (!recipe.others && !recipe.agreed) return recipe;
+  const place = new Map(recipe.steps.map((s, i) => [s, i]));
+  const pack = (steps: readonly Step[]): Packed => {
+    const packed: Packed = [];
+    for (const step of steps) {
+      const at = place.get(step), last = packed.at(-1);
+      if (at === undefined) { place.set(step, place.size); packed.push(step); } else if (Array.isArray(last) && last[0] + last[1] === at) last[1]++; else packed.push([at, 1]);
+    }
+    return packed;
+  };
+  return { ...recipe, others: recipe.others?.map((v) => ({ ...v, steps: pack(v.steps) })), agreed: recipe.agreed?.map((a) => ({ ...a, steps: pack(a.steps) })) };
+}
 
 /** Reads a recipe from a file, or answers null when it is damaged. Its steps are checked as they are done. */
 export function parseRecipe(input: unknown): Recipe | null {
   const { success, data } = recipeSchema.safeParse(input);
   if (!success) return null;
-  const [first, ...others] = data.steps;
-  if (first!.op.do !== 'start' || first!.off || others.some((s) => s.op.do === 'start')) return null;
-  if (new Set(data.steps.map((s) => s.id)).size < data.steps.length || data.steps.some((s) => Number(s.id.slice(1)) >= data.next)) return null;
+  const { open, others, agreed } = data;
+  const all: Step[] = [];
+  let whole = true;
+  const read = (packed: readonly (z.output<typeof stepSchema> | [number, number])[]): Step[] => {
+    const steps: Step[] = [];
+    for (const x of packed) {
+      if (Array.isArray(x)) {
+        if (x[0] < 0 || x[1] < 1 || x[0] + x[1] > all.length || steps.length + x[1] > MOST_STEPS) whole = false; else steps.push(...all.slice(x[0], x[0] + x[1]));
+        continue;
+      }
+      const step = x.op.do === 'start' ? readStart(x as Step) : (x as Step);
+      if (!step) { whole = false; continue; }
+      all.push(step);
+      steps.push(step);
+    }
+    const [first, ...later] = steps;
+    whole &&= first?.op.do === 'start' && !first.off && later.every((s) => s.op.do !== 'start') && new Set(steps.map((s) => s.id)).size === steps.length;
+    return steps;
+  };
+  const recipe: Recipe = {
+    version: 1, next: data.next, steps: read(data.steps), ...(open ? { open } : {}),
+    ...(others ? { others: others.map((v) => ({ ...v, steps: read(v.steps) })) } : {}),
+    ...(agreed ? { agreed: agreed.map((a) => ({ ...a, steps: read(a.steps) })) } : {}),
+  };
+  const ids = [open?.id ?? 'v1', ...(others ?? []).map((v) => v.id)];
+  if (!whole || new Set(ids).size < ids.length || all.some((s) => Number(s.id.slice(1)) >= data.next)) return null;
+  if (ids.some((id) => id !== 'v1' && Number(id.slice(1)) >= data.next) || agreed?.some(({ of }) => of[0] === of[1] || of.some((id) => !ids.includes(id)))) return null;
+  return recipe;
+}
+/** Reads the scene that a history begins with, and the names that later steps use for what is in it. */
+function readStart(step: Step): Step | null {
+  const op = step.op as Op & { do: 'start' }, { keys, names } = op;
   let scene: Scene;
-  try { scene = parseScene(first!.op.scene); } catch { return null; }
-  const { keys, names } = first!.op;
+  try { scene = parseScene(op.scene); } catch { return null; }
   for (const [name, list] of Object.entries(keyless(scene))) {
     const known = keys?.[name];
     if (known && known.length === list.length && new Set(known).size === known.length) keysBeside.set(list, known);
@@ -393,7 +474,7 @@ export function parseRecipe(input: unknown): Recipe | null {
     const known = names?.[n.id];
     if (known && n.shape?.mesh?.faces.length === known.length) setNames(n.shape.mesh, known);
   }
-  return { ...data, steps: [{ ...first!, op: { ...first!.op, scene } }, ...others] as Step[] };
+  return { ...step, op: { ...op, scene } };
 }
 
 // Working on a recipe
@@ -407,7 +488,7 @@ export class Making {
   #future: (Moment & { label: string })[] = [];
   #mergeKey: string | null = null;
 
-  constructor(recipe: Recipe, results: Result[] = build(recipe.steps), readonly limit = 200) { this.#now = { recipe, results, look: null }; }
+  constructor(recipe: Recipe, results: Result[] = resultsOf(recipe.steps), readonly limit = 200) { outcomes.set(recipe.steps, results); this.#now = { recipe, results, look: null }; }
 
   get recipe(): Recipe { return this.#now.recipe; }
   get results(): readonly Result[] { return this.#now.results; }
@@ -427,38 +508,49 @@ export class Making {
 
   /**
    * Adds a step after the one on screen, given as what it does or as the scene it leads to. Later steps are done
-   * again. Steps in a row with the same merge key, such as typing in one field, become one. Answers with what is wrong.
+   * again. Steps in a row with the same merge key, such as typing in one field, become one. What else belongs
+   * to the same thing to undo can be done to the recipe with it. Answers with what is wrong.
    */
-  commit(label: string, to: Scene | Op, mergeKey: string | null = null): Mark | null {
+  commit(label: string, to: Scene | Op, mergeKey: string | null = null, also: (recipe: Recipe) => Recipe = (r) => r): Mark | null {
     const { recipe, results, look } = this.#now;
     const at = look ?? results.length - 1;
     const last = recipe.steps[at]!;
     const merged = mergeKey !== null && mergeKey === this.#mergeKey && at > 0 ? mergedOp(last, results[at - 1]!.scene, to) : null;
     const id = merged ? last.id : `s${recipe.next}`;
     const op = merged ?? ('do' in to ? to : { do: 'change' as const, edits: differences(this.scene, to, id) });
-    if (op.do === 'change' && !op.edits.length && !merged) return null;
+    if (op.do === 'change' && !op.edits.length && !merged) {
+      const noted = also(recipe);
+      if (noted !== recipe) this.alter(label, noted);
+      return null;
+    }
     const step: Step = { id, label, op };
     const { mark } = doStep(step, results[merged ? at - 1 : at]!.scene);
     if (mark) return mark;
     const steps = [...recipe.steps.slice(0, merged ? at : at + 1), step, ...recipe.steps.slice(at + 1)];
     const place = merged ? at : at + 1;
-    this.#go(label, { recipe: { ...recipe, next: merged ? recipe.next : recipe.next + 1, steps }, results: build(steps), look: look === null ? null : place }, !!merged);
+    this.#go(label, { recipe: also({ ...recipe, next: merged ? recipe.next : recipe.next + 1, steps }), results: resultsOf(steps), look: look === null ? null : place }, !!merged);
     this.#mergeKey = mergeKey;
     return null;
   }
 
   /** Puts other steps in place of these. Their results can be given if they were worked out before. */
-  revise(label: string, steps: readonly Step[], { mergeKey = null, results = build(steps), look = this.#now.look }: { mergeKey?: string | null; results?: Result[]; look?: number | null } = {}): void {
+  revise(label: string, steps: readonly Step[], { mergeKey = null, results = resultsOf(steps), look = this.#now.look }: { mergeKey?: string | null; results?: Result[]; look?: number | null } = {}): void {
     // Undoing this shows the same part of the history as doing it, so that the effect can be seen.
     this.#now = { ...this.#now, look };
     this.#go(label, { recipe: { ...this.#now.recipe, steps }, results, look: look !== null && look < steps.length - 1 ? look : null }, mergeKey !== null && mergeKey === this.#mergeKey);
     this.#mergeKey = mergeKey;
   }
 
+  /** Changes which versions there are, or which one is open. */
+  alter(label: string, recipe: Recipe, mergeKey: string | null = null): void {
+    this.#go(label, { recipe, results: resultsOf(recipe.steps), look: recipe.steps === this.recipe.steps ? this.look : null }, mergeKey !== null && mergeKey === this.#mergeKey);
+    this.#mergeKey = mergeKey;
+  }
+
   /** Folds early steps into one. What came before cannot be undone after this. */
   fold(upTo: number): void {
     const recipe = folded(this.#now.recipe, this.#now.results, upTo);
-    this.#now = { recipe, results: build(recipe.steps), look: null };
+    this.#now = { recipe, results: resultsOf(recipe.steps), look: null };
     this.#past = [];
     this.#future = [];
     this.#mergeKey = null;
@@ -475,6 +567,7 @@ export class Making {
       if (this.#past.length > this.limit) this.#past.shift();
     }
     this.#future = [];
+    outcomes.set(next.recipe.steps, next.results);
     this.#now = next;
   }
   #move(from: (Moment & { label: string })[], to: (Moment & { label: string })[]): boolean {

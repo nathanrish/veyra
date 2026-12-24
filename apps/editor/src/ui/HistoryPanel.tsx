@@ -16,6 +16,8 @@ export function HistoryPanel({ store, state }: { store: EditorStore; state: Edit
   useEffect(() => { (list.current?.querySelector('[aria-expanded=true]') ?? list.current?.querySelector('[aria-current]'))?.parentElement!.scrollIntoView({ block: 'nearest' }); }, [at, steps.length]);
   return (
     <>
+      <Versions {...{ store, state }} />
+      <h2>Steps</h2>
       <div className="look">
         <label htmlFor="look-back">Look back</label>
         <input id="look-back" type="range" min={0} max={last} value={at} disabled={!last} aria-valuetext={`Step ${at + 1} of ${steps.length}, ${steps[at]!.label}`}
@@ -40,6 +42,30 @@ export function HistoryPanel({ store, state }: { store: EditorStore; state: Edit
       </ol>
       {look !== null && <button className="primary" onClick={() => store.lookAt(null)}>Back to now</button>}
     </>
+  );
+}
+
+/** The versions of the scene. One of them is open, and any other can be put beside it. */
+function Versions({ store, state: { versions, version, look } }: { store: EditorStore; state: EditorState }) {
+  const several = versions.length > 1;
+  return (
+    <div className="versions" role="group" aria-label="Versions">
+      {several && <>
+        <ul className="tree">
+          {versions.map(({ id, name, steps }) => (
+            <li key={id} className="item">
+              <button aria-pressed={id === version} onClick={() => { if (id !== version) store.openVersion(id); }}>{name || 'Unnamed'}<small>{steps} {steps === 1 ? 'step' : 'steps'}</small></button>
+              {id !== version && <button className="compare" aria-label={`Compare with ${name || 'Unnamed'}`} onClick={() => store.compareWith(id)}>Compare</button>}
+            </li>
+          ))}
+        </ul>
+        <Field label="Name">{(field) => <input id={field} value={versions.find((v) => v.id === version)!.name} maxLength={60} onBlur={() => store.seal()} onChange={(e) => store.renameVersion(version, e.target.value)} />}</Field>
+      </>}
+      <div className="row">
+        <button title="Try something without losing what you have. This version stays as it is." onClick={() => store.startVersion()}>{look === null ? 'New version' : `New version from step ${look + 1}`}</button>
+        {several && <button className="danger" onClick={() => store.deleteVersion(version)}>Delete version</button>}
+      </div>
+    </div>
   );
 }
 

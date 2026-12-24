@@ -1,7 +1,8 @@
-import type { Signs } from '@veyra/core';
-import type { Op, Step } from '@veyra/core/recipe';
+import type { Scene, Signs } from '@veyra/core';
+import { same, type Op, type Step } from '@veyra/core/recipe';
+import type { Item, Side } from '@veyra/core/versions';
 
-/** Says in words what a step does, and finds the values in it that an author can change. */
+/** Says in words what a step does and how two versions differ, and finds the values in it that an author can change. */
 
 export interface StepField { /** The way to the value inside the step. */ at: (string | number)[]; label: string; value: number | string | boolean }
 const AXES = ['X', 'Y', 'Z'] as const;
@@ -94,4 +95,37 @@ export function isAbout({ op }: Step, id: string): boolean {
   if (op.do === 'copy') return op.id === id || Object.values(op.as).includes(id);
   const names = (value: unknown): boolean => value === id || (typeof value === 'object' && value !== null && Object.values(value).some(names));
   return op.edits.some(({ at, to }) => at.some((x) => x === id || x.startsWith(`${id}/`)) || names(to));
+}
+
+// Two versions
+
+const ONCE: Record<string, string> = { name: 'Project name', background: 'Background', camera: 'Main camera', journey: 'Journey', page: 'Page', player: 'Player' };
+
+const thingOfItem = (scene: Scene, { list, id }: Item): unknown =>
+  (list === 'scene' ? scene[id as 'camera'] : list === 'interactions' ? undefined : scene[list].find((x) => x.id === id));
+
+/** What something is called in the version that has it. */
+export function nameOfItem(item: Item, here: Scene, there: Scene): string {
+  const { list, id } = item;
+  if (list === 'scene') return ONCE[id]!;
+  if (list === 'interactions') return 'Reaction';
+  const thing = (thingOfItem(here, item) ?? thingOfItem(there, item)) as { id: string; name?: string } | undefined;
+  return thing?.name || id;
+}
+
+/** What one side of a question has, as far as it is not the same on the other. */
+export function valuesOfItem(item: Item, side: Side, here: Scene, there: Scene): string {
+  if (!item.in[side]) return 'Deleted';
+  const [mine, other] = [side === 'here' ? here : there, side === 'here' ? there : here];
+  const pairs = item.list === 'nodes' ? item.nodes.map((id) => [mine, other].map((s) => s.nodes.find((n) => n.id === id))) : [[thingOfItem(mine, item), thingOfItem(other, item)]];
+  const words: string[] = [];
+  for (const [a, b] of pairs) {
+    if (!a || !b || same(a, b)) continue;
+    if (isPlain(a)) { words.push(String(a)); continue; }
+    const theirs = new Map(within(b, [], 'item').map((f) => [f.at.join('.'), f.value]));
+    for (const { at, label, value } of within(a, [], 'item')) if (theirs.get(at.join('.')) !== value) words.push(`${label} ${typeof value === 'number' ? short(value) : value === true ? 'on' : value === false ? 'off' : value.slice(0, 30)}`);
+    if (!same((a as { shape?: { mesh?: unknown } }).shape?.mesh, (b as { shape?: { mesh?: unknown } }).shape?.mesh)) words.push('another shape');
+  }
+  if (!words.length) return item.in.here && item.in.there ? 'Its own way' : 'Kept';
+  return words.length > 3 ? `${words.slice(0, 3).join(', ')} and ${words.length - 3} more` : words.join(', ');
 }

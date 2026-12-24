@@ -1,8 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { parseScene, type Scene } from '@veyra/core';
-import { filesIn, type Recipe } from '@veyra/core/recipe';
+import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
-interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene; /** How it was made. Projects from before phase 10 have none. */ recipe?: Recipe }
+interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene; /** How it was made. Projects from before phase 10 have none. */ recipe?: object }
 interface Schema extends DBSchema {
   projects: { key: string; value: ProjectRow };
   /** Keyed by [project id, file path], so a project's models can be listed and removed together. */
@@ -60,7 +60,7 @@ export class ProjectStorage {
       if (!wanted.delete(file)) await assets.delete([owner, file]);
     }
     for (const file of wanted) await assets.put(files.get(file)!, [id, file]);
-    await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene, ...(recipe ? { recipe } : {}) });
+    await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene, ...(recipe ? { recipe: packRecipe(recipe) } : {}) });
     await tx.done;
     return revision + 1;
   }

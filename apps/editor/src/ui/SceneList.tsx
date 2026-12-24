@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { thingOf, type SceneNode } from '@veyra/core';
 import type { EditorState, EditorStore } from '../store.ts';
+import type { Viewport } from '../viewport.ts';
+import { ComparePanel } from './ComparePanel.tsx';
 import { HistoryPanel } from './HistoryPanel.tsx';
 import { Icon, type IconName } from './icons.tsx';
 
 /** Everything in the scene. The same in every mode, so nobody loses their place. */
-export function SceneList({ store, state }: { store: EditorStore; state: EditorState }) {
+export function SceneList({ store, state, viewport }: { store: EditorStore; state: EditorState; viewport: Viewport | null }) {
   const { panel, scene: { nodes, cameras, journey } } = state;
   const marked = state.results.some((r) => r.mark);
   const tabs = (
@@ -14,7 +16,7 @@ export function SceneList({ store, state }: { store: EditorStore; state: EditorS
       <button aria-pressed={state.history} title="Every step that made this scene. Change one, and the later ones follow." onClick={() => store.showHistory(true)}>History{marked && <span className="dot" title="Some steps do not fit any more" />}</button>
     </div>
   );
-  if (state.history) return <section className="panel list" aria-label="History">{tabs}<HistoryPanel {...{ store, state }} /></section>;
+  if (state.history) return <section className="panel list" aria-label="History">{tabs}{state.compare ? <ComparePanel {...{ store, state, viewport }} compare={state.compare} /> : <HistoryPanel {...{ store, state }} />}</section>;
   return (
     <section className="panel list" aria-label="Scene">
       {tabs}
