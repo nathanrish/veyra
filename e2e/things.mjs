@@ -312,60 +312,6 @@ await run({
     await playHere(page);
     await close();
   },
-  async 'P9-11 a minute of random changes while someone runs about breaks nothing'() {
-    const { page, errors, close } = await open();
-    await newProject(page);
-    await asPlayer(page, [0, 0.5, 3]);
-    await playHere(page);
-    const log = await page.evaluate(async () => {
-      let seed = 7;
-      const next = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
-      const { store, viewport } = window.veyraEditor;
-      const log = [];
-      const held = new Set();
-      const key = (type, code) => viewport.live?.canvas.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
-      const until = performance.now() + 60000;
-      while (performance.now() < until) {
-        const { nodes } = store.state.scene;
-        const any = nodes[Math.floor(next() * nodes.length)];
-        const spot = () => [Math.round(next() * 16 - 8), Math.round(next() * 3), Math.round(next() * 16 - 8)];
-        const roll = Math.floor(next() * 14);
-        log.push(`${roll} ${any?.id}`);
-        if (roll === 0) store.addThing(['door', 'car', 'lamp'][Math.floor(next() * 3)], spot());
-        else if (roll === 1) store.add({ name: 'B', shape: { type: ['box', 'sphere', 'cylinder'][Math.floor(next() * 3)] }, position: spot(), body: ['solid', 'falling', 'zone'][Math.floor(next() * 3)] });
-        else if (roll === 2 && any && (nodes.length > 60 || next() < 0.4)) store.remove(any.id);
-        else if (roll === 3 && any) store.change(any.id, 'Move', { position: spot() });
-        else if (roll === 4 && any && !any.light) store.change(any.id, 'Resize', { scale: [next() * 2 + 0.1, next() * 2 + 0.1, next() * 2 + 0.1] });
-        else if (roll === 5 && any?.shape) store.change(any.id, 'Colour', { shape: { ...any.shape, color: '#12ab34' } });
-        else if (roll === 6 && any && !any.light) store.setKind(any.id, ['door', 'car', 'lamp', null][Math.floor(next() * 4)]);
-        else if (roll === 7) store.undo();
-        else if (roll === 8) store.redo();
-        else if (roll === 9) store.setHands(next() < 0.7 ? 'play' : 'change');
-        else if (roll === 10 && any) store.duplicate(any.id);
-        else if (roll === 11) key('keydown', 'KeyE');
-        else {
-          const code = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'][Math.floor(next() * 5)];
-          if (held.delete(code)) key('keyup', code); else { held.add(code); key('keydown', code); }
-        }
-        if (!store.state.running) {
-          if (!store.state.scene.player) { const box = store.add({ name: 'Me', shape: { type: 'box' }, position: [0, 2, 0] }); store.setRole(box, 'player'); }
-          store.startPlay();
-        }
-        await new Promise((done) => setTimeout(done, 40));
-      }
-      return log;
-    });
-    assert.deepEqual(errors, [], log.slice(-8).join(', '));
-    assert.ok(log.length > 100);
-    await page.evaluate(() => window.veyraEditor.store.stopPlay());
-    await stopped(page);
-    const before = await sceneOf(page);
-    await saved(page);
-    await page.reload(); // Loading checks the whole scene.
-    await ready(page);
-    assert.deepEqual(await sceneOf(page), before);
-    await close();
-  },
   async 'P9-24 a page without kinds does not carry their code'() {
     const { page, close } = await open();
     await newProject(page);
@@ -429,6 +375,61 @@ await run({
     await page.getByRole('button', { name: 'Get out of Car' }).tap();
     assert.equal(await live(page, 'driving'), null);
     await accessible(page, 'playing on a phone');
+    await close();
+  },
+}, {
+  async 'P9-11 a minute of random changes while someone runs about breaks nothing'() {
+    const { page, errors, close } = await open();
+    await newProject(page);
+    await asPlayer(page, [0, 0.5, 3]);
+    await playHere(page);
+    const log = await page.evaluate(async () => {
+      let seed = 7;
+      const next = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+      const { store, viewport } = window.veyraEditor;
+      const log = [];
+      const held = new Set();
+      const key = (type, code) => viewport.live?.canvas.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+      const until = performance.now() + 60000;
+      while (performance.now() < until) {
+        const { nodes } = store.state.scene;
+        const any = nodes[Math.floor(next() * nodes.length)];
+        const spot = () => [Math.round(next() * 16 - 8), Math.round(next() * 3), Math.round(next() * 16 - 8)];
+        const roll = Math.floor(next() * 14);
+        log.push(`${roll} ${any?.id}`);
+        if (roll === 0) store.addThing(['door', 'car', 'lamp'][Math.floor(next() * 3)], spot());
+        else if (roll === 1) store.add({ name: 'B', shape: { type: ['box', 'sphere', 'cylinder'][Math.floor(next() * 3)] }, position: spot(), body: ['solid', 'falling', 'zone'][Math.floor(next() * 3)] });
+        else if (roll === 2 && any && (nodes.length > 60 || next() < 0.4)) store.remove(any.id);
+        else if (roll === 3 && any) store.change(any.id, 'Move', { position: spot() });
+        else if (roll === 4 && any && !any.light) store.change(any.id, 'Resize', { scale: [next() * 2 + 0.1, next() * 2 + 0.1, next() * 2 + 0.1] });
+        else if (roll === 5 && any?.shape) store.change(any.id, 'Colour', { shape: { ...any.shape, color: '#12ab34' } });
+        else if (roll === 6 && any && !any.light) store.setKind(any.id, ['door', 'car', 'lamp', null][Math.floor(next() * 4)]);
+        else if (roll === 7) store.undo();
+        else if (roll === 8) store.redo();
+        else if (roll === 9) store.setHands(next() < 0.7 ? 'play' : 'change');
+        else if (roll === 10 && any) store.duplicate(any.id);
+        else if (roll === 11) key('keydown', 'KeyE');
+        else {
+          const code = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'][Math.floor(next() * 5)];
+          if (held.delete(code)) key('keyup', code); else { held.add(code); key('keydown', code); }
+        }
+        if (!store.state.running) {
+          if (!store.state.scene.player) { const box = store.add({ name: 'Me', shape: { type: 'box' }, position: [0, 2, 0] }); store.setRole(box, 'player'); }
+          store.startPlay();
+        }
+        await new Promise((done) => setTimeout(done, 40));
+      }
+      return log;
+    });
+    assert.deepEqual(errors, [], log.slice(-8).join(', '));
+    assert.ok(log.length > 100);
+    await page.evaluate(() => window.veyraEditor.store.stopPlay());
+    await stopped(page);
+    const before = await sceneOf(page);
+    await saved(page);
+    await page.reload(); // Loading checks the whole scene.
+    await ready(page);
+    assert.deepEqual(await sceneOf(page), before);
     await close();
   },
 });
