@@ -11,7 +11,7 @@ Measured on 24 December 2026 in Chromium, on a computer with four cores and no g
 | How long does it take to start? | About 6 seconds once it is downloaded. The download is about 36 MB. |
 | How long does an edit take? | A bevel on 50,000 faces reaches the page in 0.2 to 0.3 seconds while the shape stays open, and in 0.25 to 0.4 seconds if it is opened again for every edit. |
 | Does it run under the studio's security rules? | Yes, with one change: they allow workers only from `blob:`, and the engine's come from the site itself. |
-| What does cross-origin isolation break? | By reading, nothing: Google's fonts send the header it needs, signing in leaves the page instead of opening a window, and Preview is part of the page. T15-02 has to prove it. |
+| What does cross-origin isolation break? | Nothing found. All ten browser suites pass with the page isolated. By reading: Google's fonts send the header it needs, and signing in leaves the page instead of opening a window. |
 | Does the same edit give the same shape every time? | Pulling out, bevelling, smoothing and cutting do, to 0.0001 units, but **the faces are numbered differently each time**. Simplifying gives a slightly different shape each time. Desktop Blender does the same. |
 
 ## Decisions
@@ -50,11 +50,19 @@ apps/editor ── asks for work by name ──> engine/host (page) ──> work
 **The history.** `perform()` in `recipe.ts` works at once, and the engine does not. So core never calls it:
 
 1. An engine step has a key, made from the key of the step before it on that shape, its target, its settings and the engine's version. Keys are not made from files, because the same work gives files that differ.
-2. `perform()` looks the key up among the known results. If it is there, the node gets that model. If not, the step answers "not worked out yet" and names its key.
+2. `perform()` looks the key up among the known results. If it is there, the node gets that model. If not, the step answers "not worked out yet" and names its key. Neither `doStep` nor `resultsOf` may remember that answer, or the finished result would never be picked up.
 3. The store sends the missing steps of one shape to the engine in one go, keeps the results and does the step again. Until then, the last finished picture stays on screen.
 4. If the engine can't find the target, the step is marked as in S10-3.
 
-**What is kept.** The last result of each shape, one before every tenth step, and those of marked steps. Everything else can be worked out again. `filesIn(recipe)` names all of these, so saving and clearing work as they do for models.
+**Versions of a scene.** Step ids are never used twice in any version, so the key names no version, and two versions share what they have in common. Bringing a shape in from another version copies the whole node in one "change" step. The next engine step then needs a key to go on from, so the key is the name of the model's file and comes along with the node.
+
+**The exception to P10-20.** Phase 10 promises that doing all steps again gives exactly the saved scene. Engine steps keep that promise only through saved results. If a result is missing when a project is opened:
+
+- Another result of the same shape is kept: the engine goes on from there, and the author sees that a shape is being worked out.
+- None is left: the engine starts from the first step. Every tool gives the same shape within 0.0001 units, except simplifying, and rebuilding what was simplified. The author is told by name which shapes may look slightly different.
+- The browser has no engine: the shape's place, name and rules stay, an outline stands in for it, and a sentence says what is missing. Saving keeps the steps, so another browser can still restore it.
+
+**What is kept.** The last result of each shape, one before every tenth step, and those of marked steps. Everything else can be worked out again. `filesIn(recipe)` names all of these, models and `.blend` files, for every version. It has to: saving deletes what it does not name.
 
 **Where it is served from.** `/engine/<version>/` on the same site, never changed once published. The build takes it from a GitHub release of this repository and checks its SHA-256, so the repository does not hold 36 MB files.
 
@@ -64,9 +72,9 @@ Rigs and clothes (S10-5), sculpting, painting on a shape, geometry nodes, render
 
 ## Slices
 
-**15A:** S15-1 to S15-3, one shape from start to publishing. **15B:** S15-4 and S15-5, after branching time. **15C:** S15-6.
+**15A:** S15-1 to S15-3, one shape from start to publishing. **15B:** S15-4 and S15-5. **15C:** S15-6.
 
-15A changes `store.ts` and `recipe.ts` only by adding the new step. It starts when [pull request 2](https://github.com/nathanrish/veyra/pull/2) is merged.
+15A changes `store.ts` and `recipe.ts` only by adding the new step. It builds on the steps of phase 10 and the versions in `packages/core/src/versions.ts`, both of which are on `staging`.
 
 ## Stories and criteria
 
@@ -109,6 +117,8 @@ As an author, I treat an engine shape like everything else in my scene.
 | P15-15 | later | A published page shows it and contains neither the `.blend` nor any part of the engine. |
 | P15-16 | later | The limits for models hold. An author who goes over one is told by how much, and offered to simplify. |
 | P15-17 | later | Files that no step or version needs any more are cleared, and an author who is short of space is told what takes it. |
+| P15-27 | later | If a saved result is missing on opening, the shape is worked out again, and the author is told when it may look slightly different. Without the engine, an outline stands in for it and nothing is lost on saving. |
+| P15-28 | later | An engine shape brought in from another version can be edited further, and saving in one version never deletes a file that another needs. |
 
 ### S15-4: Shapes that build themselves
 
@@ -172,6 +182,9 @@ As an author, I change step 3 of a detailed shape, and the rest follows, as in p
 | T15-26 | P15-24 | trial | Do 200 random recipes twice in fresh engines, with faces numbered differently. Every step hits the same part both times or is marked both times. |
 | T15-27 | P15-25 | browser | Simplify a shape, save, and open it five times. Its model file is the same each time. Switching versions and back changes nothing. |
 | T15-28 | P15-26 | browser | Change step 1 of 40 engine steps and press Stop half-way. The scene is as before the change. Do it again and wait: all steps are done. |
+| T15-29 | P15-27 | browser | Delete the last result, then all results of a shape, and open the project each time, with the engine and without. The shape is back, or an outline and a sentence stand in for it. Save without the engine and open with it: the shape is back. |
+| T15-30 | P15-28 | browser | Edit an engine shape in version B, bring it into A, and pull out one more face there. Save in A and open B: its shape is unchanged. |
+| T15-31 | P15-24 | unit | Ask for a scene with a result that is missing, then supply it and ask again. The second answer has the model, both for one step and for the whole list. |
 
 ## Risks
 
