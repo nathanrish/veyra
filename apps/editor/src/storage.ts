@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { parseScene, type Scene } from '@veyra/core';
-import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
+import { detailOf, parseScene, type Scene } from '@veyra/core';
+import { detailFilesIn, filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
 interface ProjectRow { id: string; name: string; updatedAt: number; revision: number; scene: Scene; /** How it was made. Projects from before phase 10 have none. */ recipe?: object }
 interface Schema extends DBSchema {
@@ -48,7 +48,7 @@ export class ProjectStorage {
     if (!row) throw new Error('That project is no longer in this browser');
     const files = new Map<string, ArrayBuffer>();
     for (const [, file] of await tx.objectStore('assets').getAllKeys(projectRange(id))) files.set(file, (await tx.objectStore('assets').get([id, file]))!);
-    for (const { file } of row.scene.assets) if (!files.has(file)) throw new Error(`${file} is missing from this browser's storage`);
+    for (const { id: asset, file } of row.scene.assets) if (!files.has(file) && !detailOf(asset)) throw new Error(`${file} is missing from this browser's storage`);
     // Checked like any other file, so a scene saved by an older Veyra gains new defaults.
     return { scene: parseScene(row.scene), recipe: row.recipe, files, revision: row.revision };
   }
@@ -63,11 +63,12 @@ export class ProjectStorage {
       await tx.done.catch(() => {});
       throw new ConflictError();
     }
-    const wanted = new Set([...scene.assets, ...(recipe ? filesIn(recipe) : [])].map((a) => a.file));
+    const wanted = new Set([...[...scene.assets, ...(recipe ? filesIn(recipe) : [])].map((a) => a.file), ...(recipe ? detailFilesIn(recipe) : [])]);
     for (const [owner, file] of await assets.getAllKeys(projectRange(id))) {
       if (!wanted.delete(file)) await assets.delete([owner, file]);
     }
-    for (const file of wanted) await assets.put(files.get(file)!, [id, file]);
+    // A detailed shape can be waiting to be made again. Its steps are saved, and they are enough for that.
+    for (const file of wanted) if (files.has(file) || !isDetail(file)) await assets.put(files.get(file)!, [id, file]);
     await projects.put({ id, name: scene.name, updatedAt: Date.now(), revision: revision + 1, scene, ...(recipe ? { recipe: packRecipe(recipe) } : {}) });
     await tx.done;
     return revision + 1;
@@ -81,4 +82,5 @@ export class ProjectStorage {
   }
 }
 
+const isDetail = (file: string): boolean => /^(models|sources)\//.test(file);
 const projectRange = (id: string) => IDBKeyRange.bound([id, ''], [id, '\uffff']);

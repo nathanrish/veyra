@@ -23,6 +23,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 11 | Act a move in front of a webcam, and a character does it. Film the scene with a phone that you carry around | [Built](specs/phase-11-direct-it.md). Still to be tried on real phones |
 | 12 | Your style: Veyra learns the look of your scenes and gives it to others | [Built](specs/phase-12-your-style.md). Still to be tried blind by people |
 | 13 and 14 | Guests, objects from photos | [Planned](specs/the-six-features.md), not built |
+| 15 | Detailed shapes with [Blender's engine](specs/phase-15-the-engine-in-the-studio.md), running in the browser | The first slice is built: one shape of hundreds of thousands of faces, from start to publishing. Not tried in Safari on a Mac, or on a computer with 8 GB |
 | 16 | Ready-made characters: nine rigged and animated ones by [KayKit](https://kaylousberg.com) (CC0), picked from pictures | [Built](specs/phase-16-ready-made-characters.md). Realistic people are next |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
@@ -34,11 +35,11 @@ Needs Node 22, from 22.18 on.
 ```sh
 npm install
 npm run dev        # the playground; open the address it prints
-npm run dev:studio # the studio, without sign-in
+npm run dev:studio # the studio, without sign-in and without detailed shapes, which need the built one
 npm run dev:demo   # the player demo and speed test
 npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
-npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist
+npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist. Fetches the engine, 49 MB, the first time
 npm run characters -- <folder>  # makes the ready-made characters again from KayKit's files, see the script
 npm run character-pictures      # and their pictures, after a build
 npm run pictures   # takes the playground's scene pictures again, after a build
@@ -59,7 +60,8 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | `packages/phone` | How a phone and the studio find each other and talk directly, and all that a phone can say | core |
 | `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
 | `apps/playground` | The playground, login and admin pages, and the page that turns a phone into the camera | core, phone, player, scenes, React |
-| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, phone, player, scenes, React |
+| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, phone, player, scenes, engine, React |
+| `engine` | Our build of Blender for the browser: how it is made (`build.sh`, `patches`), how the studio talks to it (`host`), and its own tests. The built files are on the branch `engine-files` | nothing |
 | `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 
@@ -88,11 +90,15 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 - A step that worked on one face, edge or corner finds it again by where it came from. When an earlier change took it away, or two parts fit equally well, the step is marked instead.
 - Models must be self-contained `.glb` files under 10 MB and 500,000 triangles, and 40 MB together in a project. Draco and KTX2 compression are not supported; meshopt is.
 - An open animation records every change to placement, colour and camera. Choose another mode to edit the scene itself.
-- A shape can have up to 2,000 faces. Shapes cannot be joined together or cut out of each other yet.
+- A shape can have up to 2,000 faces. With "Add detail" it can have 500,000 triangles, but then its colour cannot be animated. Shapes cannot be joined together or cut out of each other yet.
+- Detailed shapes need Chrome, Edge or Firefox on a computer. They are not offered on phones, or in Safari, where nobody has tried them. The page has to be isolated (`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`, as in `vercel.json`).
+- While detailed shapes are edited, changing an early step works only if the later ones still fit. Otherwise the change is taken back.
 - While a journey has stops, it decides what visitors see, and a recorded camera move is not shown. Shadows reach only about 6 units from the middle of the scene, so a camera far from there sees none.
 - Colour and opacity can be changed and animated on basic shapes, not on models.
 - A scene can have up to eight lamps, and they cast no shadows. There is no sound.
 - The camera that follows the player does not move around walls, so a wall between them hides the player.
 - Only Veyra's own shapes, or things that an author marks by hand, can work as a door, a car or anything else. A car needs its wheels as separate parts, and nobody steers it but the player. While the scene runs in the studio, a journey does not play. Preview shows it.
 
-MIT licensed. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included. The build fetches Google's [pose model](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (Apache-2.0) for acting in front of a webcam. How Veyra's own part of that was taught is in [scripts/acting](scripts/acting/README.md).
+## Licence
+
+The scene format, the player, the playground and everything a published page contains are under the MIT licence. The studio (`apps/editor`) and `engine` are under the GNU General Public License, version 3 or later, because the studio works with Blender's engine. What people make with it is theirs. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included. The build fetches Google's [pose model](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (Apache-2.0) for acting in front of a webcam. How Veyra's own part of that was taught is in [scripts/acting](scripts/acting/README.md).

@@ -1,9 +1,9 @@
 import {
   addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
   restValues, secondsOf, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Track, type Values,
+  updateTimeline, detailAsset, detailOf, EVERYTHING, keyAfter, surfacesAnimated, type DetailOp, type DetailWork, type Look as Surface, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Track, type Values,
 } from '@veyra/core';
-import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
+import { building, detailsIn, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
 import { atPace, learn, lookOf, styled, type Look } from '@veyra/core/style';
 import { SCENES } from '@veyra/scenes';
@@ -12,8 +12,12 @@ import { Box3, Vector3 } from 'three';
 import { CHARACTER_SCALE, fetchCharacter, type ReadyCharacter } from './characters.ts';
 import { Clock } from './clock.ts';
 import { checkDetail, checkSize } from './limits.ts';
+import { CannotRepeat, Details, isStandIn, standIn, wasRefused } from './engine/details.ts';
+import { ENGINE_VERSION, readManifest } from './engine/download.ts';
+import { engineProblem, EngineStopped, type EngineState } from './engine/engine.ts';
+import type { DetailedShape } from './engine/shape.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
-import { inMode, meshOf, partsIn, type Mode, type Movement3, type Operation, type Shaping } from './shaping.ts';
+import { meshOf, ofDetail, ofMesh, type Editable, type Mode, type Movement3, type Operation, type Shaping } from './shaping.ts';
 import { plain, takenOut, working } from './recognise/apply.ts';
 import type { Guess } from './recognise/index.ts';
 import { Imported } from './recognise/models.ts';
@@ -56,6 +60,14 @@ export interface EditorState {
   pressing: string | null;
   /** What is being shown to move, without playing. */
   trying: string | null;
+  /** Whether the engine for detailed shapes is here, or how far its download is. */
+  engine: EngineState;
+  /** What an author has to know before the engine is fetched or a shape gets more detail. */
+  asking: { node: string; megabytes: number; animations: string[] } | null;
+  /** What the engine is doing now, such as "Bevel Box". */
+  working: string | null;
+  /** Goes up whenever a detailed shape that was missing is there again. */
+  restored: number;
   /** Goes up whenever more is known about an imported model. */
   looked: number;
   /** Whether the left side shows the history instead of the objects. */
@@ -76,7 +88,7 @@ export interface EditorState {
   save: SaveState;
   undoLabel: string | null;
   redoLabel: string | null;
-  notice: { text: string; bad: boolean } | null;
+  notice: { text: string; bad: boolean; /** Something to do about it with one press. */ offer?: 'simplify' } | null;
 }
 
 const AUTOSAVE_MS = 400;
@@ -119,6 +131,7 @@ export class EditorStore {
   readonly files = new Map<string, ArrayBuffer>();
   readonly models = new Map<string, Model>();
   readonly clock = new Clock();
+  readonly #details = new Details(this.files, this.models, () => this.#set({ engine: this.#details.engine.state }), () => this.#engineStopped());
   /** The styles that the author has learned or was given. */
   readonly styles = new StyleShelf();
 
@@ -129,6 +142,7 @@ export class EditorStore {
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
       ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, filming: false, styling: null, looked: 0,
+      engine: { is: 'off' }, asking: null, working: null, restored: 0,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -156,7 +170,7 @@ export class EditorStore {
     return () => this.#listeners.delete(listener);
   };
 
-  notify(text: string, bad = false): void { this.#set({ notice: { text, bad } }); }
+  notify(text: string, bad = false, offer?: 'simplify'): void { this.#set({ notice: { text, bad, ...(offer ? { offer } : {}) } }); }
   dismissNotice(): void { this.#set({ notice: null }); }
   select(selection: string | null): void {
     if (selection === this.#state.selection && !this.#state.panel) return;
@@ -198,9 +212,24 @@ export class EditorStore {
 
   get shaped(): SceneNode | null {
     const node = this.#state.shaping && this.#state.scene.nodes.find((n) => n.id === this.#state.selection);
-    return node?.shape ? node : null;
+    return node?.shape || detailOf(node?.asset) ? node! : null;
   }
-  startShaping(): void { this.#making.seal(); this.#set({ running: this.#state.running && 'change', shaping: { mode: 'face', chosen: [], several: false } }); }
+  /** The parts of the shape being edited. Null while a detailed one is still being fetched. */
+  get editable(): Editable | null {
+    const node = this.shaped, detail = this.detail;
+    return node?.shape ? ofMesh(meshOf(node)) : detail && ofDetail(detail);
+  }
+  /** The detailed shape being edited, if it is at hand. */
+  get detail(): DetailedShape | null {
+    const key = detailOf(this.shaped?.asset);
+    return key ? this.#details.shape(key) : null;
+  }
+  startShaping(): void {
+    const node = this.#state.scene.nodes.find((n) => n.id === this.#state.selection);
+    if (detailOf(node?.asset)) return void this.#editDetail(node!.id);
+    this.#shape();
+  }
+  #shape(): void { this.#making.seal(); this.#set({ running: this.#state.running && 'change', shaping: { mode: 'face', chosen: [], several: false } }); }
   stopShaping(): void {
     this.#making.seal();
     if (this.#state.mending) this.lookAt(null);
@@ -208,7 +237,7 @@ export class EditorStore {
   }
   setShapeMode(mode: Mode): void {
     const { shaping } = this.#state;
-    if (shaping) this.#set({ shaping: inMode(meshOf(this.shaped!), shaping, mode) });
+    if (shaping && this.editable) this.#set({ shaping: this.editable.inMode(shaping, mode) });
   }
   chooseSeveral(several: boolean): void { this.#set({ shaping: { ...this.#state.shaping!, several } }); }
   /** Chooses one part instead of the others, or adds it to them. Pressing a chosen part again lets go of it. */
@@ -227,12 +256,12 @@ export class EditorStore {
   }
   chooseAllParts(): void {
     const { shaping } = this.#state;
-    this.#set({ shaping: { ...shaping!, chosen: partsIn(meshOf(this.shaped!), shaping!.mode) } });
+    if (this.editable) this.#set({ shaping: { ...shaping!, chosen: this.editable.parts(shaping!.mode) } });
   }
   /** Goes to the part after the one chosen last, or before it. */
   stepPart(by: 1 | -1): void {
     const { mode, chosen, several } = this.#state.shaping!;
-    const parts = partsIn(meshOf(this.shaped!), mode);
+    const parts = this.editable?.parts(mode) ?? [];
     const last = chosen.length ? parts.indexOf(chosen.at(-1)!) : by > 0 ? -1 : 0;
     for (let i = 1; i <= parts.length; i++) {
       const next = parts[(last + by * i + parts.length * i) % parts.length]!;
@@ -244,12 +273,29 @@ export class EditorStore {
     const { shaping } = this.#state;
     if (!shaping || !this.shaped) return;
     this.#making.seal();
-    this.#work(label, operation === 'delete' || operation === 'fill' ? { do: operation } : { do: operation, amount }, undefined, (chosen) => ({ ...shaping, mode: 'face', chosen }));
+    const work: Work = operation === 'delete' || operation === 'fill' ? { do: operation } : { do: operation, amount };
+    if (!this.shaped.shape) return this.#want({ label, work: () => work, choose: true });
+    this.#work(label, work, undefined, (chosen) => ({ ...shaping, mode: 'face', chosen }));
   }
   /** Gives the chosen faces a colour of their own, or with null the colour of the whole shape. */
-  paintParts(color: string | null): void { this.#work(color ? 'Colour faces of' : 'Uncolour faces of', { do: 'paint', color }, color ? 'paint' : undefined); }
+  paintParts(color: string | null): void {
+    if (this.shaped && !this.shaped.shape) return this.#want({ label: color ? 'Colour faces of' : 'Uncolour faces of', work: () => ({ do: 'paint', color }), mergeKey: color ? 'paint' : undefined });
+    this.#work(color ? 'Colour faces of' : 'Uncolour faces of', { do: 'paint', color }, color ? 'paint' : undefined);
+  }
   moveParts(label: string, movement: Movement3 & { within?: [number, number, number] }, mergeKey?: string): void {
-    if (this.#state.shaping?.chosen.length) this.#work(label, { do: 'move', ...movement }, mergeKey);
+    if (!this.#state.shaping?.chosen.length || !this.shaped) return;
+    if (this.shaped.shape) this.#work(label, { do: 'move', ...movement }, mergeKey); else this.#want({ label, work: () => ({ do: 'move', ...movement }), mergeKey });
+  }
+  /** Puts the middle of the chosen parts somewhere along one axis. */
+  placeParts(axis: 0 | 1 | 2, to: number): void {
+    const node = this.shaped, key = `middle.${axis}`;
+    if (!node) return;
+    // Worked out when its turn comes, because the parts may have moved by then.
+    const by = (): [number, number, number] => {
+      const from = this.editable!.middle(this.#state.shaping!, node.scale)[axis];
+      return [0, 1, 2].map((a) => (a === axis ? to - from : 0)) as [number, number, number];
+    };
+    if (node.shape) this.moveParts('Move part of', { by: by() }, key); else if (this.#state.shaping!.chosen.length) this.#want({ label: 'Move part of', work: () => ({ do: 'move', by: by() }), mergeKey: key });
   }
   #work(label: string, work: Work, mergeKey?: string, choose?: (made: string[]) => Shaping): void {
     const node = this.shaped;
@@ -260,6 +306,220 @@ export class EditorStore {
     // Set together with the shape, or the chosen numbers would for a moment mean other parts.
     if (choose) this.#state = { ...this.#state, notice: null, shaping: choose(facesOf(steps[look ?? steps.length - 1]!.op).map(String)) };
     this.#afterHistory();
+  }
+
+  // Detailed shapes
+
+  /** What the surface of a detailed shape is like, apart from faces that have their own. */
+  lookOf(node: SceneNode): Surface | null { return detailOf(node.asset) ? (this.models.get(node.asset!)?.root.userData.look as Surface | undefined) ?? null : null; }
+  isDetailed(node: SceneNode): boolean { return detailOf(node.asset) !== null; }
+  /** The finished scene for visitors. Fails while something in it is still missing. */
+  toShow(): Scene {
+    const { finished } = this, missing = finished.nodes.filter((n) => detailOf(n.asset) && this.#details.isMissing(detailOf(n.asset)!));
+    if (missing.length) throw new Error(`${missing.map((n) => n.name || n.id).join(', ')} still has to be worked out. ${engineProblem() ?? 'Wait until that is done, then try again.'}`);
+    return finished;
+  }
+  /** Changes the surface of a detailed shape, or of its chosen faces while it is being edited. */
+  changeLook(label: string, look: Partial<Surface>, mergeKey?: string): void {
+    this.#want({ label, work: () => ({ do: 'look', look }), mergeKey: mergeKey && `look.${mergeKey}`, everywhere: !this.#state.shaping?.chosen.length });
+  }
+  /** Tools that change a detailed shape everywhere. */
+  rework(label: string, work: Extract<DetailWork, { do: 'smooth' | 'divide' | 'simplify' }>): void { this.#want({ label, work: () => work, everywhere: true }); }
+
+  /** Turns a shape into a detailed one, after asking about anything that the author should know first. */
+  async addDetail(id: string): Promise<void> {
+    const problem = engineProblem();
+    if (problem) return this.notify(problem);
+    const animations = surfacesAnimated(this.#state.scene, id), megabytes = await this.#toFetch();
+    if (megabytes === null) return;
+    if (animations.length || megabytes) this.#set({ asking: { node: id, megabytes, animations } }); else await this.#beginDetail(id);
+  }
+  /** Answers the question that addDetail() or opening a detailed shape has put. */
+  async answer(yes: boolean): Promise<void> {
+    const { asking } = this.#state;
+    this.#set({ asking: null });
+    if (!yes || !asking) return;
+    try {
+      await this.#details.engine.start();
+    } catch (e) { return this.#engineFailed(e); }
+    const node = this.#state.scene.nodes.find((n) => n.id === asking.node);
+    if (node?.shape) await this.#beginDetail(node.id); else if (node && this.#state.selection === node.id) await this.#editDetail(node.id);
+    void this.#restore();
+  }
+  /** Ends the engine as a crash would. Used by the browser tests. */
+  breakEngine(): void { this.#details.engine.break(); }
+  /** Stops the download of the engine. */
+  cancelEngine(): void { this.#details.engine.cancel(); }
+
+  /** How many megabytes have to be fetched first, or null when even that cannot be found out. */
+  async #toFetch(): Promise<number | null> {
+    try {
+      if (!(await this.#details.engine.needsDownload())) return 0;
+      return Math.ceil(Object.values((await readManifest()).files).reduce((sum, f) => sum + f.bytes, 0) / 1e6);
+    } catch (e) { this.notify(messageOf(e), true); return null; }
+  }
+  async #beginDetail(id: string): Promise<void> {
+    if (this.#state.selection !== id) this.select(id);
+    this.#want({ label: 'Add detail to', work: () => ({ do: 'begin' }), everywhere: true, then: () => this.#shape() });
+  }
+  async #editDetail(id: string): Promise<void> {
+    const problem = engineProblem();
+    if (problem) return this.notify(problem);
+    const megabytes = await this.#toFetch();
+    if (megabytes) return this.#set({ asking: { node: id, megabytes, animations: [] } });
+    if (megabytes === null || !(await this.#fetchDetail(id)) || this.#state.selection !== id) return;
+    this.#shape();
+  }
+  /** Gets the parts of a detailed shape from the engine. */
+  async #fetchDetail(id: string): Promise<boolean> {
+    const { projectId, scene } = this.#state, key = detailOf(scene.nodes.find((n) => n.id === id)?.asset);
+    if (!key) return false;
+    try {
+      this.#set({ working: `Open ${this.nameOf(id)}` });
+      await this.#details.open(key, this.#origins);
+      return this.#state.projectId === projectId;
+    } catch (e) { this.#engineFailed(e); return false; } finally { this.#set({ working: null }); }
+  }
+  get #origins() { return detailsIn(this.#making.recipe).origins; }
+
+  /** Work that waits for the engine. What it does is only settled when its turn comes. */
+  #wanted: Wanted[] = [];
+  #engaged = false;
+  /** Goes up when work that the engine has begun is not wanted any more. */
+  #called = 0;
+
+  #want(wanted: Omit<Wanted, 'node'>): void {
+    const { selection: node, mending } = this.#state, last = this.#wanted.at(-1);
+    if (!node || mending) return;
+    // While a value is dragged, only the newest one still matters.
+    if (wanted.mergeKey && last?.mergeKey === wanted.mergeKey && last.node === node) this.#wanted.pop();
+    this.#wanted.push({ ...wanted, node });
+    if (!this.#engaged) void this.#workOff();
+  }
+  async #workOff(): Promise<void> {
+    this.#engaged = true;
+    for (let next = this.#wanted.shift(); next; next = this.#wanted.shift()) {
+      const called = this.#called;
+      try { await this.#workOn(next); } catch (e) { if (called === this.#called) { this.#wanted = []; this.#engineFailed(e); } }
+    }
+    this.#engaged = false;
+    this.#set({ working: null });
+    void this.#keepSources();
+  }
+  async #workOn({ node: id, label, work, mergeKey, everywhere, choose, then }: Wanted): Promise<void> {
+    const { scene, shaping, projectId } = this.#state, called = this.#called, node = scene.nodes.find((n) => n.id === id);
+    if (!node) return;
+    const name = `${label} ${this.nameOf(id)}`, joined = mergeKey && `${id}.${mergeKey}`;
+    this.#set({ working: name, notice: null });
+    let target = EVERYTHING, hint: number[] | undefined;
+    if (!everywhere) {
+      if (!this.detail && !(await this.#fetchDetail(id))) return;
+      const chosen = shaping!.chosen.map(Number), spot = this.detail!.describe(shaping!.mode, chosen);
+      if (!spot) return this.notify('Choose fewer parts, or all of them. A step can remember up to 5,000.');
+      target = spot;
+      if (spot.parts) hint = chosen;
+      // Nothing chosen means everything only where the studio's own tools read it that way.
+    }
+    const op: DetailOp = { do: 'engine', node: id, target, work: work(), by: ENGINE_VERSION };
+    for (;;) {
+      const plan = this.#making.plan(op, joined), from = plan.scene.nodes.find((n) => n.id === id)!, key = keyAfter(from, plan.op);
+      if (!key) return;
+      const done = await this.#details.step(plan.op, from, key, this.#origins, plan.op === op ? hint : undefined);
+      const now = this.#state.scene.nodes.find((n) => n.id === id);
+      if (called !== this.#called || this.#state.projectId !== projectId || now?.asset !== node.asset || now?.shape !== node.shape) return;
+      if (wasRefused(done)) return this.notify(done.why, false, done.tooMuch && node.asset ? 'simplify' : undefined);
+      const again = this.#making.plan(op, joined);
+      if (keyAfter(again.scene.nodes.find((n) => n.id === id)!, again.op) !== key) continue; // Something else was finished meanwhile.
+      const total = this.finished.assets.reduce((sum, a) => sum + (a.id === node.asset ? 0 : this.files.get(a.file)?.byteLength ?? 0), 0);
+      try { checkSize('This shape', this.files.get(detailAsset(key).file)!.byteLength, total); } catch (e) { return this.notify(messageOf(e), true); }
+      if (!this.#make(name, op, joined)) return;
+      if (choose) this.#state = { ...this.#state, shaping: { ...this.#state.shaping!, mode: 'face', chosen: done.faces.map(String) } };
+      this.#afterHistory();
+      then?.();
+      return;
+    }
+  }
+  /** Forgets work that has not been finished yet. Answers whether there was any. */
+  #callOff(): boolean {
+    if (!this.#engaged) return false;
+    this.#called++;
+    this.#wanted = [];
+    this.#set({ working: null });
+    return true;
+  }
+  /** Stores what the shapes of the scene can be edited from. It is only read when a project is opened again. */
+  async #keepSources(): Promise<void> {
+    let more = false;
+    for (const { id } of this.#state.scene.assets) {
+      const key = detailOf(id);
+      if (key && await this.#details.keepSource(key).catch(() => false)) more = true;
+      if (this.#engaged) return; // Whatever comes next is more urgent, and ends here again.
+    }
+    if (!more) return;
+    this.#details.prune(detailsIn(this.#making.recipe).kept, new Set(this.#state.scene.assets.flatMap((a) => detailOf(a.id) ?? [])));
+    this.#savedRecipe = null; // The file is new, although no step is.
+    this.#scheduleSave();
+  }
+  #engineFailed(e: unknown): void {
+    if (e instanceof DOMException && e.name === 'AbortError') return;
+    if (e instanceof EngineStopped) {
+      this.notify('The engine stopped and is starting again. Everything that was finished is still there. Do the last change once more.', true);
+      return void this.#details.engine.start().catch((problem) => this.notify(messageOf(problem), true));
+    }
+    this.notify(messageOf(e), true);
+  }
+  #engineStopped(): void { this.#set({ engine: this.#details.engine.state }); }
+
+  /** Puts something in place of the detailed shapes that are not there, and has them made again. */
+  #standIn(...scenes: Scene[]): void {
+    let missing = false;
+    for (const { nodes } of scenes) for (const { id, asset } of nodes) {
+      if (!detailOf(asset)) continue;
+      if (!this.models.has(asset!)) {
+        const last = this.#state.scene.nodes.find((n) => n.id === id)?.asset;
+        this.models.set(asset!, standIn(last && last !== asset && detailOf(last) ? this.models.get(last) : undefined));
+      }
+      missing ||= isStandIn(this.models.get(asset!)!);
+    }
+    if (missing) setTimeout(() => void this.#restore());
+  }
+  #restoring = false;
+  async #restore(): Promise<void> {
+    if (this.#restoring) return;
+    this.#restoring = true;
+    const failed = new Set<string>();
+    try {
+      for (;;) {
+        const { scene, compare, projectId } = this.#state;
+        const node = [scene, this.finished, ...(compare ? [compare.scene] : [])].flatMap((s) => s.nodes).find((n) => detailOf(n.asset) && !failed.has(n.asset!) && this.models.has(n.asset!) && isStandIn(this.models.get(n.asset!)!));
+        if (!node) return;
+        const key = detailOf(node.asset)!, name = node.name || node.id, origins = this.#origins;
+        failed.add(node.asset!); // Until it has worked, so that nothing is tried for ever.
+        if (this.#details.isMissing(key)) {
+          const problem = engineProblem();
+          if (problem) { this.notify(`${name} has to be worked out again, which this browser cannot do. An outline stands in for it, and its steps are kept. ${problem}`, true); continue; }
+          if (await this.#details.engine.needsDownload()) { this.#set({ asking: { node: node.id, megabytes: await this.#toFetch() ?? 0, animations: [] } }); return; }
+          this.#set({ working: `Work out ${name}` });
+        }
+        const differs = this.#details.isMissing(key) && this.#details.mayDiffer(key, origins);
+        try {
+          await this.#details.restore(key, origins);
+          if (this.#state.projectId !== projectId) return;
+          this.#set({ restored: this.#state.restored + 1 });
+          this.#savedRecipe = null; // Its file may be new, although no step is.
+          void this.#keepSources();
+          if (differs) this.notify(`${name} was worked out again. It may look slightly different, because simplifying never gives exactly the same shape.`);
+          this.#scheduleSave();
+        } catch (e) {
+          if (this.#state.projectId !== projectId) return;
+          if (!(e instanceof CannotRepeat)) { this.#engineFailed(e); continue; }
+          const step = this.#state.steps.find((s) => s.op === e.op)?.label ?? 'A step';
+          if (!this.#making.undo()) { this.notify(`${name} could not be worked out again, because “${step}” does not fit any more. An outline stands in for it.`, true); continue; }
+          this.#stepped();
+          this.notify(`“${step}” does not fit the changed shape, so the change was taken back.`, true);
+        }
+      }
+    } finally { this.#restoring = false; if (!this.#engaged) this.#set({ working: null }); }
   }
 
   // Games
@@ -319,7 +579,7 @@ export class EditorStore {
   /** A model that nobody has put other things into, so what moves has to be found inside its file. */
   isOneModel(id: string): boolean {
     const { scene } = this.#state, out = new Set(takenOut(scene, id)), node = scene.nodes.find((n) => n.id === id);
-    return !!node?.asset && !node.parts && !scene.nodes.some((n) => n.parent === id && !n.light && !out.has(n));
+    return !!node?.asset && !detailOf(node.asset) && !node.parts && !scene.nodes.some((n) => n.parent === id && !n.light && !out.has(n));
   }
   async #lookAtModel(node: SceneNode): Promise<Imported> {
     const { file } = this.#state.scene.assets.find((a) => a.id === node.asset)!;
@@ -622,13 +882,15 @@ export class EditorStore {
   /** The scene after the last step, also while an earlier one is looked back at. This is what is saved and published. */
   get finished(): Scene { return this.#making.finished; }
   seal(): void { this.#making.seal(); }
-  undo(): void { this.#settle(); if (this.#making.undo()) this.#stepped(); }
-  redo(): void { this.#settle(); if (this.#making.redo()) this.#stepped(); }
+  undo(): void { if (this.#callOff()) return; this.#settle(); if (this.#making.undo()) this.#stepped(); }
+  redo(): void { this.#callOff(); this.#settle(); if (this.#making.redo()) this.#stepped(); }
   /** Parts have other numbers in another version of a shape, so none stay chosen. */
   #stepped(): void {
     const { shaping } = this.#state;
     this.#state = { ...this.#state, mending: null, shaping: shaping && { ...shaping, chosen: [] } };
     this.#afterHistory();
+    if (this.shaped && !this.editable) void this.#fetchDetail(this.shaped.id);
+    void this.#keepSources();
   }
 
   // The history
@@ -730,7 +992,10 @@ export class EditorStore {
   }
   #comparison(id: string, picks: Readonly<Record<string, Side>>): EditorState['compare'] {
     const { recipe } = this.#making, other = recipe.others?.find((v) => v.id === id);
-    return other ? { id, name: other.name || 'Unnamed', scene: resultsOf(other.steps).at(-1)!.scene, picks, merging: mergingWith(recipe, id, picks) } : null;
+    if (!other) return null;
+    const { scene } = resultsOf(other.steps).at(-1)!;
+    this.#standIn(scene);
+    return { id, name: other.name || 'Unnamed', scene, picks, merging: mergingWith(recipe, id, picks) };
   }
 
   #labelOf(id: string): string { return (this.#rebuild?.steps ?? this.#making.recipe.steps).find((s) => s.id === id)?.label ?? ''; }
@@ -977,11 +1242,14 @@ export class EditorStore {
     const remade = saved === undefined ? null : await this.#remake(scene, saved, files);
     const making = remade ?? new Making(startWith(scene));
     // Read every model first: if one is damaged, the project on screen stays as it is.
-    const models = await Promise.all(filesIn(making.recipe).map(async (a) => [a.id, await readModel(files.get(a.file)!, a.file)] as const));
+    const detailed = making.finished.assets.filter((a) => detailOf(a.id) && files.has(a.file));
+    const models = await Promise.all([...filesIn(making.recipe), ...detailed].map(async (a) => [a.id, await readModel(files.get(a.file)!, a.file)] as const));
     await this.flush();
     this.files.clear();
     this.models.clear();
     this.#imported.clear();
+    this.#callOff();
+    this.#details.forget();
     for (const [k, v] of files) this.files.set(k, v);
     for (const [k, v] of models) this.models.set(k, v);
     this.clock.pause();
@@ -990,8 +1258,9 @@ export class EditorStore {
     this.#making = making;
     this.#revision = revision;
     this.#savedRecipe = revision ? making.recipe : null;
+    this.#standIn(making.scene);
     this.#set({
-      projectId: id, scene: making.scene, steps: making.recipe.steps, results: making.results, look: null, step: null, mending: null, ...versionsState(making.recipe), compare: null, selection: null, part: null, panel: null, timelineId: null, mode: 'shape', running: null, through: null, shaping: null, undoLabel: null, redoLabel: null,
+      projectId: id, scene: making.scene, steps: making.recipe.steps, results: making.results, look: null, step: null, mending: null, ...versionsState(making.recipe), compare: null, selection: null, part: null, panel: null, timelineId: null, asking: null, mode: 'shape', running: null, through: null, shaping: null, undoLabel: null, redoLabel: null,
       notice: saved !== undefined && !remade ? { bad: true, text: 'The history of this project does not lead to its saved scene. The scene is kept as it was, and its history starts here.' } : null,
       save: this.#storage ? 'saved' : 'off',
     });
@@ -1034,15 +1303,26 @@ export class EditorStore {
           bad: true,
           text: conflict
             ? 'This project was changed in another tab, so saving stopped here. Download the project file to keep this version, or reload to get the other one.'
-            : 'This browser could not save the project. Download the project file to keep your work.',
+            : `This browser could not save the project. ${await this.#shortOfSpace(e)}Download the project file to keep your work.`,
         },
       });
     }
   }
 
+  /** What takes the space, when there is too little of it. */
+  async #shortOfSpace(e: unknown): Promise<string> {
+    if (!(e instanceof DOMException) || e.name !== 'QuotaExceededError') return '';
+    const mb = (bytes: number) => `${Math.max(Math.round(bytes / 1e6), 1)} MB`;
+    let models = 0, sources = 0;
+    for (const [file, { byteLength }] of this.files) if (file.startsWith('sources/')) sources += byteLength; else models += byteLength;
+    const { usage } = await navigator.storage.estimate().catch(() => ({ usage: 0 }));
+    return `It has no space left for Veyra. This project's models take ${mb(models)}${sources ? ` and the files to go on editing detailed shapes ${mb(sources)}` : ''}${usage ? `, of ${mb(usage)} for all projects and the engine` : ''}. Deleting old projects makes room. `;
+  }
+
   #afterHistory(): void {
     const { scene, undoLabel, redoLabel, results, look, recipe } = this.#making, { steps } = recipe;
     const { selection, part, panel, through, timelineId, compare } = this.#state;
+    this.#standIn(scene);
     const exists = (id: string) => scene.cameras.some((c) => c.id === id);
     const selected = selection && scene.nodes.some((n) => n.id === selection) ? selection : null;
     const open = timelineId && scene.timelines.some((t) => t.id === timelineId) ? timelineId : null;
@@ -1068,6 +1348,15 @@ export class EditorStore {
     this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null, filming: false, styling: null } : {}), ...change };
     for (const listener of this.#listeners) listener();
   }
+}
+
+interface Wanted {
+  node: string; label: string; work: () => DetailWork; mergeKey?: string | undefined;
+  /** Works on the whole shape, whatever is chosen. */
+  everywhere?: boolean;
+  /** Chooses the faces that it made. */
+  choose?: boolean;
+  then?: () => void;
 }
 
 const ELSEWHERE = ['projectId', 'selection', 'mode', 'running', 'through', 'compare', 'timelineId', 'look'] as const;

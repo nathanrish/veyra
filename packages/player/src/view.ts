@@ -42,6 +42,8 @@ export class SceneView {
   #scene: Scene;
   #models: ReadonlyMap<string, Model>;
   #objects = new Map<string, Object3D>();
+  /** The model that each object shows. The studio can put another one in its place. */
+  #drawnFrom = new Map<string, Model>();
   /** How model parts stood before any animation moved them. */
   #partsAtRest = new Map<Object3D, Object3D>();
   /** The middle of each thing a camera looks at, in its own space. */
@@ -93,8 +95,9 @@ export class SceneView {
     for (const id of before.keys()) if (!wanted.has(id)) this.#remove(id);
     for (const node of scene.nodes) {
       const old = before.get(node.id);
-      if (old === node) continue;
-      if (!old || !sameContent(old, node)) {
+      const model = node.asset && models.get(node.asset), replaced = model !== undefined && model !== this.#drawnFrom.get(node.id);
+      if (old === node && !replaced) continue;
+      if (!old || replaced || !sameContent(old, node)) {
         if (old) this.#remove(node.id);
         this.#objects.set(node.id, this.#create(node));
       }
@@ -348,6 +351,7 @@ export class SceneView {
       if (!model) throw new Error(`The model for "${node.name ?? node.id}" is missing`);
       const root = cloneModel(model.root);
       if (node.parts || node.without) onlyParts(root, node);
+      this.#drawnFrom.set(node.id, model);
       object.add(withShadows(root));
       if (model.clips.length) {
         const entry: ModelClips = { mixer: new AnimationMixer(root), clips: model.clips, playing: 0 };

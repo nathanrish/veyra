@@ -10,7 +10,8 @@ import { preview } from 'vite';
 const shots = process.argv[2];
 if (shots) await mkdir(shots, { recursive: true });
 // Served with the live site's headers, so a content rule that would break it there fails here first.
-const { headers: [{ headers }] } = JSON.parse(await readFile('vercel.json', 'utf8'));
+const { headers: rules } = JSON.parse(await readFile('vercel.json', 'utf8'));
+const headers = rules.filter(({ source }) => source === '/(.*)' || source === '/studio/(.*)').flatMap((r) => r.headers).filter((h) => h.key !== 'Cache-Control');
 const server = await preview({ root: 'apps/editor', logLevel: 'error', preview: { port: 0, host: '127.0.0.1', headers: Object.fromEntries(headers.map((h) => [h.key, h.value])) } });
 /** Tests the built files here, or a live copy when SITE is set. */
 export const url = process.env.SITE ?? `http://127.0.0.1:${server.httpServer.address().port}/`;
