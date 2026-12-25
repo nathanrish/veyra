@@ -1,18 +1,22 @@
-import { LoopOnce, LoopRepeat, Vector3 } from 'three';
+import { LoopOnce, LoopRepeat, Vector3, type Object3D } from 'three';
 import {
   Director, GameRules, hasKinds, isGame, Journey, parseScene, Playback, sameStand, usesPhysics, type Action, type Arrival, type Scene, type SceneNode, type SceneEvent, type Timeline, type Track,
 } from '@veyra/core';
+import type { Stand } from '@veyra/core/room';
 import { download, readModel, type Model } from './models.ts';
 import type { GameScreen } from './game.ts';
 import type { Physics } from './physics.ts';
+import { farFrom, Figures, setTimes, Shown, Tags, Teller, type Tag, type World } from './shared.ts';
 import './space.ts'; // Shared by the parts loaded on demand, so it belongs to the first one.
 import { Steps } from './steps.ts';
-import type { Actor, Offer, Things } from './things.ts';
+import type { Actor, Company, Offer, Things } from './things.ts';
 import { SceneView, type Setter } from './view.ts';
 
 export { SceneError } from '@veyra/core';
+export { STILL_WORLD, worldIn } from './shared.ts';
+export type { Tag, World } from './shared.ts';
+export type { Offer } from './things.ts';
 
-const NOBODY = { visitor: null, inTheWay: [], balls: [] };
 const STILL = { right: 0, ahead: 0, jump: false };
 
 /** A finger that moves further than this was scrolling or dragging, not tapping. */
@@ -24,6 +28,8 @@ const TO_THE_PLAYER: Arrival = { seconds: 1, ease: 'inOut' };
 const TO_THE_CAR: Arrival = { seconds: 0.7, ease: 'inOut' };
 /** The player can use a thing this near with the E key. A press on it works from anywhere. */
 const IN_REACH = 1.6;
+/** A guest may have moved on by the time that their browser is heard. A press works from further away than the E key. */
+const A_STEP_AWAY = 2.5, FROM_AFAR = 30;
 
 export interface MountOptions {
   /** Where the scene's relative asset paths start. Defaults to the page's address. */
@@ -42,7 +48,15 @@ export interface MountOptions {
    * opening, and is ready for any change that update() may bring.
    */
   inside?: { view: SceneView; models: Map<string, Model>; draw: () => void };
+  /**
+   * The scene is run by someone else's browser, and this visitor is a guest in it. What the visitor does is told,
+   * and changes nothing by itself. See world().
+   */
+  guest?: { did(event: SceneEvent): void; use(node: string): void };
 }
+
+/** Someone whose own browser says where they are. */
+export interface Figure extends Stand { guest: number }
 
 export interface FrameInfo {
   /** Time since the previous drawn frame, or null when the scene had been still. */
@@ -74,6 +88,20 @@ export interface Player {
   hold(node: string | null): void;
   /** How things stand, for tools built around a playing scene. */
   readonly live: { driving: string | null; value(counter: string): number; isOpen(node: string): boolean; isOn(node: string): boolean; /** The clip that a character plays now. */ doing(node: string): string | null };
+  /** Puts the figures of guests where they are. The scene has to have them. "Once" does not move them there smoothly. */
+  figures(all: readonly Figure[], once?: boolean): void;
+  /** Where this visitor's own figure is, if there is one. */
+  readonly stand: Stand | null;
+  /** How everything stands, to tell guests: all of it, or what has changed since it was last asked. */
+  world(all: boolean): World;
+  /** Shows how things stand in the browser that runs the scene. */
+  setWorld(world: World, how?: { /** Whatever is not told is where the scene puts it. */ all?: boolean; /** Not smoothly. */ once?: boolean }): void;
+  /** Words over people and things. */
+  tags(all: readonly Tag[]): void;
+  /** Does what a guest did. Answers whether it was within reach. */
+  guestDid(guest: number, did: { event: SceneEvent } | { use: string }): boolean;
+  /** Puts this visitor's figure back to where it began, or to a place. */
+  putAt(at: Stand | null): void;
   /** Starts over from the beginning. */
   restart(): void;
   /** Gives the keyboard to the scene, or to the game's Start button. */
@@ -137,6 +165,13 @@ class ScenePlayer implements Player {
   #scrolled: Timeline[] = [];
   #calm: boolean;
 
+  /** Guests, or for a guest everyone else. */
+  #others: Figures;
+  #teller = new Teller();
+  #shown: Shown;
+  #tags: Tags;
+  #world: World | null = null;
+
   #setters = new Map<Track, Setter>();
   #speed = 1;
   #frame = 0;
@@ -150,6 +185,9 @@ class ScenePlayer implements Player {
     // Resizing clears the canvas, so draw at once to avoid a flash.
     this.view = inside?.view ?? new SceneView(container, scene, models, () => this.view.draw());
     this.canvas = this.view.canvas;
+    this.#others = new Figures(this.view);
+    this.#shown = new Shown(this.view);
+    this.#tags = new Tags(this.view);
     if (inside) { this.view.update(scene, models); this.view.rest(); } else {
       this.canvas.setAttribute('role', 'img');
       this.canvas.setAttribute('aria-label', scene.name);
@@ -186,7 +224,7 @@ class ScenePlayer implements Player {
     this.#things = things && kinds ? new things.Things(this.scene, this.view, { before: goingOn && oldThings || undefined, still }) : null;
     this.#cast(still);
     this.#physics = physics && usesPhysics(this.scene) && (!still || kinds)
-      ? new physics.Physics(this.scene, this.view, { before: goingOn && old || undefined, works: things, still }) : null;
+      ? new physics.Physics(this.scene, this.view, { before: goingOn && old || undefined, works: things, still, findRoom: goingOn || !!this.#options.guest }) : null;
     old?.dispose();
     if (this.#screen) this.#screen.driving = !!this.#physics?.driving;
   }
@@ -209,6 +247,7 @@ class ScenePlayer implements Player {
   #use(id: string, pressed?: readonly string[]): void {
     if (this.#stage !== 'playing') return;
     const physics = this.#physics;
+    if (this.#options.guest) return this.#options.guest.use(id);
     if (physics?.hasCar(id)) {
       if (physics.driving === id) physics.getOut(); else physics.getIn(id);
       this.#screen!.driving = physics.driving !== null;
@@ -223,15 +262,20 @@ class ScenePlayer implements Player {
     this.#wake();
   }
 
-  #works(id: string): boolean { return !!this.#physics?.hasCar(id) || !!this.#things?.has(id) || !!this.#physics?.balls.some((b) => b.id === id); }
+  #works(id: string): boolean { return this.#options.guest ? !!this.#world?.offers.some((o) => o.id === id) : !!this.#physics?.hasCar(id) || !!this.#things?.has(id) || !!this.#physics?.balls.some((b) => b.id === id); }
 
   /** Says on screen what the visitor could use now. */
   #offer(): void {
+    if (this.#options.guest) {
+      const who = this.#physics?.visitor, here = new Set(this.scene.nodes.map((n) => n.id));
+      const near = !who ? [] : (this.#world?.offers ?? []).filter((o) => here.has(o.id)).map((o) => ({ o, d: farFrom(this.view.object(o.id), who) })).filter(({ d }) => d < IN_REACH).sort((a, b) => a.d - b.d);
+      return this.#screen?.offer(near[0] ? [near[0].o] : [], true);
+    }
     if (!this.#screen || !this.#things) { this.#screen?.offer([], false); return; }
     const physics = this.#physics;
     if (physics?.driving) return this.#screen.offer([{ id: physics.driving, verb: 'Get out of' }], true);
     const balls = physics?.balls ?? [];
-    const offers: Offer[] = [...this.#things.offers(), ...(physics?.carIds ?? []).map((id) => ({ id, verb: 'Drive' })), ...balls.map(({ id }) => ({ id, verb: 'Kick' }))];
+    const offers: Offer[] = [...this.#offers, ...(physics?.carIds ?? []).map((id) => ({ id, verb: 'Drive' }))];
     const who = physics?.visitor;
     if (!who) return this.#screen.offer(offers, false);
     const far = (id: string) => {
@@ -243,6 +287,9 @@ class ScenePlayer implements Player {
       .filter(({ d }) => d < IN_REACH).sort((a, b) => a.d - b.d)[0];
     this.#screen.offer(near ? [near.o] : [], true);
   }
+
+  /** What anyone could use now. */
+  get #offers(): Offer[] { return [...this.#things?.offers() ?? [], ...(this.#physics?.balls ?? []).map(({ id }) => ({ id, verb: 'Kick' }))]; }
 
   #listening = true;
   get listening(): boolean { return this.#listening; }
@@ -332,6 +379,7 @@ class ScenePlayer implements Player {
       if (same(old.scale, node.scale)) object.scale.copy(live.scale);
       if (old.visible === node.visible) object.visible = live.visible;
     }
+    for (const node of scene.nodes) { const old = before.get(node.id)?.node; if (old && !sameStand(old, node)) this.#shown.forget(node.id); }
     this.playback.replace(scene);
     this.#rules.replace(scene);
     this.#screen?.replace(scene);
@@ -376,9 +424,67 @@ class ScenePlayer implements Player {
     this.#react([]); // The game may have been decided as it opened.
   }
 
-  #showScore(): void { this.#screen?.show((counter) => this.#rules.value(counter), this.#rules.secondsLeft); }
+  #showScore(): void {
+    if (this.#options.guest) this.#screen?.show((counter) => this.#world?.values[counter] ?? this.#rules.value(counter), this.#world?.left ?? null);
+    else this.#screen?.show((counter) => this.#rules.value(counter), this.#rules.secondsLeft);
+  }
+
+  // Several people in one scene
+
+  figures(all: readonly Figure[], once = false): void {
+    for (const guest of this.#others.guests) if (!all.some((f) => f.guest === guest)) this.#others.remove(guest);
+    for (const f of all) this.#others.set(f.guest, f, once);
+    this.#wake();
+  }
+
+  get stand(): Stand | null { return this.#physics?.stand ?? null; }
+  putAt(at: Stand | null): void { this.#physics?.putAt(at); this.#wake(); }
+
+  world(all: boolean): World {
+    const { timelines, counters, nodes } = this.scene, { ending } = this.#rules;
+    return {
+      moved: this.#teller.moved(this.scene, this.view, !all),
+      times: Object.fromEntries(timelines.flatMap(({ id }) => { const time = this.playback.timeOf(id), playing = this.playback.isPlaying(id); return time || playing ? [[id, [time, playing ? 1 : 0]]] : []; })),
+      on: Object.fromEntries(nodes.flatMap(({ id, kind }) => (kind?.is === 'lamp' || kind?.is === 'fan' ? [[id, this.#things?.isOn(id) ? 1 : 0]] : []))),
+      offers: this.#stage === 'playing' ? this.#offers : [], values: Object.fromEntries(counters.map(({ id }) => [id, this.#rules.value(id)])), left: this.#rules.secondsLeft,
+      ending: this.#stage === 'ended' && ending ? { result: ending.result, message: ending.message } : null,
+    };
+  }
+
+  tags(all: readonly Tag[]): void { this.#tags.set(all); this.#wake(); }
+
+  setWorld(world: World, how: { all?: boolean; once?: boolean } = {}): void {
+    this.#world = world;
+    this.#shown.tell(this.scene, world.moved, how);
+    setTimes(this.scene, this.playback, world.times);
+    for (const [id, on] of Object.entries(world.on)) { const work = this.#things?.get(id); if (work && work.on !== !!on) work.set(!!on, { x: 0, y: 0, z: 0 }); }
+    this.#wake();
+  }
+
+  guestDid(guest: number, did: { event: SceneEvent } | { use: string }): boolean {
+    const who = this.#others.uprightOf(guest);
+    if (!who || this.#stage !== 'playing') return false;
+    const from = { x: who.x, y: (who.low + who.high) / 2, z: who.z };
+    if ('use' in did) {
+      if (!this.#offers.some((o) => o.id === did.use) || farFrom(this.view.object(did.use), who) > FROM_AFAR) return false;
+      if (!this.#physics?.kick(did.use, from)) for (const node of this.#things!.use(did.use, from)) this.trigger({ event: 'open', node });
+      this.#wake();
+      return true;
+    }
+    const { event } = did;
+    if (!this.scene.interactions.some((i) => sameEvent(i.when, event))) return false;
+    if ('node' in event) {
+      // Taken by someone else a moment ago.
+      const object = this.view.object(event.node);
+      for (let o: Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+      if (event.event === 'touch' && farFrom(object, who) > A_STEP_AWAY) return false;
+    }
+    this.trigger(event);
+    return true;
+  }
 
   trigger(event: SceneEvent): void {
+    if (this.#options.guest) { if (this.scene.interactions.some((i) => sameEvent(i.when, event))) this.#options.guest.did(event); return; }
     for (const it of this.scene.interactions) {
       if (this.#stage === 'playing' && sameEvent(it.when, event)) this.#react(it.do);
     }
@@ -404,6 +510,7 @@ class ScenePlayer implements Player {
     cancelAnimationFrame(this.#frame);
     this.#abort.abort();
     this.#screen?.dispose();
+    this.#tags.dispose();
     this.#physics?.dispose();
     this.#things?.leave();
     for (const actor of this.#actors.values()) actor.leave();
@@ -541,13 +648,19 @@ class ScenePlayer implements Player {
   }
 
   #advance(seconds: number): void {
-    for (const [id, actor] of this.#actors) actor.step(seconds, id === this.scene.player?.node ? this.#physics?.pace ?? 0 : 0);
+    for (const [id, actor] of this.#actors) actor.step(seconds, id === this.scene.player?.node ? this.#physics?.pace ?? 0 : this.#others.paceOf(id));
     for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
     // After the clips, so that an animation made for a character wins from the way it stands and walks by itself.
     this.playback.advance(seconds);
     if (this.#stage !== 'playing') return;
     this.#rules.advance(seconds);
-    for (const node of this.#things?.step(seconds, this.#physics?.company ?? NOBODY) ?? []) this.trigger({ event: 'open', node });
+    for (const node of this.#things?.step(seconds, this.#company) ?? []) this.trigger({ event: 'open', node });
+  }
+
+  /** Who and what is around. */
+  get #company(): Company {
+    const { visitor = null, inTheWay = [], balls = [] } = this.#physics?.company ?? {}, others = this.#others.uprights;
+    return { visitor, others, inTheWay: [...inTheWay, ...others], balls };
   }
 
   /** One even step of everything. Answers whether to go on with the next. */
@@ -558,13 +671,13 @@ class ScenePlayer implements Player {
       for (const node of broke) this.trigger({ event: 'break', node });
       for (const node of touched) this.trigger({ event: 'touch', node });
       if (fell) this.trigger({ event: 'fall' });
-      this.#things?.follow(this.#steps.length, this.#physics!.company);
+      this.#things?.follow(this.#steps.length, this.#company);
     }
     return true;
   };
 
   /** Cloth takes even steps, or a slow computer would tear it. */
-  #sway(seconds: number): void { if (this.#things && this.#stage === 'playing') this.#swaying.run(seconds, () => { this.#things?.follow(this.#swaying.length, NOBODY); return true; }); }
+  #sway(seconds: number): void { if (this.#things && this.#stage === 'playing') this.#swaying.run(seconds, () => { this.#things?.follow(this.#swaying.length, this.#company); return true; }); }
   #swaying = new Steps(1 / 60);
 
   #tick = (now: number): void => {
@@ -572,16 +685,19 @@ class ScenePlayer implements Player {
     const gapMs = this.#last === null ? null : now - this.#last;
     // After a hidden tab, carry on from where it was instead of leaping ahead.
     const seconds = (Math.min(gapMs ?? 0, 100) / 1000) * this.#speed;
+    this.#others.step(seconds);
+    this.#shown.step(this.scene, seconds);
     if (this.#physics) this.#physics.show(this.#steps.run(seconds, this.#step));
     else { this.#advance(seconds); this.#sway(seconds); }
     this.#things?.draw();
     this.#director.advance(seconds);
     this.#journey?.advance(seconds);
     this.view.aim(this.#director.pose());
-    const moving = this.#speed > 0 && (this.playback.active || this.#director.active || this.#journey?.active || [...this.view.clips.values()].some((c) => c.playing > 0)
+    const moving = this.#speed > 0 && (this.playback.active || this.#others.guests.length > 0 || this.#director.active || this.#journey?.active || [...this.view.clips.values()].some((c) => c.playing > 0)
       || (this.#stage === 'playing' && (this.#rules.waiting || !!this.#physics?.active || !!this.#things?.active)));
     if (this.#stage === 'playing') this.#showScore();
     this.#offer();
+    if (this.#tags.any) this.#tags.place();
     (this.#options.inside?.draw ?? (() => this.view.draw()))();
     this.#last = moving ? now : null;
     const { calls, triangles } = this.view.renderer.info.render;

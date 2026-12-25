@@ -2,11 +2,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { secondsOf } from '@veyra/core';
 import type { HostStage, Way } from '@veyra/phone';
-import { encode } from 'uqr';
 import { Filming, LONGEST, type FilmState } from '../filming/session.ts';
 import type { EditorState, EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { Field } from './fields.tsx';
+import { Squares } from './Squares.tsx';
 import { Slider } from './Slider.tsx';
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport }
@@ -86,13 +86,11 @@ function Film({ store, state: { scene }, viewport, filming }: Props & { filming:
 
 function Code({ code }: { code: string }) {
   const address = `${location.origin}/phone/#${code}`;
-  const { data, size } = encode(address, { border: 2 });
-  const path = data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : []))).join('');
   const [copied, setCopied] = useState(false);
   return (
     <>
       <p>Point your phone's camera at this. A page opens there, with nothing to install.</p>
-      <svg className="code" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="A code that opens the camera page on a phone" shapeRendering="crispEdges"><path fill="#fff" d={`M0 0h${size}v${size}H0z`} /><path d={path} /></svg>
+      <Squares text={address} label="A code that opens the camera page on a phone" />
       <button onClick={() => navigator.clipboard.writeText(address).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy the address'}</button>
       <p className="quiet">The code works once, for five minutes. Your phone gets the picture of this view and sends back how it moves. It cannot open or change the project. Put both on the same Wi-Fi.</p>
     </>

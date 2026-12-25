@@ -19,11 +19,11 @@ export const call: Call = async (path, body) => {
 };
 
 /** They only tell each side its own address, which two devices need to find each other through some routers. */
-const PEER: RTCConfiguration = { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] };
+export const PEER: RTCConfiguration = { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] };
 /** How long to look for ways to be reached before going on with those found. */
-const SEARCH_MS = 1500;
+export const SEARCH_MS = 1500;
 /** How long two devices that have found each other may take to connect. */
-const CONNECT_MS = 10_000;
+export const CONNECT_MS = 10_000;
 /** After this much silence the other side is gone. Each says something every half second. */
 const SILENCE_MS = 3000, PULSE_MS = 500;
 export const CODE_LASTS_MS = 5 * 60_000;
@@ -32,14 +32,14 @@ const RENEW_MS = 20_000;
 
 export const newCode = (): string => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
-const pause = (ms: number, signal: AbortSignal) => new Promise<void>((done, stop) => {
+export const pause = (ms: number, signal: AbortSignal) => new Promise<void>((done, stop) => {
   signal.throwIfAborted();
   const timer = setTimeout(done, ms);
   signal.addEventListener('abort', () => { clearTimeout(timer); stop(signal.reason); }, { once: true });
 });
 
 /** Resolves once every way to be reached is known, or enough time has gone. They are then all in the description. */
-async function described(peer: RTCPeerConnection, description: RTCSessionDescriptionInit, signal: AbortSignal): Promise<string> {
+export async function described(peer: RTCPeerConnection, description: RTCSessionDescriptionInit, signal: AbortSignal): Promise<string> {
   await peer.setLocalDescription(description);
   const known = new Promise<void>((done) => { peer.addEventListener('icegatheringstatechange', () => { if (peer.iceGatheringState === 'complete') done(); }); });
   await Promise.race([known, pause(SEARCH_MS, signal)]);
