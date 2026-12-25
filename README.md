@@ -24,6 +24,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 12 | Your style: Veyra learns the look of your scenes and gives it to others | [Built](specs/phase-12-your-style.md). Still to be tried blind by people |
 | 13 | Build while they play: friends open a link and walk around in the scene you are building | [Built](specs/phase-13-build-while-they-play.md). Still to be tried by friends on other networks |
 | 14 | Objects from photos | [Planned](specs/the-six-features.md), not built |
+| 16 | Ready-made characters: nine rigged and animated ones by [KayKit](https://kaylousberg.com) (CC0), picked from pictures | [Built](specs/phase-16-ready-made-characters.md). Realistic people are next |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -39,6 +40,8 @@ npm run dev:demo   # the player demo and speed test
 npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
 npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist
+npm run characters -- <folder>  # makes the ready-made characters again from KayKit's files, see the script
+npm run character-pictures      # and their pictures, after a build
 npm run pictures   # takes the playground's scene pictures again, after a build
 npm run size       # fails if the player passes 250 KB compressed
 npm run spec       # fails if an acceptance criterion has no test

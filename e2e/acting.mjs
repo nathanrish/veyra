@@ -127,6 +127,23 @@ await run({
     await close();
   },
 }, {
+  async 'P16-04 a ready-made knight does what is acted, with no joint pressed'() {
+    const { page, id, close } = await start({}, await readFile('apps/editor/public/characters/knight.glb'), 'Knight');
+    await recorder(page);
+    const up = (side) => page.evaluate(([id, s]) => {
+      const { viewport } = window.veyraEditor, at = (n) => viewport.partsOnScreen(id, [n])[0].y;
+      return (at(`upperarm${s}`) - at(`hand${s}`)) / (at('footl') - at('head'));
+    }, [id, side]);
+    let most = -1;
+    for (const end = Date.now() + 60_000; Date.now() < end && most < 0.05; await page.waitForTimeout(100)) most = Math.max(most, await up('r'));
+    assert.ok(most > 0.05, `the knight raises its hand with the actor, and reached ${most}`);
+    assert.ok(await up('l') < 0, 'and leaves the other one down');
+    await shoot(page, 'act-knight');
+    await act(page);
+    await button(page, 'Keep it').click();
+    assert.equal((await timelines(page))[0].name, 'Knight acts');
+    await close();
+  },
   async 'P11-01 P11-03 P11-08 P11-19 P11-20 a robot does what is acted, and it can be changed, kept and undone'() {
     const { page, context, id, close } = await start();
     const asked = [];
