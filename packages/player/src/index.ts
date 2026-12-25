@@ -541,9 +541,10 @@ class ScenePlayer implements Player {
   }
 
   #advance(seconds: number): void {
-    this.playback.advance(seconds);
     for (const [id, actor] of this.#actors) actor.step(seconds, id === this.scene.player?.node ? this.#physics?.pace ?? 0 : 0);
     for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
+    // After the clips, so that an animation made for a character wins from the way it stands and walks by itself.
+    this.playback.advance(seconds);
     if (this.#stage !== 'playing') return;
     this.#rules.advance(seconds);
     for (const node of this.#things?.step(seconds, this.#physics?.company ?? NOBODY) ?? []) this.trigger({ event: 'open', node });
