@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access, PASS_LASTS } from '../access.js';
 import { patient, People, type Sql } from '../people.js';
+import { CODE_LASTS, Phones } from '../phones.js';
 import { FakeSignIn } from './fakeGitHub.js';
 
 const SITE = 'https://veyra.test';
@@ -11,7 +12,7 @@ const db = new PGlite(); // A real Postgres, in memory.
 let github: FakeSignIn, access: Access, now: number, broken: boolean;
 
 beforeEach(async () => {
-  await db.query('drop table if exists people');
+  await db.query('drop table if exists people, phones');
   github = new FakeSignIn('client', 'secret');
   now = Date.UTC(2026, 11, 23);
   broken = false;
@@ -19,7 +20,7 @@ beforeEach(async () => {
     if (broken) throw new Error('connection refused');
     return (await db.sql(strings, ...values)).rows;
   };
-  access = new Access({ people: new People(sql), clientId: 'client', clientSecret: 'secret', adminId: ADMIN, fetch: github.fetch as typeof fetch, now: () => now });
+  access = new Access({ people: new People(sql), phones: new Phones(sql, () => now), clientId: 'client', clientSecret: 'secret', adminId: ADMIN, fetch: github.fetch as typeof fetch, now: () => now });
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -197,5 +198,63 @@ describe('the studio', () => {
     expect(to(await ada.send('/api/auth/start'))).toBe('/login/?problem=setup');
     expect((await ada.send('/api/me')).status).toBe(503);
     expect(await ada.studio('/studio/assets/index.js')).toBe(403);
+  });
+});
+
+describe('joining a phone', () => {
+  const CODE = 'abcdefghijklmnopqrstuv', post = async (who: Browser, path: string, body: unknown, origin?: string) => {
+    const response = await who.send(`/api/phone/${path}`, { method: 'POST', body, ...(origin ? { origin } : {}) });
+    return response.ok ? response.json() : response.status;
+  };
+  async function studio() {
+    const ada = new Browser(), admin = new Browser();
+    await ada.signIn(1, 'ada'); await admin.signIn(ADMIN, 'boss');
+    await decide(admin, 1, 'approved');
+    return { ada, admin, phone: new Browser() }; // Nobody is signed in on the phone.
+  }
+  const rows = async () => (await db.query('select * from phones')).rows as Record<string, unknown>[];
+
+  it('P11-11 the two find each other, and nothing is left behind', async () => {
+    const { ada, phone } = await studio();
+    expect(await post(ada, 'wait', { code: CODE, offer: 'from the computer' })).toEqual({});
+    expect(JSON.stringify(await rows())).not.toContain(CODE);
+    expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: null });
+    expect(await post(phone, 'take', { code: CODE })).toEqual({ offer: 'from the computer' });
+    expect((await rows())[0]!.offer).toBe(null);
+    expect(await post(phone, 'answer', { code: CODE, answer: 'from the phone' })).toEqual({});
+    expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: 'from the phone' });
+    expect(await rows()).toEqual([]);
+  });
+  it('P11-12 a code works once, for five minutes, and only as it was given', async () => {
+    const { ada, admin, phone } = await studio(), thief = new Browser();
+    const wait = () => post(ada, 'wait', { code: CODE, offer: 'hello' });
+    await wait();
+    for (const code of ['abcdefghijklmnopqrstuw', CODE.toUpperCase(), '', null, { a: 1 }, `${CODE}' or true --`]) expect(await post(thief, 'take', { code })).toBe(404);
+    expect(await post(thief, 'answer', { code: CODE, answer: 'me first' })).toBe(404); // Without having taken it.
+    expect(await post(phone, 'take', { code: CODE })).toEqual({ offer: 'hello' });
+    expect(await post(thief, 'take', { code: CODE })).toBe(404);
+    await post(phone, 'answer', { code: CODE, answer: 'it is me' });
+    expect(await post(thief, 'answer', { code: CODE, answer: 'no, me' })).toBe(404);
+    expect(await post(admin, 'collect', { code: CODE })).toEqual({ answer: null }); // Someone else's.
+    expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: 'it is me' });
+
+    await wait();
+    expect(await post(admin, 'wait', { code: CODE, offer: 'mine now' })).toBe(400);
+    now += CODE_LASTS + 1;
+    expect(await post(phone, 'take', { code: CODE })).toBe(404);
+    await wait();
+    await post(phone, 'take', { code: CODE });
+    now += CODE_LASTS + 1;
+    expect(await post(phone, 'answer', { code: CODE, answer: 'too late' })).toBe(404);
+    await access.awake();
+    expect(await rows()).toEqual([]);
+  });
+  it('P11-12 only an approved person can wait for a phone, from this site', async () => {
+    const { ada, phone } = await studio(), eve = new Browser();
+    await eve.signIn(2, 'eve');
+    for (const who of [phone, eve]) for (const path of ['wait', 'collect']) expect(await post(who, path, { code: CODE, offer: 'x' })).toBe(403);
+    expect(await post(ada, 'wait', { code: CODE, offer: 'x' }, 'https://evil.test')).toBe(403);
+    expect(await post(phone, 'take', { code: CODE }, 'https://evil.test')).toBe(403);
+    for (const offer of ['', null, 5, 'x'.repeat(20_001)]) expect(await post(ada, 'wait', { code: CODE, offer })).toBe(400);
   });
 });

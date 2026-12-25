@@ -1,6 +1,6 @@
 import {
   addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
-  restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
+  restValues, secondsOf, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
   updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Track, type Values,
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
@@ -60,6 +60,8 @@ export interface EditorState {
   through: string | null;
   /** The character that someone acts for, in front of the webcam. */
   acting: string | null;
+  /** The scene is being filmed with a phone. */
+  filming: boolean;
   tool: Tool;
   /** Which step of the work is being done. It decides which tools are on screen, and never changes the scene. */
   mode: WorkMode;
@@ -117,7 +119,7 @@ export class EditorStore {
     this.#making = new Making(startWith(parseScene(STARTER)));
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
-      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, looked: 0,
+      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, filming: false, looked: 0,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -512,6 +514,23 @@ export class EditorStore {
     if (acting) this.#set({ mode: 'animate', timelineId: null });
     this.#set({ acting });
   }
+  startFilming(filming: boolean): void {
+    this.clock.pause();
+    if (filming) this.#set({ mode: 'animate', timelineId: null, running: null, through: null, compare: null, selection: null, part: null, shaping: null });
+    this.#set({ filming });
+  }
+  /** Puts a filmed shot into the journey, as one step. It goes on when the shot is over. */
+  keepShot(shot: Omit<Shot, 'id'>): void {
+    const { cameras, journey } = this.#state.scene;
+    if (cameras.length >= MOST_CAMERAS || journey.length >= MOST_STOPS) return this.notify(`A scene can have up to ${MOST_CAMERAS} cameras and ${MOST_STOPS} stops.`);
+    const names = new Set(cameras.map((c) => c.name));
+    let n = 1;
+    while (names.has(`Shot ${n}`)) n++;
+    const { scene, id } = addCamera(this.#state.scene, { ...shot, name: `Shot ${n}` }, this.#spent);
+    this.commit(`Film Shot ${n}`, { ...scene, journey: [...journey, { camera: id, arrive: { seconds: 0, ease: 'inOut' }, next: { event: 'after', seconds: round(secondsOf(shot.take!)) } }] });
+    this.notify(`Shot ${n} is stop ${journey.length + 1} of the journey.`);
+  }
+
   /** Puts what someone has acted on the timeline, as one step. */
   keepTake(node: string, tracks: Track[], duration: number, loop: boolean): void {
     const { scene, id } = addTimeline(this.#state.scene, this.#spent);
@@ -960,7 +979,7 @@ export class EditorStore {
   #set(change: Partial<EditorState>): void {
     // Whoever goes on to something else has finished choosing a part, and trying things out.
     const elsewhere = ELSEWHERE.some((key) => key in change && change[key] !== this.#state[key]) || change.shaping;
-    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null } : {}), ...change };
+    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null, filming: false } : {}), ...change };
     for (const listener of this.#listeners) listener();
   }
 }

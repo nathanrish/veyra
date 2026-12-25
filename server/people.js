@@ -19,7 +19,7 @@ export const patient = (sql) => async (strings, ...values) => {
   }
 };
 
-/** Everyone who has signed in. This table is all that Veyra stores about anybody. */
+/** Everyone who has signed in. Besides the few minutes in phones.js, this table is all that Veyra stores about anybody. */
 export class People {
   #sql;
   /** @type {Promise<unknown> | null} */

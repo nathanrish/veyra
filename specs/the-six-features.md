@@ -25,7 +25,7 @@ This file holds what is shared: the findings, the order and the architecture. Ea
 | 1 | 9, first slice | Drop in a door, a car and a lamp. They work at once, and you change the room while walking in it. | Nothing |
 | 2 | 10 | Change step 3 of 40, and everything after it follows. Try two versions side by side. | Nothing. Its rig stories wait for Blender's engine. |
 | 3 | 9, the rest | Import a model, and Veyra says "this looks like a door". Cloth, glass and the other kinds. | Nothing |
-| 4 | 11 | Act in front of a webcam and a character does it. Then film the scene with a phone. | The phone half needs the relay, a small server |
+| 4 | 11 | Act in front of a webcam and a character does it. Then film the scene with a phone. | Nothing. The phone and the computer talk directly |
 | 5 | 12 | A plain new scene takes on your own look in one press. | Several finished scenes by one person |
 | 6 | 13 | Friends walk around a level while you build it. | The relay |
 | 7 | 14 | A photo of a chair becomes a chair in the scene. | Its trial. If that fails, the phase stops. |
@@ -48,7 +48,7 @@ Phase 9 goes first because it is the ten-second video. Phase 10 follows at once 
    stage in the studio       published page           the same player runs both
           |
           v
-    relay (phases 11 and 13): passes messages on, keeps nothing
+    relay (phase 13): passes messages on, keeps nothing
 ```
 
 | Decision | Why | What it costs |
@@ -99,12 +99,12 @@ Limits such as "95 of 100" or "under 300 ms" are targets chosen for this plan, n
 | Phase | Hosting |
 | --- | --- |
 | 9, 10, 12 | Nothing new. |
-| 11 | The motion model is a file on the site. The phone needs the relay only to find the computer. |
+| 11 | The motion model is a file on the site. The phone needs the site for a moment to find the computer, and the free database does that. |
 | 13 | The relay. [Cloudflare's free plan](https://developers.cloudflare.com/durable-objects/platform/pricing) allows 100,000 requests a day and counts 20 incoming messages as one. Eight people sending 10 messages a second use 14,400 an hour, so **about 7 hours of full rooms a day**. Its page does not say whether a card is needed. |
 | 14 | On the person's own computer: nothing. With rented graphics chips: a cost for every photo, to be decided after the trial. |
 
 ## Decisions for Rishinath, when their phase comes
 
-1. **Relay (phases 11 and 13):** an account at Cloudflare, or another host. Only Rishinath can open it.
+1. **Relay (phase 13):** an account at Cloudflare, or another host. Only Rishinath can open it.
 2. **Rented graphics chips (phase 14):** only if the trial on people's own computers fails.
 3. **Real people:** a style test needs scenes by one person, and several cases need phones. They are marked `person`.
