@@ -84,6 +84,7 @@ The browser tests open several pages on one computer. Their lines can be made sl
 | T13-02 | P13-02 | browser | Send a guest away: their page says so, and the same link does not let them back in. Close the room: a new visitor is told that it has ended. |
 | T13-03 | P13-03 | browser | Nine people join at the same instant. Eight are in, and one is told that it is full. |
 | T13-20 | P13-03 | browser, unit | Nine people join at once while every question to the site takes a second, after someone who took the author's message and turned back. Eight get in and one is told that it is full. |
+| T13-21 | P13-12 | browser | A guest's page freezes for 14 seconds right after coming in. The guest stays in the room on the same line. |
 | T13-04 | P13-04 | browser | Open a room for the first time. The notice comes before any data is sent, and saying no sends nothing. |
 | T13-05 | P13-05 | browser | With a delay of 100 ms, make 50 changes. At least 95% show within half a second, and all guests end with the same scene. |
 | T13-06 | P13-06 | browser | While guests move, delete the floor, put a wall on one of them, and change the player's size. Each guest is moved to a free place or falls, and can go on. |

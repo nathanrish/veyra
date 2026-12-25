@@ -198,7 +198,10 @@ await run({
       const { store } = window.veyraEditor;
       return [['door', [-3, 0, -3]], ['ball', [3, 0, -3]], ['lamp', [0, 0, -5]]].map(([is, at]) => { store.addThing(is, at); return store.state.selection; });
     });
-    const address = await open(page), ann = await guest(s, address, 'Ann'), ben = await guest(s, address, 'Ben');
+    const address = await open(page), small = { viewport: { width: 400, height: 300 } };
+    // Three pages with a lamp's shadows are much to draw for a computer without a graphics chip.
+    await page.setViewportSize({ width: 600, height: 400 });
+    const ann = await guest(s, address, 'Ann', small), ben = await guest(s, address, 'Ben', small);
     const live = (id, ask) => page.evaluate(([id, ask]) => window.veyraEditor.viewport.live.live[ask](id), [id, ask]);
     assert.equal(await live(door, 'isOpen'), false);
     const lit = await live(lamp, 'isOn'), from = await placeOf(page, ball);
@@ -230,6 +233,14 @@ await run({
       assert.ok(far < 0.05 && turned < 1, `${id} is ${far} away and turned by ${turned}`);
     }
     await shoot(ann, 'friends-things');
+    await s.close();
+  },
+
+  async 'P13-12 someone whose computer freezes while it starts stays in the room'() {
+    const s = await site(), page = await studio(s), address = await open(page), ann = await guest(s, address, 'Ann');
+    await ann.evaluate(() => { const until = Date.now() + 14_000; while (Date.now() < until); });
+    await ann.waitForTimeout(2500);
+    assert.deepEqual(await ann.evaluate(() => window.peers.map((p) => p.connectionState)), ['connected'], 'she had to join again');
     await s.close();
   },
 
@@ -320,9 +331,9 @@ await run({
   async 'P13-03 P13-15 P13-17 eight fit, and nothing but movement and touches is heard from a guest'() {
     const s = await site(), page = await bare(s);
     await page.evaluate(() => { window.all = Array.from({ length: 9 }, () => window.visit()); });
-    await page.waitForFunction(() => window.all.every((v) => v.heard.some((h) => typeof h === 'number' || h === 'full')), null, { timeout: 90_000 });
+    await page.waitForFunction(() => window.all.every((v) => v.heard.some((h) => typeof h === 'number' || ['full', 'ended', 'unreachable', 'unavailable'].includes(h))), null, { timeout: 90_000 }).catch(() => {});
     const got = await page.evaluate(() => window.all.map((v) => v.heard.find((h) => typeof h === 'number' || h === 'full')));
-    assert.deepEqual(got.sort(), [1, 2, 3, 4, 5, 6, 7, 8, 'full']);
+    assert.deepEqual(got.sort(), [1, 2, 3, 4, 5, 6, 7, 8, 'full'], `they heard ${await page.evaluate(() => JSON.stringify([window.all.map((v) => v.heard.filter((h) => typeof h !== 'object')), window.said.slice(0, 40)]))}`);
     const heard = await page.evaluate(async () => {
       const { visit } = window.all.find((v) => v.heard.includes(1)), from = window.said.length;
       for (const words of [{ say: 'change', change: { gone: ['floor'] } }, { say: 'at', n: 1, at: [1, 2], facing: 0 }, { say: 'did', event: { event: 'load' } }, { say: 'at', n: 1, at: [1, 2, 3], facing: 0, guest: 2 }, { say: 'use', node: '../x' }]) visit.say(words);

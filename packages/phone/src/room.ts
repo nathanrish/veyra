@@ -14,8 +14,10 @@ export type Words = { say: string } & Record<string, unknown>;
 const PIECE = 16_000;
 /** This much may wait to be sent before a file goes on. */
 const WAITING = 256_000;
-/** A slow computer that has just come in can be busy with its first picture for some seconds. */
+/** After this much silence the other side is gone. */
 const PULSE_MS = 1000, SILENCE_MS = 10_000;
+/** The page of someone who has just come in says nothing while it makes its first picture, which takes long on a slow computer. */
+const NEW_MS = 60_000, NEW_SILENCE_MS = 45_000;
 /** A code is shown to the site again this often, in case someone took what was there and never answered. */
 const RENEW_MS = 60_000;
 /** How long someone who dropped out may come back as the same person. */
@@ -38,11 +40,14 @@ class Line {
   #heard = performance.now();
   #timer = 0;
   #ended = false;
+  readonly #first: boolean;
   onwords: (text: string) => void = () => {};
   onpiece: (piece: string | ArrayBuffer) => void = () => {};
   ongone: () => void = () => {};
 
+  /** The author's side is the first one. */
   constructor(first: boolean) {
+    this.#first = first;
     if (!first) { this.peer.ondatachannel = ({ channel }) => { if (['words', 'moves', 'files'].includes(channel.label)) this.#add(channel); }; return; }
     this.#add(this.peer.createDataChannel('words'));
     this.#add(this.peer.createDataChannel('moves', { ordered: false, maxRetransmits: 0 })); // A late movement is worth nothing.
@@ -64,12 +69,13 @@ class Line {
     }
     this.#heard = performance.now();
     let last = performance.now();
+    const opened = last;
     this.#timer = window.setInterval(() => {
       const now = performance.now(), slept = now - last > PULSE_MS * 3;
       last = now;
       // A page that was asleep has not listened, so the other side gets a chance to be heard.
       if (slept) this.#heard = now;
-      if (now - this.#heard > SILENCE_MS || this.peer.connectionState === 'failed' || this.#channels.get('words')!.readyState !== 'open') this.end(true);
+      if (now - this.#heard > (this.#first && this.#heard - opened < NEW_MS ? NEW_SILENCE_MS : SILENCE_MS) || this.peer.connectionState === 'failed' || this.#channels.get('words')!.readyState !== 'open') this.end(true);
     }, PULSE_MS);
   }
   say(text: string, channel: 'words' | 'moves' = 'words'): void {
