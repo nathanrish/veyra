@@ -27,7 +27,7 @@ const start = ({ glue, wasm, data, scripts }) =>
         return {};
       },
       getPreloadedPackage: () => data,
-      print: (line) => (line === 'VEYRA READY' ? ready() : print(line)),
+      print: (line) => (line === 'VEYRA READY' ? listening().then(ready, stop) : print(line)),
       printErr: print,
       onAbort: stop,
       preRun: [
@@ -47,6 +47,17 @@ const start = ({ glue, wasm, data, scripts }) =>
       ],
     }).catch(stop);
   });
+
+/**
+ * Waits for a first answer. The start script ends a moment before Blender takes calls, and a call
+ * that comes in between is lost without a word. On a busy computer that moment is long enough.
+ */
+const listening = async () => {
+  for (let heard = false; !heard; ) {
+    const pause = new Promise((done) => setTimeout(done, 50, false));
+    heard = await Promise.race([blender.bwRun('result = True').then(() => true), pause]);
+  }
+};
 
 const run = async (source) => {
   const answer = JSON.parse(await blender.bwRun(source));
