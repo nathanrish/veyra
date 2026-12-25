@@ -4,4 +4,4 @@ Veyra's build of Blender for the browser, a folder for each version. The studio'
 
 The exact source of each version is named in its `engine.json`: Veyra's patches, and the pinned sources that they apply to.
 
-This branch shares nothing with the others, and nothing but these files belongs here.
+This branch shares nothing with the others. `vercel.json` keeps it from being built as a site.
