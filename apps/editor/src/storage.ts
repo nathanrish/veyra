@@ -34,6 +34,14 @@ export class ProjectStorage {
     return rows.map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  /** The scenes themselves, to learn from. */
+  async scenes(): Promise<(ProjectSummary & { scene: Scene })[]> {
+    const rows = await this.db.getAll('projects');
+    return rows.sort((a, b) => b.updatedAt - a.updatedAt).flatMap(({ id, name, updatedAt, scene }) => {
+      try { return [{ id, name, updatedAt, scene: parseScene(scene) }]; } catch { return []; } // Opening that project says what is wrong with it.
+    });
+  }
+
   async load(id: string): Promise<{ scene: Scene; recipe: unknown; files: Map<string, ArrayBuffer>; revision: number }> {
     const tx = this.db.transaction(['projects', 'assets']);
     const row = await tx.objectStore('projects').get(id);

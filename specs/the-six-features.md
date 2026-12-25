@@ -2,7 +2,7 @@
 
 Asked for by Rishinath on 24 December 2026: "I want 1,2,4,5,6. 3 also good. Let's go all in. Research and write stories and test cases to build". The numbers are those of the list they were answering.
 
-This file holds what is shared: the findings, the order and the architecture. Each phase has its own spec with stories, criteria and test cases. Nothing here is built yet.
+This file holds what is shared: the findings, the order and the architecture. Each phase has its own spec with stories, criteria and test cases. What is built so far is in the table of the [README](../README.md).
 
 ## Verdict
 

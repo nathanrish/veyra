@@ -21,7 +21,8 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 9 | Things that work by themselves: doors, drawers, cars, lamps, switches, fans, balls, cloth, glass and characters, and playing inside the studio while building | Built: also [recognised in imported models](specs/phase-9-things-that-work.md). Still to be tried on a phone |
 | 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | Done for Veyra's own shapes, with several versions of a scene side by side and merging. [Characters that adapt](specs/phase-10-change-the-past.md) are not built |
 | 11 | Act a move in front of a webcam, and a character does it. Film the scene with a phone that you carry around | [Built](specs/phase-11-direct-it.md). Still to be tried on real phones |
-| 12 to 14 | Your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
+| 12 | Your style: Veyra learns the look of your scenes and gives it to others | [Built](specs/phase-12-your-style.md). Still to be tried blind by people |
+| 13 and 14 | Guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
