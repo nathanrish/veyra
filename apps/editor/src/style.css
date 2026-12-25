@@ -193,7 +193,7 @@ button.name { text-decoration: underline; text-decoration-color: var(--line); te
 .play { min-width: 66px }
 .spacer { flex: 1 }
 .check { display: flex; align-items: center; gap: 7px; white-space: nowrap }
-.check input { width: 18px; height: 18px; accent-color: var(--on) }
+.check input { flex: none; width: 18px; height: 18px; accent-color: var(--on) }
 .check select { height: 28px; border: 0; border-radius: 5px; background: var(--field); padding: 0 8px }
 .starters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 8px }
 .lanes { flex: 1; overflow-y: auto; padding: 0 14px 12px }
@@ -314,3 +314,41 @@ textarea { resize: vertical }
   button, .field :is(input:not([type=checkbox]), select), .axis input, #project-name { min-height: 44px; font-size: 16px }
   .modes button, .actions button { font-size: 15px }
 }
+
+/* Acting in front of the webcam. */
+.webcam { position: relative; flex: none; border-radius: 6px; overflow: hidden; background: #000; line-height: 0 }
+.webcam video { width: 100%; min-height: 150px }
+.webcam canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+/* As high as its longest text, so that the buttons under it stay where they are. */
+.rate { min-height: 4.2em; font-variant-numeric: tabular-nums }
+.act-slider { padding: 0 }
+.offer .act-slider { width: 100% }
+/* Read from three metres away. */
+.act-large { position: absolute; z-index: 1; inset: auto 0 8%; margin-inline: auto; width: fit-content; max-width: 90%; padding: .1em .5em; border-radius: 14px; text-align: center; font-size: clamp(24px, 4.5vw, 54px); font-weight: 700; line-height: 1.25; color: #fff; background: #101216d9; pointer-events: none }
+.act-large:is([data-stage=counting], [data-stage=recording]) { font-size: clamp(60px, 13vw, 150px); font-variant-numeric: tabular-nums }
+.act-large[data-stage=recording] { background: #c22a18e6 }
+.joints { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden }
+.joints button { position: absolute; translate: -50% -50%; width: 24px; min-height: 24px; padding: 0; border-radius: 50%; background: none; pointer-events: auto }
+.joints button::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: #ffd45e; box-shadow: 0 0 0 2px #241a00 }
+.joints button:hover::before, .joints button:focus-visible::before { width: 17px; height: 17px }
+
+/* Filming with a phone. */
+.code { width: min(100%, 220px); flex: none; align-self: center; border-radius: 6px }
+.banner.filming { color: #fff; background: #a3200fe6 }
+.filming .recording::before { background: #fff }
+.takes { display: grid; gap: 8px }
+
+/* The author's style */
+.habits { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px }
+.habits > li { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--field) }
+.habits > li p { margin: 0; overflow-wrap: anywhere }
+.habits > li.off p { color: var(--quiet) }
+.habits small, .teachers small { display: block; color: var(--quiet); font-size: 12px }
+.swatches { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: -2px }
+.swatches i { width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1px #ffffff40 }
+.one-colour { display: flex; align-items: center; gap: 4px }
+.one-colour .field { flex: 1 }
+.inspector :is(.check, .habits .check) { white-space: normal }
+.teachers { display: grid; gap: 4px }
+.trying-style { justify-items: stretch }
+.trying-style p { margin: 0 }

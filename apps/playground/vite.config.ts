@@ -8,6 +8,6 @@ export default defineConfig({
   build: {
     target: 'es2022', modulePreload: { polyfill: false }, chunkSizeWarningLimit: 5000,
     assetsInlineLimit: (file) => file.endsWith('.jpg'), // The gallery's pictures are small, and each file is a request.
-    rollupOptions: { input: { playground: page('index.html'), login: page('login/index.html'), admin: page('admin/index.html') } },
+    rollupOptions: { input: { playground: page('index.html'), login: page('login/index.html'), admin: page('admin/index.html'), phone: page('phone/index.html') } },
   },
 });

@@ -4,6 +4,7 @@ export * from './edit.ts';
 export * from './animate.ts';
 export * from './game.ts';
 export * from './journey.ts';
+export * from './take.ts';
 export * from './mesh.ts';
 export * from './kinds.ts';
 export * from './parts.ts';

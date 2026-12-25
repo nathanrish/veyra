@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import { CAMERA, canPlay, flatten, thingOf, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
@@ -11,6 +11,11 @@ import { PagePanel } from './PagePanel.tsx';
 import { ShapePanel } from './ShapePanel.tsx';
 import { Reactions } from './Reactions.tsx';
 
+/** Fetched when someone acts or films, since few visits need them. */
+const ActPanel = lazy(() => import('./ActPanel.tsx'));
+const FilmPanel = lazy(() => import('./FilmPanel.tsx'));
+const StylePanel = lazy(() => import('./StylePanel.tsx'));
+
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
 
 export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: (stop: number) => void }) {
@@ -21,7 +26,10 @@ export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: 
   const camera = panel && panel !== 'journey' ? scene.cameras.find((c) => c.id === panel.camera) : undefined;
   return (
     <section className="panel inspector" aria-label="Properties">
-      {store.shaped ? <ShapePanel key={store.shaped.id} {...{ store, node: store.shaped, shaping: state.shaping! }} />
+      {state.filming && viewport ? <Suspense><FilmPanel {...{ store, state, viewport }} /></Suspense>
+        : state.styling ? <Suspense><StylePanel {...{ store, state }} styling={state.styling} /></Suspense>
+        : store.shaped ? <ShapePanel key={store.shaped.id} {...{ store, node: store.shaped, shaping: state.shaping! }} />
+        : node && viewport && state.acting === node.id ? <Suspense><ActPanel key={node.id} {...{ store, viewport, node }} /></Suspense>
         : node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
         : camera ? <CameraPanel key={camera.id} {...{ store, state, viewport, camera }} />
           : panel === 'journey' ? <JourneyPanel {...{ store, state, viewport, onPlay }} />
@@ -81,6 +89,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
       {mode === 'animate' && !light && (
         <div className="row moves" role="group" aria-label="Ready-made movement">
           {MOVEMENTS.map((m) => <button key={m.movement} title={m.hint} onClick={() => store.addMovement(node.id, m.movement, m.name)}>{m.name}</button>)}
+          {store.isOneModel(node.id) && <button className="act-it" title="Do a move in front of your webcam, and it does the same" onClick={() => store.startActing(node.id)}>Act it</button>}
         </div>
       )}
       {(mode === 'shape' || animating) && <ExactNumbers>
@@ -100,7 +109,8 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             onChange={(intensity) => change('Adjust', { light: { ...light, intensity } }, 'intensity')} />}
         </Field>
       </>}
-      {mode === 'look' && !shape && !light && !look && <p className="quiet">{store.isDetailed(node) ? 'This shape is still being worked out.' : node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'look' && !shape && !light && !look && <p className="quiet">{store.isDetailed(node) ? 'This shape is still being worked out.' : node.asset ? `A model brings its own materials.${node.finish ? ' Your style has changed how rough they are.' : ''}` : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'look' && !light && <button onClick={() => store.startStyling(node.id)}>Use my style on this</button>}
       {mode === 'animate' && <p className="quiet">{animating
         ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
         : 'Press a movement above, or start a new animation below to record your own.'}</p>}
@@ -157,12 +167,14 @@ function ScenePanel({ store, state, viewport }: Props) {
       <p className="quiet">{animating ? 'Select something to record how it moves. To record a camera move, turn the view and press Use the current view.'
         : mode === 'animate' ? 'Select something, then make it spin, bob or pulse with one press. Or start a new animation below and record your own.'
           : 'Select a shape to give it a material, or a light to change it.'}</p>
+      {mode === 'look' && <button className="my-style" title="Learn how your scenes look, and give this one the same look" onClick={() => store.startStyling(null)}>Your style</button>}
       {!animating && <>
         <h2>Surroundings</h2>
         <ColorField label="Background" value={scene.background} onDone={done}
           onChange={(background) => store.commit('Change background', { ...scene, background }, 'background')} />
       </>}
       <h2>Visitor's camera</h2>
+      {mode === 'animate' && !animating && <FilmButton {...{ store, viewport }} />}
       {scene.journey.length > 0 && <p>{animating
         ? 'Visitors will not see a move recorded here, because the journey decides what they see.'
         : 'The journey decides what visitors see, so this camera is used only by a game, once its opening is over.'}</p>}
@@ -181,6 +193,11 @@ function ScenePanel({ store, state, viewport }: Props) {
       }}>Use the current view</button>
     </>
   );
+}
+
+/** Opens the way to film with a phone. */
+export function FilmButton({ store, viewport }: { store: EditorStore; viewport: Viewport | null }) {
+  return <button disabled={!viewport} title="Walk around with your phone, and the camera does the same" onClick={() => store.startFilming(true)}>Film with your phone</button>;
 }
 
 export function Keys({ list }: { list: [string, string][] }) {

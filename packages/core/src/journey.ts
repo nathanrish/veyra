@@ -4,7 +4,9 @@ import { EASE } from './playback.ts';
 /** Where the picture is taken from, and the way from one place to the next. Knows nothing about drawing. */
 
 type Vec3 = readonly [number, number, number];
-export interface Pose { position: Vec3; target: Vec3; fov: number }
+export interface Pose { position: Vec3; target: Vec3; fov: number; /** How far the picture is tilted sideways, in radians. */ roll?: number }
+/** What is shown, given how long it has been shown. One that moves by itself says for how long. */
+export interface View { (played: number): Pose; lasts?: number }
 
 /** A page counts as scrolled to the end just before it is, because browsers round its length. */
 const NEARLY = 0.995;
@@ -47,8 +49,10 @@ export function between(a: Pose, b: Pose, x: number, turn = turnBetween(a, b)): 
   const middle = mixed(a.target, b.target, x);
   const circling: Vec3 = [middle[0] + away[0], middle[1] + away[1], middle[2] + away[2]];
   const position = mixed(circling, mixed(a.position, b.position, x), straight);
+  const lean = (b.roll ?? 0) - (a.roll ?? 0);
+  const roll = (a.roll ?? 0) + (lean - 2 * Math.PI * Math.round(lean / (2 * Math.PI))) * x;
   return {
-    position, fov: mix(a.fov, b.fov, x),
+    position, fov: mix(a.fov, b.fov, x), ...(roll && { roll }),
     target: [position[0] - away[0], position[1] - away[1], position[2] - away[2]],
   };
 }
@@ -62,25 +66,30 @@ function path(): (a: Pose, b: Pose, x: number) => Pose {
 /** Decides what the picture shows now, and joins one view to the next. */
 export class Director {
   readonly #calm: boolean;
-  #home: () => Pose;
-  #to: () => Pose;
+  #home: View;
+  #to: View;
   #from: Pose | null = null;
   #way = path();
   #arrive: Arrival = CUT;
   #time = 0;
+  /** How long the move to the view takes. */
+  #moving = 0;
   #back: number | null = null;
   #now: Pose | null = null;
 
-  constructor(home: () => Pose, calm: boolean) {
+  constructor(home: View, calm: boolean) {
     this.#home = this.#to = home;
     this.#calm = calm;
   }
 
   /** Whether the view changes by itself as time passes. */
-  get active(): boolean { return this.#from !== null || this.#back !== null; }
+  get active(): boolean { return this.#from !== null || this.#back !== null || (!this.#calm && this.#played < (this.#to.lasts ?? 0)); }
+
+  /** For how long the view has been there. A move towards it does not count. */
+  get #played(): number { return Math.max(this.#time - this.#moving, 0); }
 
   /** Shows something else for a while, or until something else is shown. */
-  show(view: () => Pose, arrive: Arrival, back?: number): void {
+  show(view: View, arrive: Arrival, back?: number): void {
     // A move that starts during another one sets off from where the picture is, not from where it was going.
     const cut = this.#calm || arrive.seconds === 0 || !this.#now;
     this.#from = cut ? null : this.#now;
@@ -88,18 +97,22 @@ export class Director {
     this.#way = path();
     this.#arrive = arrive;
     this.#time = 0;
-    this.#back = back === undefined ? null : (cut ? 0 : arrive.seconds) + back;
+    this.#moving = cut ? 0 : arrive.seconds;
+    this.#back = back === undefined ? null : this.#moving + back;
   }
 
   /** Changes what "back" and showHome mean, and goes there. */
-  settle(home: () => Pose, arrive: Arrival): void { this.#home = home; this.show(home, arrive); }
+  settle(home: View, arrive: Arrival): void { this.#home = home; this.show(home, arrive); }
 
   showHome(arrive: Arrival): void { this.show(this.#home, arrive); }
 
   /** Swaps the usual view for one in the same place, without disturbing a move that is under way. */
-  carryOn(home: () => Pose): void {
+  carryOn(home: View): void {
     if (this.#to !== this.#home && this.#back === null) return this.settle(home, BACK_TO_PAGE);
-    if (this.#to === this.#home) this.#to = home;
+    if (this.#to === this.#home) {
+      this.#to = home;
+      if (!this.#from) this.#time = this.#moving = 0;
+    }
     this.#home = home;
   }
 
@@ -110,7 +123,7 @@ export class Director {
   }
 
   pose(): Pose {
-    const to = this.#to();
+    const to = this.#to(this.#calm ? 0 : this.#played); // With reduced motion, a filmed shot is a still picture.
     this.#now = this.#from ? this.#way(this.#from, to, EASE[this.#arrive.ease](this.#time / this.#arrive.seconds)) : to;
     return this.#now;
   }
@@ -122,7 +135,9 @@ export type Happening = SceneEvent | { event: 'tap' };
 export interface JourneyOptions {
   stops: readonly Stop[];
   director: Director;
-  look: (camera: string) => Pose;
+  look: (camera: string, played: number) => Pose;
+  /** How long a filmed camera moves by itself. */
+  lasts?: (camera: string) => number;
   calm: boolean;
   /** What a counter shows now. */
   value: (counter: string) => number;
@@ -237,15 +252,16 @@ export class Journey {
   }
 
   /** What a stop shows. One that waits for scrolling is on its way to the next as far as the page has gone. */
-  #view(stop: number): () => Pose {
-    const { stops, look, calm } = this.#options;
+  #view(stop: number): View {
+    const { stops, look, calm, lasts } = this.#options;
     const here = stops[stop]!, there = stops[stop + 1];
-    if (here.next.event !== 'scroll' || !there) return () => look(here.camera);
+    const plain: View = Object.assign((played: number) => look(here.camera, played), { lasts: lasts?.(here.camera) ?? 0 });
+    if (here.next.event !== 'scroll' || !there) return plain;
     const way = path();
-    return () => {
+    return Object.assign((played: number) => {
       const x = this.#passed(stop);
-      if (calm || there.arrive.seconds === 0) return look(x < 0.5 ? here.camera : there.camera);
-      return way(look(here.camera), look(there.camera), EASE[there.arrive.ease](x));
-    };
+      if (calm || there.arrive.seconds === 0) return x < 0.5 ? plain(played) : look(there.camera, 0);
+      return way(plain(played), look(there.camera, 0), EASE[there.arrive.ease](x));
+    }, { lasts: plain.lasts });
   }
 }

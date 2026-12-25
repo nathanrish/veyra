@@ -5,6 +5,7 @@ import { detailAsset, detailOf, detailSource, keyAfter, MOST_DESCRIBED, withDeta
 import { findBrokenReferences, findMisfits, parseScene, type Scene, type SceneNode } from './format.ts';
 import { paintFaces, ShapeError, type Mesh } from './mesh.ts';
 import { describe, find, meshOf, moveParts, namedWork, namesOf, operate, setNames, type Lost, type Movement3, type Parts, type Signs } from './parts.ts';
+import { lookSchema, styled, type Look } from './style.ts';
 
 /**
  * How a scene was made: every change to it, in order. Doing the steps again gives the scene, so an early one
@@ -35,7 +36,9 @@ export type Op =
   | { do: 'remove'; list: Listed; id: string }
   | { do: 'copy'; id: string; as: Record<string, string> }
   | { do: 'shape'; node: string; target: Signs; work: Work }
-  | DetailOp;
+  | DetailOp
+  /** Gives everything the look of a style, or one thing and what is inside it. */
+  | { do: 'style'; look: Look; amount: number; only?: string };
 export const MOST_VERSIONS = 10;
 /** Only a file made to do harm has more. */
 const MOST_STEPS = 20_000;
@@ -289,6 +292,10 @@ function perform({ id, op }: Step, before: Scene): Scene {
       keysBeside.set(scene.interactions, [...old, ...before.interactions.flatMap(({ when }, i) => ('node' in when && inside.has(when.node) ? [`${id}.${old[i]}`] : []))]);
       return checked(scene, before);
     }
+    case 'style': {
+      if (op.only !== undefined && !before.nodes.some((n) => n.id === op.only)) throw gone('What it styles is not there any more.');
+      return checked(carryAll(before, styled(before, op.look, op.amount, { only: op.only, step: id }), id), before);
+    }
     case 'shape': {
       const node = before.nodes.find((n) => n.id === op.node);
       if (!node?.shape) throw gone('The shape it works on is not there any more.');
@@ -298,7 +305,10 @@ function perform({ id, op }: Step, before: Scene): Scene {
     case 'engine': {
       const node = before.nodes.find((n) => n.id === op.node), key = node && keyAfter(node, op);
       if (!key) throw gone('The shape it works on is not there any more.');
-      return checked(withDetail(before, node, key), before);
+      const after = withDetail(before, node, key);
+      // A roughness that the author picks counts for more than one that a style has laid over it.
+      const own = node.finish && op.work.do === 'look' && op.work.look.roughness !== undefined;
+      return checked(own ? { ...after, nodes: after.nodes.map((n) => { if (n.id !== node.id) return n; const { finish: _, ...rest } = n; return rest; }) } : after, before);
     }
   }
 }
@@ -438,6 +448,7 @@ const stepSchema = z.strictObject({
     z.strictObject({ do: z.literal('change'), edits: z.array(z.strictObject({ at: z.array(word), to: z.optional(z.unknown()), gone: z.optional(z.literal(true)), after: z.optional(z.nullable(word)), order: z.optional(z.array(word)) })) }),
     z.strictObject({ do: z.literal('remove'), list: z.enum(LISTS), id: word }),
     z.strictObject({ do: z.literal('copy'), id: word, as: z.record(word, word) }),
+    z.strictObject({ do: z.literal('style'), look: lookSchema, amount: z.number().check(z.gte(0), z.lte(1)), only: z.optional(word) }),
     z.strictObject({
       do: z.literal('shape'), node: word,
       target: z.strictObject({

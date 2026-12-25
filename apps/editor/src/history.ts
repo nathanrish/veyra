@@ -41,6 +41,7 @@ export function fieldsOf(op: Op): StepField[] {
     });
     return fields.slice(0, MOST_FIELDS);
   }
+  if (op.do === 'style') return [{ at: ['amount'], label: 'How much', value: op.amount }];
   if (op.do !== 'shape' && op.do !== 'engine') return [];
   const { work } = op;
   if (work.do === 'simplify') return [{ at: ['work', 'share'], label: 'Share', value: work.share }];
@@ -88,13 +89,15 @@ export function detailOf({ op }: Step): string {
           : [work.by && work.by.map((v, i) => (v ? `${AXES[i]} ${short(v)}` : '')).filter(Boolean).join(', '), work.turn && `${short(work.turn.degrees)}°`, work.size && work.size.by.map((v) => `${Math.round(v * 100)}%`).filter((v, i, all) => all.indexOf(v) === i).join(', ')].filter(Boolean).join(', ');
     return [op.do === 'engine' ? spotWords(op) : partWords(op.target), how].filter(Boolean).join(', ');
   }
+  if (op.do === 'style') return `${Math.round(op.amount * 100)}%`;
   if (op.do !== 'change' || op.edits.some((e) => e.to !== undefined && !isPlain(e.to))) return '';
   return fieldsOf(op).slice(0, 3).map(({ label, value }) => (typeof value === 'number' ? `${label.replace(/^(Position|Rotation|Scale|Look at) /, '')} ${short(value)}` : typeof value === 'string' ? value.slice(0, 30) : '')).filter(Boolean).join(', ');
 }
 
 /** Whether a step has to do with an object: it changes it, or something that names it. */
 export function isAbout({ op }: Step, id: string): boolean {
-  if (op.do === 'start') return true;
+  if (op.do === 'start' || (op.do === 'style' && op.only === undefined)) return true;
+  if (op.do === 'style') return op.only === id;
   if (op.do === 'shape' || op.do === 'engine') return op.node === id;
   if (op.do === 'remove') return op.id === id;
   if (op.do === 'copy') return op.id === id || Object.values(op.as).includes(id);

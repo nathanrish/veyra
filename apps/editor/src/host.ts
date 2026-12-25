@@ -7,7 +7,7 @@ declare global { interface Window { veyraHost?: Host } }
 
 export async function saveFile(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
   if (window.veyraHost) return window.veyraHost.saveFile(name, bytes);
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+  const url = URL.createObjectURL(new Blob([bytes], { type: /\.json$/.test(name) ? 'application/json' : 'application/zip' }));
   const link = Object.assign(document.createElement('a'), { href: url, download: name });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);

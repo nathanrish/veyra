@@ -464,7 +464,8 @@ await run({
       }, { id, clips });
       await mode(page, 'Play');
       await page.getByLabel('What it is').selectOption('character');
-      assert.equal(await page.evaluate(() => window.veyraEditor.store.state.scene.player.node), id);
+      // The model is looked into first, which takes a moment.
+      await page.waitForFunction((id) => { const { player, nodes } = window.veyraEditor.store.state.scene; return player?.node === id && nodes.find((n) => n.id === id).kind?.is === 'character'; }, id);
       await playHere(page);
       await until(page, 'doing', id, (v) => v === (clips ? 'Idle' : null));
       const [x, , z] = await live(page, 'at', id);

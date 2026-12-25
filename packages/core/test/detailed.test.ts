@@ -49,6 +49,16 @@ group('Steps of detailed shapes', () => {
     expect([keyAfter(from.nodes[0]!, step({ do: 'begin' })), keyAfter(scene().nodes[0]!, step({ do: 'smooth' }))]).toEqual([null, null]);
   });
 
+  it('P15-11 a roughness that is picked replaces the one that a style gave', () => {
+    const making = begun();
+    making.commit('Use a style', updateNode(making.scene, 'box', { finish: { roughness: 0.1, share: 1 } }));
+    const finish = () => making.scene.nodes.find((n) => n.id === 'box')!.finish;
+    making.commit('Colour', step({ do: 'look', look: { color: '#00ff00' } }));
+    expect(finish()).toEqual({ roughness: 0.1, share: 1 });
+    making.commit('Roughen', step({ do: 'look', look: { roughness: 0.9 } }));
+    expect(finish()).toBeUndefined();
+  });
+
   it('P15-27 a scene is built without the files, and says from which step each can be made again', () => {
     const making = begun();
     making.commit('Smooth Box', step({ do: 'smooth' }));

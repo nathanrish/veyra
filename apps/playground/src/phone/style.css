@@ -1,0 +1,16 @@
+.phone { position: fixed; inset: 0; overflow: hidden; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.phone video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
+.phone[data-filming]::after { content: ''; position: absolute; inset: 0; border: 4px solid #ff5540; pointer-events: none }
+.phone .card { position: absolute; inset: 0; margin: auto; width: min(100% - 32px, 380px); height: fit-content; display: grid; gap: 12px; padding: 20px; border-radius: 14px; background: #232323ee; font-size: 16px }
+.phone .card h1 { font-size: 20px }
+.phone .card button { min-height: 48px }
+.phone .status { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; max-width: calc(100% - 110px); padding: 7px 12px; border-radius: 8px; background: #151515d9 }
+.phone .leave { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; min-height: 44px }
+.phone .controls { position: absolute; inset: auto calc(20px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center }
+.shutter { width: 74px; height: 74px; padding: 0; border: 5px solid #ffffff; border-radius: 50%; background: #e5341d content-box; padding: 4px }
+.shutter:hover:not(:disabled) { background: #e5341d content-box }
+[data-filming] .shutter { background: #e5341d; border-radius: 22px }
+.stick { position: relative; width: 112px; height: 112px; border-radius: 50%; background: #ffffff2e; border: 2px solid #ffffff66 }
+.stick.up { width: 56px; border-radius: 28px }
+.controls > :last-child { justify-self: end }
+.stick span { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; border-radius: 50%; background: #ffffffd9 }

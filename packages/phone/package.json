@@ -1,0 +1,1 @@
+{ "name": "@veyra/phone", "version": "0.0.0", "license": "MIT", "type": "module", "exports": { ".": "./src/link.ts", "./words": "./src/words.ts" } }

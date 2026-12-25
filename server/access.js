@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isCode, isWords } from './phones.js';
 import { Seal } from './seal.js';
 
 /**
@@ -8,7 +9,8 @@ import { Seal } from './seal.js';
  *
  * @typedef {import('./people.js').People} People
  * @typedef {import('./people.js').Person} Person
- * @typedef {{ people: People | null, clientId?: string, clientSecret?: string, site?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
+ * @typedef {import('./phones.js').Phones} Phones
+ * @typedef {{ people: People | null, phones?: Phones, clientId?: string, clientSecret?: string, site?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
  */
 
 const MINUTE = 60_000;
@@ -62,6 +64,7 @@ export class Access {
   async awake() {
     if (!this.#ready) throw new Error('Sign-in is not set up, so there is no database to keep awake.');
     await this.#people.find(0);
+    await this.#setup.phones?.clear();
   }
 
   /** Answers everything under /api/. @param {Request} request @returns {Promise<Response>} */
@@ -84,6 +87,13 @@ export class Access {
         case 'DELETE /api/me': return await this.#forget(request);
         case 'GET /api/people': return await this.#asAdmin(request, async (people) => answer(200, await people.list()));
         case 'POST /api/people': return await this.#asAdmin(request, (people, admin) => this.#decide(request, people, admin));
+        case 'POST /api/phone/wait': return await this.#asApproved(request, async (person, { code, offer }) =>
+          (isCode(code) && isWords(offer) && await this.#phones.wait(person.id, code, offer) ? answer(200, {}) : answer(400, { problem: 'request' })));
+        case 'POST /api/phone/collect': return await this.#asApproved(request, async (person, { code }) =>
+          answer(200, { answer: isCode(code) ? await this.#phones.collect(person.id, code) : null }));
+        // The code is all that a phone has to show. Its owner need not be signed in there.
+        case 'POST /api/phone/take': return await this.#take(request);
+        case 'POST /api/phone/answer': return await this.#reply(request);
         default: return answer(404, { problem: 'missing' });
       }
     } catch (e) {
@@ -208,4 +218,33 @@ export class Access {
     const person = await people.answer(id, status);
     return person ? answer(200, person) : answer(404, { problem: 'missing' });
   }
+
+  // Joining a phone
+
+  get #phones() {
+    if (!this.#setup.phones) throw new Error('No place for phones is set up');
+    return this.#setup.phones;
+  }
+
+  /** @param {Request} request @param {(person: Person, asked: Record<string, any>) => Promise<Response>} work */
+  async #asApproved(request, work) {
+    const person = await this.#who(request);
+    return person && this.#mayEnter(person) ? work(person, await read(request)) : answer(403, { problem: 'approval' });
+  }
+
+  /** @param {Request} request */
+  async #take(request) {
+    const { code } = await read(request);
+    const offer = isCode(code) ? await this.#phones.take(code) : null;
+    return offer ? answer(200, { offer }) : answer(404, { problem: 'code' });
+  }
+
+  /** @param {Request} request */
+  async #reply(request) {
+    const { code, answer: words } = await read(request);
+    return isCode(code) && isWords(words) && await this.#phones.answer(code, words) ? answer(200, {}) : answer(404, { problem: 'code' });
+  }
 }
+
+/** @param {Request} request @returns {Promise<Record<string, any>>} */
+const read = async (request) => (await request.json().catch(() => null)) ?? {};

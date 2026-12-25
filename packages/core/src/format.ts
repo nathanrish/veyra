@@ -9,6 +9,8 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+/** A minute of a filmed shot: seven numbers for each of 30 pictures a second. */
+export const MOST_TAKE_NUMBERS = 60 * 30 * 7 + 7;
 export const MOST_COUNTERS = 10;
 /** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
 export const MOST_LAMPS = 8;
@@ -145,6 +147,8 @@ const node = z.strictObject({
   parts: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
   /** What it leaves out of that. */
   without: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
+  /** How rough the surfaces of its model are instead, and how far they go there. Where a texture of the model decides that, the texture stays. */
+  finish: z.optional(z.strictObject({ roughness: unit, share: z._default(unit, 1) })),
   shape: z.optional(shape),
   light: z.optional(light),
   /** Its part in a game: it blocks, it drops, or it only notices being touched. */
@@ -186,6 +190,14 @@ const timeline = z.strictObject({
 
 const fov = z._default(z.number().check(z.gt(1), z.lt(170)), 40);
 
+/** How a hand moved a camera: for each picture its place, measured from the camera's own, and its turn as a quaternion. */
+const take = z.strictObject({
+  rate: z.number().check(z.gte(1), z.lte(60)),
+  /** How far the shake is taken out, from 0 to 1. What was filmed stays as it is, so this can be changed afterwards. */
+  steady: z._default(z.number().check(z.gte(0), z.lte(1)), 0),
+  moves: z.array(z.number()).check(z.minLength(14), z.maxLength(MOST_TAKE_NUMBERS)),
+});
+
 /** One place to look from. The scene's own camera is where a visitor starts. */
 const shot = z.strictObject({
   id,
@@ -195,6 +207,8 @@ const shot = z.strictObject({
   /** Something to keep in the middle of the picture, instead of the fixed target. */
   lookAt: z.optional(id),
   fov,
+  /** Set when the camera was carried around. It plays from the moment the camera is shown. */
+  take: z.optional(take),
 });
 
 /** How the picture gets to a camera: zero seconds is a cut. */
@@ -317,6 +331,7 @@ export type Player = NonNullable<Scene['player']>;
 export type Counter = Scene['counters'][number];
 export type Section = Scene['page']['sections'][number];
 export type Shot = Scene['cameras'][number];
+export type Take = NonNullable<Shot['take']>;
 export type Stop = Scene['journey'][number];
 export type Arrival = Stop['arrive'];
 export type SceneNode = Scene['nodes'][number];
@@ -421,6 +436,8 @@ export function findBrokenReferences(scene: Scene): string[] {
   for (const c of scene.cameras) {
     if (c.id === CAMERA) problems.push(`camera id "${CAMERA}" is reserved`);
     if (c.lookAt !== undefined && !nodes.has(c.lookAt)) problems.push(`camera "${c.id}" looks at missing node "${c.lookAt}"`);
+    if (c.take && c.lookAt !== undefined) problems.push(`camera "${c.id}" was filmed, so it cannot keep something in view`);
+    if (c.take && c.take.moves.length % 7) problems.push(`camera "${c.id}": a take has seven numbers for each picture`);
   }
   scene.journey.forEach(({ camera, next }, i) => {
     const where = `journey stop ${i + 1}`;
@@ -444,6 +461,7 @@ export function findBrokenReferences(scene: Scene): string[] {
     if (n.kind?.is === 'car' && new Set(n.kind.wheels).size < n.kind.wheels.length) problems.push(`car "${n.id}" uses a wheel twice`);
     if (n.kind?.is === 'character' && !n.asset) problems.push(`character "${n.id}" needs a model`);
     if ((n.parts || n.without) && !n.asset) problems.push(`"${n.id}" shows parts of a model, but has none`);
+    if (n.finish && !n.asset) problems.push(`"${n.id}" has a finish for a model, but no model`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);

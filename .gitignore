@@ -3,3 +3,4 @@ dist
 *.log
 apps/editor/public/example.veyra.zip
 __pycache__
+apps/editor/public/acting/

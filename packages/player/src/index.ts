@@ -269,7 +269,7 @@ class ScenePlayer implements Player {
     if (!stops.length || this.#options.inside) return;
     const first = this.#options.firstStop ?? 0;
     this.#journey = new Journey({
-      stops, director: this.#director, look: (id) => this.view.poseOf(id), calm: this.#calm,
+      stops, director: this.#director, look: (id, played) => this.view.poseOf(id, played), lasts: (id) => this.view.lasts(id), calm: this.#calm,
       value: (counter) => this.#rules.value(counter), onEnd,
     }, first);
     const page = this.#page;
@@ -456,7 +456,7 @@ class ScenePlayer implements Player {
     switch (a.action) {
       case 'view':
         if (a.camera === null) this.#director.showHome(a.arrive);
-        else this.#director.show(() => this.view.poseOf(a.camera), a.arrive, a.back);
+        else this.#director.show(Object.assign((played: number) => this.view.poseOf(a.camera, played), { lasts: this.view.lasts(a.camera) }), a.arrive, a.back);
         return;
       case 'play': return this.playback.play(a.timeline);
       case 'pause': return this.playback.pause(a.timeline);
@@ -541,9 +541,10 @@ class ScenePlayer implements Player {
   }
 
   #advance(seconds: number): void {
-    this.playback.advance(seconds);
     for (const [id, actor] of this.#actors) actor.step(seconds, id === this.scene.player?.node ? this.#physics?.pace ?? 0 : 0);
     for (const entry of this.view.clips.values()) if (entry.playing) entry.mixer.update(seconds);
+    // After the clips, so that an animation made for a character wins from the way it stands and walks by itself.
+    this.playback.advance(seconds);
     if (this.#stage !== 'playing') return;
     this.#rules.advance(seconds);
     for (const node of this.#things?.step(seconds, this.#physics?.company ?? NOBODY) ?? []) this.trigger({ event: 'open', node });
