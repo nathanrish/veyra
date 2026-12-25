@@ -20,8 +20,8 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 8 | The first ten minutes: a start window, a guided first game, one-press movements | Done, apart from trying it with a newcomer |
 | 9 | Things that work by themselves: doors, drawers, cars, lamps, switches, fans, balls, cloth, glass and characters, and playing inside the studio while building | Built: also [recognised in imported models](specs/phase-9-things-that-work.md). Still to be tried on a phone |
 | 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | Done for Veyra's own shapes, with several versions of a scene side by side and merging. [Characters that adapt](specs/phase-10-change-the-past.md) are not built |
-| 11 | Act a move in front of a webcam, and a character does it | [Acting](specs/phase-11-direct-it.md) is built. Filming the scene with a phone is not |
-| 11 to 14 | Filming with a phone, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
+| 11 | Act a move in front of a webcam, and a character does it. Film the scene with a phone that you carry around | [Built](specs/phase-11-direct-it.md). Still to be tried on real phones |
+| 12 to 14 | Your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -52,9 +52,10 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | --- | --- | --- |
 | `packages/core` | Scene format, validation, edits, undo, the steps that made a scene (`@veyra/core/recipe`), its versions and how they merge (`@veyra/core/versions`), keyframe playback. No 3D code | zod |
 | `packages/player` | Drawing (`view.ts`), model loading, reactions, physics, and what makes doors, cars, cloth and the other things work (`things.ts`, a file for each) | core, three.js |
+| `packages/phone` | How a phone and the studio find each other and talk directly, and all that a phone can say | core |
 | `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
-| `apps/playground` | The playground, login and admin pages | core, player, scenes, React |
-| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, scenes, React |
+| `apps/playground` | The playground, login and admin pages, and the page that turns a phone into the camera | core, phone, player, scenes, React |
+| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, phone, player, scenes, React |
 | `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 

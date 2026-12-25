@@ -8,7 +8,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { mount, type Player } from '@veyra/player';
 import { showLamp } from '@veyra/player/things';
 import { SceneView, type Setter } from '@veyra/player/view';
-import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, withDescendants, type Property, type Scene, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, withDescendants, type Property, type Scene, type Pose, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
 import type { Item, Side } from '@veyra/core/versions';
 import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
@@ -379,7 +379,7 @@ export class Viewport {
     }
     this.#handles.setSpace(shaped ? 'local' : 'world');
     this.#handles.setMode(state.selection ? state.tool : 'translate');
-    if (!this.#handles.dragging) this.#orbit.enabled = !state.through && !this.#playing;
+    if (!this.#handles.dragging) this.#orbit.enabled = !state.through && !this.#playing && !this.#filmed;
     if (this.#other) this.#other.orbit.enabled = !state.through;
     this.#placeMarkers();
     this.#showSelection();
@@ -426,6 +426,28 @@ export class Viewport {
     this.#redraw();
   }
   #acted: Acted | null = null;
+
+  /** Shows the scene as a camera in someone's hand sees it, until it is called with null. */
+  film(pose: Pose | null): void {
+    const changed = !pose !== !this.#filmed;
+    if (changed && !pose && this.#filmed) { // The free view goes on from where the camera was.
+      this.#camera.position.set(...this.#filmed.position);
+      this.#orbit.target.set(...this.#filmed.target);
+    }
+    this.#filmed = pose;
+    if (changed) { this.#orbit.enabled = !pose; if (!pose) this.#orbit.update(); this.#showSelection(); }
+    this.#redraw();
+  }
+  #filmed: Pose | null = null;
+  /** The camera in someone's hand. Used by the browser tests. */
+  get inHand(): { position: readonly number[]; heading: number; roll: number } | null {
+    const pose = this.#filmed;
+    return pose && { position: pose.position, heading: Math.atan2(pose.position[0] - pose.target[0], pose.position[2] - pose.target[2]), roll: pose.roll ?? 0 };
+  }
+  /** What is on screen as a film that goes on, for as long as something changes. */
+  picture(): MediaStream { return this.#view.canvas.captureStream(30); }
+  /** Draws once more, though nothing has changed. */
+  refresh(): void { this.#redraw(); }
   /** A model as it stands before anything moves it. All of its parts will go back to this. */
   atRest(node: string): Object3D {
     const model = this.#view.object(node);
@@ -472,8 +494,8 @@ export class Viewport {
     const { selection, part, panel, through } = this.#shown;
     const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
-    const { shaping, pressing, acting } = this.#shown;
-    const object = through || pressing || acting || this.#playing ? null // The handles would be in front of the part to press.
+    const { shaping, pressing, acting, filming } = this.#shown;
+    const object = through || pressing || acting || filming || this.#playing ? null // The handles would be in front of the part to press.
       : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
@@ -611,7 +633,7 @@ export class Viewport {
     canvas.addEventListener('pointerup', (e) => {
       if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > down.slop) return;
       down = null;
-      if (this.#shown.through || this.#playing) return;
+      if (this.#shown.through || this.#playing || this.#shown.filming) return;
       if (this.#compass.handleClick(e)) return this.#turn();
       const { shaping } = this.#shown;
       if (shaping) return this.store.choosePart(this.#partAt(e), shaping.several || e.shiftKey);
@@ -684,8 +706,9 @@ export class Viewport {
 
   #render(): void {
     const { through } = this.#shown;
-    this.#helpers.visible = !through && !this.#playing;
+    this.#helpers.visible = !through && !this.#playing && !this.#filmed;
     if (this.#playing) return this.#view.draw();
+    if (this.#filmed) { this.#view.aim(this.#filmed); return this.#view.draw(); }
     if (this.#live) this.#outline?.update();
     if (through) {
       this.#view.aim(this.#view.poseOf(through === CAMERA ? null : through));

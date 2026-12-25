@@ -6,6 +6,7 @@ import { ROLE_NAMES, type Role } from '../acting/skeleton.ts';
 import type { EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
 import { Field } from './fields.tsx';
+import { Slider } from './Slider.tsx';
 
 interface Props { store: EditorStore; viewport: Viewport; node: SceneNode }
 
@@ -89,21 +90,15 @@ function Picture({ acting }: { acting: Acting }) {
   return <div ref={place} className="webcam" role="img" aria-label="You, as the webcam sees you, with the points that Veyra follows"><canvas ref={canvas} /></div>;
 }
 
-function Slider({ label, value, min, max, step = 0.05, unit = ' s', onChange }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (v: number) => void }) {
-  const text = unit === '%' ? `${Math.round(value * 100)}%` : `${value.toFixed(1)}${unit}`;
-  // A label belongs to the first of these inside it.
-  return <label className="look act-slider">{label}<input type="range" aria-valuetext={text} {...{ min, max, step, value }} onChange={(e) => onChange(Number(e.target.value))} /><output>{text}</output></label>;
-}
-
 function Review({ acting, state, name }: { acting: Acting; state: ActState; name: string }) {
   const edits = state.edits!, end = state.take!.poses.at(-1)!.t;
   const [again, setAgain] = useState<Again | null>(null);
-  const LEAST = 0.3;
+  const LEAST = 0.3, time = (v: number) => ({ step: 0.05, text: `${v.toFixed(1)} s` });
   return (
     <>
       <p className="quiet">This is how {name} does it. Change it until it is right, then keep it.</p>
-      <Slider label="Starts at" value={edits.from} min={0} max={end} onChange={(v) => { acting.edit({ from: Math.min(v, edits.to - LEAST) }); acting.look(Math.min(v, edits.to - LEAST)); }} />
-      <Slider label="Ends at" value={edits.to} min={0} max={end} onChange={(v) => { acting.edit({ to: Math.max(v, edits.from + LEAST) }); acting.look(Math.max(v, edits.from + LEAST)); }} />
+      <Slider label="Starts at" value={edits.from} {...time(edits.from)} min={0} max={end} onChange={(v) => { acting.edit({ from: Math.min(v, edits.to - LEAST) }); acting.look(Math.min(v, edits.to - LEAST)); }} />
+      <Slider label="Ends at" value={edits.to} {...time(edits.to)} min={0} max={end} onChange={(v) => { acting.edit({ to: Math.max(v, edits.from + LEAST) }); acting.look(Math.max(v, edits.from + LEAST)); }} />
       {!state.playing && <button onClick={() => acting.playOn()}>Play it</button>}
       <Field label="Speed">
         {(id) => (
@@ -112,15 +107,15 @@ function Review({ acting, state, name }: { acting: Acting; state: ActState; name
           </select>
         )}
       </Field>
-      <Slider label="Smooth" value={edits.smooth} min={0} max={1} unit="%" onChange={(smooth) => acting.edit({ smooth })} />
+      <Slider label="Smooth" value={edits.smooth} min={0} max={1} step={0.05} text={`${Math.round(edits.smooth * 100)}%`} onChange={(smooth) => acting.edit({ smooth })} />
       <label className="check"><input type="checkbox" checked={edits.loop} onChange={(e) => acting.edit({ loop: e.target.checked })} />Goes on for ever, without a jump</label>
       <label className="check"><input type="checkbox" checked={edits.only === 'arms'} onChange={(e) => acting.edit({ only: e.target.checked ? 'arms' : 'all' })} />Only the arms</label>
       <label className="check"><input type="checkbox" checked={!edits.walks} disabled={edits.only === 'arms'} onChange={(e) => acting.edit({ walks: !e.target.checked })} />Stays in one place</label>
       <button className="primary" onClick={() => acting.keep()}>Keep it</button>
       <button onClick={() => acting.record()}>Do it all again</button>
       {!again ? <button onClick={() => setAgain({ from: edits.from, to: Math.min(edits.to, edits.from + 2), arms: false })}>Act one part again</button> : <div className="offer again">
-        <Slider label="From" value={again.from} min={0} max={end} onChange={(from) => { const to = Math.max(again.to, from + 0.5); if (to <= end) { setAgain({ ...again, from, to }); acting.look(from); } }} />
-        <Slider label="To" value={again.to} min={0} max={end} onChange={(to) => { const from = Math.min(again.from, to - 0.5); if (from >= 0) { setAgain({ ...again, from, to }); acting.look(to); } }} />
+        <Slider label="From" value={again.from} {...time(again.from)} min={0} max={end} onChange={(from) => { const to = Math.max(again.to, from + 0.5); if (to <= end) { setAgain({ ...again, from, to }); acting.look(from); } }} />
+        <Slider label="To" value={again.to} {...time(again.to)} min={0} max={end} onChange={(to) => { const from = Math.min(again.from, to - 0.5); if (from >= 0) { setAgain({ ...again, from, to }); acting.look(to); } }} />
         <label className="check"><input type="checkbox" checked={again.arms} onChange={(e) => setAgain({ ...again, arms: e.target.checked })} />Change the arms alone</label>
         <button onClick={() => acting.record(again)}>Record this part</button>
         <button onClick={() => setAgain(null)}>Leave it as it is</button>

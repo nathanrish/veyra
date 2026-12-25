@@ -30,7 +30,7 @@ function Login() {
           <button onClick={() => leave('/api/auth/out', 'POST')}>Sign out</button>
         </div>
         <div className="stored">
-          <p className="quiet">You are signed in as {me.login}. Veyra stores your GitHub name and number, whether you are approved, and when you asked and were answered. Nothing else.</p>
+          <p className="quiet">You are signed in as {me.login}. Veyra stores your GitHub name and number, whether you are approved, and when you asked and were answered. While you join a phone to film with, it also keeps the network addresses the two need, for a few minutes. Nothing else.</p>
           {sure ? (
             <div className="row">
               <button className="danger" onClick={() => leave('/api/me', 'DELETE')}>Delete it for good</button>

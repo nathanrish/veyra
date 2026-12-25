@@ -9,17 +9,17 @@ const where = (page, id) => page.evaluate((id) => window.veyraEditor.viewport.pa
 const near = (a, b, within, what) => assert.ok(Math.abs(a - b) <= within, `${what}: ${a} is not within ${within} of ${b}`);
 
 const decoder = await (await browser.newContext()).newPage();
-/** The colour in the middle of a picture, by name. */
-async function middle(locator) {
+/** The colour in the middle of a picture, by name, or some way above it: 1 is the upper edge. */
+async function middle(locator, above = 0) {
   const png = (await locator.screenshot()).toString('base64');
-  const [r, g, b] = await decoder.evaluate(async (png) => {
+  const [r, g, b] = await decoder.evaluate(async ([png, above]) => {
     const image = new Image();
     image.src = `data:image/png;base64,${png}`;
     await image.decode();
     const canvas = new OffscreenCanvas(1, 1).getContext('2d');
-    canvas.drawImage(image, -Math.floor(image.width / 2), -Math.floor(image.height / 2));
+    canvas.drawImage(image, -Math.floor(image.width / 2), -Math.floor((image.height / 2) * (1 - above)));
     return [...canvas.getImageData(0, 0, 1, 1).data];
-  }, png);
+  }, [png, above]);
   if (r > 1.6 * g && r > 1.6 * b) return 'red';
   if (g > 1.6 * r && g > 1.6 * b) return 'green';
   if (b > 1.6 * r && b > 1.6 * g) return 'blue';
@@ -315,6 +315,33 @@ await run({
     assert.equal((await scene(page)).journey.length, 1);
     await button(page, 'Undo').click();
     assert.deepEqual(await scene(page), before);
+    await close();
+  },
+
+  async 'P11-17 P11-18 a filmed shot plays on a published page, tilt included, and stands still with reduced motion'() {
+    // Waits two seconds at each of the three blocks, and tips over on the way to the last one.
+    const moves = Array.from({ length: 241 }, (_, i) => {
+      const t = i / 30, part = (from) => Math.min(Math.max(t - from, 0), 1), tip = part(5) * (Math.PI / 4);
+      return [8 * (part(2) + part(5)), 0, 0, 0, 0, Math.sin(tip / 2), Math.cos(tip / 2)];
+    }).flat();
+    const filmed = { id: 'shot', name: 'Shot 1', position: [-8, 1, 7], target: [-8, 1, 0], fov: 40, take: { rate: 30, steady: 0, moves } };
+    const { page, close } = await studio({ cameras: [filmed, ...CAMERAS], journey: [{ camera: 'shot', arrive: { seconds: 0, ease: 'inOut' }, next: { event: 'after', seconds: 10 } }, stop(2, { event: 'tap' })] });
+    const files = await download(page);
+    const site = await visit(files), picture = site.page.locator('.veyra-scene canvas');
+    for (const colour of ['red', 'green', 'blue']) await shows(site.page, colour, 'the shot goes past');
+    await site.page.waitForTimeout(700);
+    // Standing on its corner, the block reaches higher than it is tall.
+    assert.deepEqual([await middle(picture), await middle(picture, 0.55)], ['blue', 'blue'], 'the picture is tilted');
+    await shows(site.page, 'green', 'the next stop');
+    assert.notEqual(await middle(picture, 0.55), 'green', 'which is level again');
+    await site.close();
+
+    const calm = await visit(files, { reducedMotion: 'reduce' }), still = calm.page.locator('.veyra-scene canvas');
+    const first = await still.screenshot();
+    for (let i = 0; i < 4; i++) { await calm.page.waitForTimeout(700); assert.ok(first.equals(await still.screenshot()), 'nothing moves'); }
+    assert.equal(await middle(still), 'red');
+    await shows(calm.page, 'green', 'a cut to the next stop');
+    await calm.close();
     await close();
   },
 

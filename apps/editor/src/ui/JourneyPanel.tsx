@@ -52,6 +52,7 @@ export function JourneyPanel({ store, state, viewport, onPlay }: {
         );
       })}
       {cameras.length > 0 && <button disabled={journey.length >= MOST_STOPS} onClick={() => store.addStop()}>Add a stop</button>}
+      <button disabled={!viewport} title="Walk around with your phone, and the camera does the same" onClick={() => store.startFilming(true)}>Film with your phone</button>
     </>
   );
 }

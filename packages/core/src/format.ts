@@ -9,6 +9,8 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+/** A minute of a filmed shot: seven numbers for each of 30 pictures a second. */
+export const MOST_TAKE_NUMBERS = 60 * 30 * 7 + 7;
 export const MOST_COUNTERS = 10;
 /** Every lamp is worked out for every point of the picture, so many of them are slow on a phone. */
 export const MOST_LAMPS = 8;
@@ -186,6 +188,14 @@ const timeline = z.strictObject({
 
 const fov = z._default(z.number().check(z.gt(1), z.lt(170)), 40);
 
+/** How a hand moved a camera: for each picture its place, measured from the camera's own, and its turn as a quaternion. */
+const take = z.strictObject({
+  rate: z.number().check(z.gte(1), z.lte(60)),
+  /** How far the shake is taken out, from 0 to 1. What was filmed stays as it is, so this can be changed afterwards. */
+  steady: z._default(z.number().check(z.gte(0), z.lte(1)), 0),
+  moves: z.array(z.number()).check(z.minLength(14), z.maxLength(MOST_TAKE_NUMBERS)),
+});
+
 /** One place to look from. The scene's own camera is where a visitor starts. */
 const shot = z.strictObject({
   id,
@@ -195,6 +205,8 @@ const shot = z.strictObject({
   /** Something to keep in the middle of the picture, instead of the fixed target. */
   lookAt: z.optional(id),
   fov,
+  /** Set when the camera was carried around. It plays from the moment the camera is shown. */
+  take: z.optional(take),
 });
 
 /** How the picture gets to a camera: zero seconds is a cut. */
@@ -317,6 +329,7 @@ export type Player = NonNullable<Scene['player']>;
 export type Counter = Scene['counters'][number];
 export type Section = Scene['page']['sections'][number];
 export type Shot = Scene['cameras'][number];
+export type Take = NonNullable<Shot['take']>;
 export type Stop = Scene['journey'][number];
 export type Arrival = Stop['arrive'];
 export type SceneNode = Scene['nodes'][number];
@@ -421,6 +434,8 @@ export function findBrokenReferences(scene: Scene): string[] {
   for (const c of scene.cameras) {
     if (c.id === CAMERA) problems.push(`camera id "${CAMERA}" is reserved`);
     if (c.lookAt !== undefined && !nodes.has(c.lookAt)) problems.push(`camera "${c.id}" looks at missing node "${c.lookAt}"`);
+    if (c.take && c.lookAt !== undefined) problems.push(`camera "${c.id}" was filmed, so it cannot keep something in view`);
+    if (c.take && c.take.moves.length % 7) problems.push(`camera "${c.id}": a take has seven numbers for each picture`);
   }
   scene.journey.forEach(({ camera, next }, i) => {
     const where = `journey stop ${i + 1}`;

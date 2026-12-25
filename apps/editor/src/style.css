@@ -327,3 +327,9 @@ textarea { resize: vertical }
 .joints button { position: absolute; translate: -50% -50%; width: 24px; min-height: 24px; padding: 0; border-radius: 50%; background: none; pointer-events: auto }
 .joints button::before { content: ''; width: 11px; height: 11px; border-radius: 50%; background: #ffd45e; box-shadow: 0 0 0 2px #241a00 }
 .joints button:hover::before, .joints button:focus-visible::before { width: 17px; height: 17px }
+
+/* Filming with a phone. */
+.code { width: min(100%, 220px); flex: none; align-self: center; border-radius: 6px }
+.banner.filming { color: #fff; background: #a3200fe6 }
+.filming .recording::before { background: #fff }
+.takes { display: grid; gap: 8px }

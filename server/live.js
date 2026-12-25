@@ -3,6 +3,7 @@ import { rootCertificates } from 'node:tls';
 import postgres from 'postgres';
 import { Access } from './access.js';
 import { patient, People } from './people.js';
+import { Phones } from './phones.js';
 import { SUPABASE_CA } from './supabaseCa.js';
 
 /** The live site's settings. Whatever is missing turns sign-in off and leaves the playground alone. */
@@ -16,8 +17,12 @@ const connect = (url) => postgres(url, {
   onnotice: () => {}, // "The table already exists" is no news.
 });
 
+const sql = DATABASE_URL ? connect(DATABASE_URL) : null;
+
 export const access = new Access({
-  people: DATABASE_URL ? new People(patient(connect(DATABASE_URL))) : null,
+  people: sql && new People(patient(sql)),
+  // Asked once only: a code that was taken cannot be taken again.
+  phones: sql ? new Phones(sql) : undefined,
   clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_CLIENT_SECRET,
   site: SITE_ADDRESS ? new URL(SITE_ADDRESS).origin : undefined,
   adminId: ADMIN_GITHUB_ID ? Number(ADMIN_GITHUB_ID) : undefined,

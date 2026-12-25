@@ -5,7 +5,7 @@ import {
   type AnimationClip, type BufferGeometry, type Material, type Object3D, type Texture,
 } from 'three';
 import { clone as cloneModel } from 'three/addons/utils/SkeletonUtils.js';
-import { CAMERA, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
+import { CAMERA, poseInTake, secondsOf, type Pose, type Scene, type SceneNode, type Track } from '@veyra/core';
 import { geometryOf } from './geometry.ts';
 import { onlyParts, type Model } from './models.ts';
 import { blend, Surroundings } from './surroundings.ts';
@@ -33,6 +33,7 @@ export class SceneView {
   readonly camera = new PerspectiveCamera(40, 1, 0.05, 200);
   readonly target = new Vector3();
   fov = 40;
+  roll = 0;
   /** The scene's own camera, as animations and the player have moved it, whether or not it is the one in use. */
   readonly own = { position: new Vector3(), target: new Vector3(), fov: 40 };
   readonly clips = new Map<string, ModelClips>();
@@ -163,17 +164,25 @@ export class SceneView {
     this.own.fov = fov;
   }
 
-  /** Where one of the scene's cameras stands now, or the scene's own camera for null. */
-  poseOf(camera: string | null): Pose {
+  /** Where one of the scene's cameras stands now, or the scene's own camera for null. A filmed one moves on as it is shown. */
+  poseOf(camera: string | null, played = 0): Pose {
     const shot = this.#scene.cameras.find((c) => c.id === camera);
     if (!shot) return { position: this.own.position.toArray(), target: this.own.target.toArray(), fov: this.own.fov };
+    if (shot.take) return poseInTake(shot, shot.take, played);
     return { position: shot.position, target: shot.lookAt ? this.#middleOf(shot.lookAt) : shot.target, fov: shot.fov };
   }
 
-  aim({ position, target, fov }: Pose): void {
+  /** How long a filmed camera moves by itself. */
+  lasts(camera: string | null): number {
+    const take = this.#scene.cameras.find((c) => c.id === camera)?.take;
+    return take ? secondsOf(take) : 0;
+  }
+
+  aim({ position, target, fov, roll = 0 }: Pose): void {
     this.camera.position.set(...position);
     this.target.set(...target);
     this.fov = fov;
+    this.roll = roll;
   }
 
   /** The middle of a thing, wherever it has moved to. Measured once, because that takes long for a detailed model. */
@@ -253,6 +262,7 @@ export class SceneView {
   look(): void {
     this.frame(this.camera, this.fov);
     this.camera.lookAt(this.target);
+    if (this.roll) this.camera.rotateZ(this.roll);
     this.camera.updateMatrixWorld();
   }
 

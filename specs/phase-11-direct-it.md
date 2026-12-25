@@ -4,15 +4,17 @@ Idea 2 of [the six features](the-six-features.md). You act a move in front of a 
 
 ## Decisions
 
-- **Two halves, released separately.** Acting needs no server. The phone camera needs a small relay, so that the phone can find the computer.
+- **Two halves, released separately.** Acting needs no server. The phone camera needs one for a moment, so that the phone can find the computer.
 - **The picture from the webcam never leaves the computer.** [Google's pose model](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker/web_js) runs in the browser and gives 33 points of a body for each picture. Its package is Apache-2.0. Only the movement is kept.
+- **The phone and the computer talk directly.** The site only passes on one message each way, in a table that is empty again once they have joined. So filming costs nothing to run, no picture or movement passes a server, and no relay is needed yet. The price is that some guest and company networks keep the two apart, and then the studio says so. To find a way through a router, each asks a public server of Cloudflare or Google for its own address.
+- **The computer draws, and the phone shows its picture.** The phone never gets the scene, so it needs no strong graphics chip and nothing can be copied from it. The picture is as late as the network makes it.
 - **A take is an ordinary animation.** It lands on the timeline, thinned to few keys, where it can be changed like any other. "No keyframes" means that nobody has to make them, not that there are none.
 - **Feet are repaired, faces and fingers are left out.** One camera judges depth poorly, and sliding feet are what people notice first.
 - **One webcam has a limit, and the first target was past it.** The plan asked for arms and legs within 15 degrees in 95% of the pictures. The pose model alone reaches 72% on ten test moves. A small network of Veyra's own, [taught with animated figures](../scripts/acting/README.md), brings that to 80%, and four times the numbers in it added nothing. A limb that leans 14 degrees towards the camera looks only 3% shorter, so most of what is left cannot be seen from one place. Kicks towards the camera are followed worst. Real people have not been measured, since their true angles are unknown.
 - **Recording starts from the other end of the room.** Nobody can press a button and stand three metres away. The count begins once all of the actor is in the picture, in large type and with a sound.
 - **The studio serves the pose model itself.** Google's library also reports how it is used to Google. It runs in a worker that can only reach Veyra's own address, so nothing is reported.
 - **An honest phone camera.** Chrome on Android can follow the phone through the room. [Safari on iPhone does not offer that](https://caniuse.com/wf-webxr-ar), so there the phone first only turns the camera, and a thumb stick moves it. [One paid tool](https://superhivemarket.com/products/pocketcam-virtual-camera/docs) shows that Safari can estimate the walk from the camera picture, with some drift. That gets a trial of its own. The phone says which way it is using.
-- **A filmed shot is a stop in the journey.** Today a scene has either a journey or a moving camera. A stop may now carry a take, so both work together. The camera also learns to tilt sideways, which a hand does and the format cannot store yet.
+- **A filmed shot is a stop in the journey.** Today a scene has either a journey or a moving camera. A camera may now carry a take, which plays from the moment a stop shows it. What the hand did is kept as it was, so it can be steadied more or less later. The camera also learns to tilt sideways, which a hand does and the format cannot store yet.
 
 ## Not in this phase
 
@@ -24,7 +26,7 @@ Several people at once, faces, fingers, live broadcasting of an actor, professio
 
 ## Stories and criteria
 
-Slice 11A is built. Every criterion of the others is `later` until its slice is.
+Slices 11A and 11B are built. The trial is `later`.
 
 ### S11-1: Act a move
 
@@ -63,9 +65,9 @@ As a director, I point my phone at a code and it becomes the camera, with nothin
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P11-11 | later | A code on the computer opens a page on the phone. The two join within 10 seconds, and both show it. |
-| P11-12 | later | A code works once, for five minutes. A joined phone can only send its camera movement. It cannot read or change the project. |
-| P11-13 | later | If the connection drops, the recording so far is kept, and the phone joins again by itself. |
+| P11-11 | auto | A code on the computer opens a page on the phone. The two join within 10 seconds, and both show it. |
+| P11-12 | auto | A code works once, for five minutes. A joined phone can only send its camera movement and a press of its film button. It gets a picture of the view, and cannot read or change the project. |
+| P11-13 | auto | If the connection drops, the recording so far is kept, and the phone joins again by itself. |
 
 ### S11-5: Film a shot
 
@@ -73,11 +75,11 @@ As a director, I walk around my scene and film it, so that the shot feels held b
 
 | ID | Proof | Criterion |
 | --- | --- | --- |
-| P11-14 | later | The phone shows the scene through its camera. On phones that can follow their place, walking moves the camera. On others the phone turns it and a thumb stick moves it, and the screen says so. |
-| P11-15 | later | The picture on the computer follows the phone within 150 ms on the same network. |
-| P11-16 | later | The author can choose how far one step goes, steady the shake, set the zoom, and set the starting point. |
-| P11-17 | later | A kept shot becomes a stop in the journey, plays on a published page as it was filmed, tilt included, and can be steadied afterwards. |
-| P11-18 | later | With reduced motion, a filmed shot shows still pictures instead of the shaking one. |
+| P11-14 | auto | The phone shows the scene through its camera. On phones that can follow their place, walking moves the camera. On others the phone turns it and a thumb stick moves it, and the screen says so. |
+| P11-15 | person | The picture on the computer follows the phone within 150 ms on the same network. |
+| P11-16 | auto | The author can choose how far one step goes, steady the shake, set the zoom, and set the starting point. |
+| P11-17 | auto | A kept shot becomes a stop in the journey, plays on a published page as it was filmed, tilt included, and can be steadied afterwards. |
+| P11-18 | auto | With reduced motion, a filmed shot shows still pictures instead of the shaking one. |
 | P11-22 | later | On an iPhone, walking moves the camera too, estimated on the phone from its camera picture. After walking a square of 2 m, the camera ends within 20 cm of its start. If no free method reaches that, the thumb stick stays. |
 
 ### S11-6: Private and light
