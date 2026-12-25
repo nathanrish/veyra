@@ -276,6 +276,7 @@ textarea { resize: vertical }
 .inspector > .when > h2 { flex: 1; margin: 0; overflow: hidden; text-overflow: ellipsis }
 .inspector > .when > :is(input, select) { flex: 1 1 60px; width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--field) }
 
+@media (max-width: 1250px) { header { grid-template-columns: minmax(0, 1fr) auto auto } }
 @media (max-width: 1100px) { .save:not(.save-conflict, .save-off) { display: none } .modes button { padding: 0 10px } }
 @media (max-width: 860px) {
   /* Phones: the 3D view stays on screen while the panels scroll beneath it. */
@@ -352,3 +353,15 @@ textarea { resize: vertical }
 .teachers { display: grid; gap: 4px }
 .trying-style { justify-items: stretch }
 .trying-style p { margin: 0 }
+
+/* Friends in the scene */
+.people-panel { position: absolute; z-index: 2; top: 10px; right: 10px; width: min(270px, 100% - 20px); max-height: calc(100% - 20px); overflow-y: auto; display: grid; gap: 10px; padding: 12px 14px 14px; border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px #0006, 0 8px 24px #0008 }
+.people-panel .title { display: flex; align-items: center; justify-content: space-between }
+.people-panel h3 { margin: 0; padding: 0; font-size: 14px }
+.people-panel .code { display: block; margin: 8px auto 0 }
+.people-panel .note { display: grid; gap: 6px; padding: 9px 10px; border-radius: 8px; background: var(--raised) }
+.guests { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px }
+.guests li { display: flex; align-items: center; gap: 8px }
+.guests i { flex: none; width: 12px; height: 12px; border-radius: 50% }
+.guests span { flex: 1; overflow-wrap: anywhere }
+.guests small { display: block; color: var(--quiet); font-size: 12px }

@@ -9,6 +9,7 @@ import { mount, type Player } from '@veyra/player';
 import { showLamp } from '@veyra/player/things';
 import { SceneView, type Setter } from '@veyra/player/view';
 import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, withDescendants, type Property, type Scene, type Pose, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
+import { isOfRoom, kept, withGuests } from '@veyra/core/room';
 import type { Item, Side } from '@veyra/core/versions';
 import { createGrid } from './grid.ts';
 import { ShapeView } from './shapeView.ts';
@@ -279,7 +280,19 @@ export class Viewport {
   get live(): Player | null { return this.#live; }
 
   /** With no player to follow, it is played from where its author is looking. */
-  #staged(scene: Scene): Scene { return scene.player || !this.#playedFrom ? scene : { ...scene, camera: this.#playedFrom }; }
+  #staged(scene: Scene): Scene {
+    const played = scene.player || !this.#playedFrom ? scene : { ...scene, camera: this.#playedFrom };
+    if (!this.#guests.length) return played;
+    return this.#peopled = kept(this.#peopled, withGuests(played, this.#guests));
+  }
+  #guests: readonly number[] = [];
+  #peopled: Scene | null = null;
+  /** Lets guests into the scene while it plays, each with a figure. */
+  setGuests(guests: readonly number[]): void {
+    this.#guests = guests;
+    this.#live?.update(this.#staged(drawn(this.#shown)));
+    this.#redraw();
+  }
 
   async #play(): Promise<void> {
     if (this.#starting) return; // Stopped and played again before it had begun: the first start will do.
@@ -649,7 +662,7 @@ export class Viewport {
         this.#choose(bulb.chain.find((o) => o.userData.lamp)!.userData.lamp as string);
       } else if (marker && marker.distance < (thing?.distance ?? Infinity)) {
         this.store.openPanel({ camera: marker.chain.find((o) => o.userData.camera)!.userData.camera as string });
-      } else this.#choose(this.#view.pick(e.clientX, e.clientY, this.#camera)[0] ?? null);
+      } else this.#choose(this.#view.pick(e.clientX, e.clientY, this.#camera).find((id) => !isOfRoom(id)) ?? null);
     }, { signal });
   }
 

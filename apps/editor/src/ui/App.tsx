@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { saveFile } from '../host.ts';
 import { CAMERA } from '@veyra/core';
 import { messageOf, type EditorStore, type SaveState, type Tool, type WorkMode } from '../store.ts';
+import type { Together } from '../together/session.ts';
 import { Viewport } from '../viewport.ts';
 import { recall, remember } from '../prefs.ts';
 import { AddBar } from './AddBar.tsx';
@@ -15,6 +16,9 @@ import { Projects } from './Projects.tsx';
 import { Publish } from './Publish.tsx';
 import { SceneList } from './SceneList.tsx';
 import { TimelinePanel } from './TimelinePanel.tsx';
+
+const PeoplePanel = lazy(() => import('./PeoplePanel.tsx'));
+const nobody = { subscribe: () => () => {}, getState: () => null };
 
 const MODES: { mode: WorkMode; name: string; hint: string }[] = [
   { mode: 'shape', name: 'Shape', hint: 'Build things and put them in place' },
@@ -42,6 +46,11 @@ export function App({ store }: { store: EditorStore }) {
   const [open, setOpen] = useState<'projects' | 'preview' | 'publish' | 'shortcuts' | null>(() => (recall('welcomed') ? null : 'projects'));
   const [guided, setGuided] = useState(() => recall('guide'));
   const guide = (project: string) => { setGuided(project); remember('guide', project); };
+  const [together, setTogether] = useState<Together | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const room = useSyncExternalStore(together?.subscribe ?? nobody.subscribe, together?.getState ?? nobody.getState);
+  useEffect(() => () => together?.close(), [together]);
+  const guests = room?.stage === 'open' ? room.people.length : null;
   const [firstStop, setFirstStop] = useState(0);
   const stage = useRef<HTMLDivElement>(null);
   // The windows cover the picture, so nothing should go on unseen behind them.
@@ -104,6 +113,7 @@ export function App({ store }: { store: EditorStore }) {
           <button onClick={download} title="Download the project file. It holds the history too, so whoever gets it can see how the scene was made.">Download</button>
           <button className="play-here" aria-pressed={state.running !== null} title="Play the scene right here, and change it while it runs" onClick={() => (state.running ? store.stopPlay() : store.startPlay())}>
             <Icon name={state.running ? 'stop' : 'play'} fill="currentColor" />{state.running ? 'Stop' : 'Play here'}</button>
+          <button aria-expanded={inviting} disabled={!viewport} title="Friends walk around in this scene while you build it" onClick={() => setInviting(!inviting)}>{guests === null ? 'Invite' : guests === 1 ? '1 guest' : `${guests} guests`}</button>
           <button className="to-preview" onClick={() => play(0)}>Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
@@ -138,6 +148,7 @@ export function App({ store }: { store: EditorStore }) {
         {state.through && state.through !== CAMERA && state.look === null && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
         {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && !state.compare && <AddBar {...{ store, viewport }} />}
         {guided === state.projectId && !state.compare && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
+        {inviting && viewport && <Suspense><PeoplePanel {...{ store, state, viewport, together }} onOpen={setTogether} onHide={() => setInviting(false)} /></Suspense>}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>

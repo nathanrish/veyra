@@ -66,9 +66,9 @@ await run({
     await score('Lives 2');
     await page.keyboard.down('ArrowUp');
     await score('Coins 2');
+    await page.keyboard.up('ArrowUp'); // Before anything slow, or she walks on over the edge.
     await shoot(page, 'game-playing');
     await accessible(page, 'playing');
-    await page.keyboard.up('ArrowUp');
     await page.keyboard.down('KeyD');
     await page.getByText('All three!').waitFor({ timeout: 25000 });
     await page.keyboard.up('KeyD');

@@ -13,7 +13,7 @@ This file holds what is shared: the findings, the order and the architecture. Ea
 | 4 | Branching time | **Yes, for Veyra's own shapes.** Rigs and clothes that adapt depend on Blender's engine. | In CAD, no. In a tool for scenes and games, rare. | [Phase 10](phase-10-change-the-past.md) |
 | 2 | Direct it like a film | **Yes, with limits.** One person, whole body in view. Walking with the phone is built into Chrome on Android. On an iPhone it has to be estimated from the camera picture, which drifts. | Each half exists. Both in one link, with nothing to install, is rarer. | [Phase 11](phase-11-direct-it.md) |
 | 5 | Remembers your style | **Yes, as measured habits you can read and change.** Not as a trained model: a few scenes are too few to train one. | We found no tool that does this from your own past scenes. One round of searching does not prove there is none. | [Phase 12](phase-12-your-style.md) |
-| 3 | Build while friends play | **Yes, for small rooms.** It needs a server that Veyra does not have. | No. Several tools let people build together. | [Phase 13](phase-13-build-while-they-play.md) |
+| 3 | Build while friends play | **Yes, for small rooms.** Browsers talk to the author's directly. | No. Several tools let people build together. | [Phase 13](phase-13-build-while-they-play.md) |
 | 6 | Film a room, get clean parts | **Not yet at the promised quality, and not for free.** One object from one photo can be tried now. | Active research. | [Phase 14](phase-14-from-a-photo.md) |
 
 **No single one of the six is a safe edge by itself.** The edge is that they share one scene: what you film, act, import or let an AI make becomes ordinary steps that you can change later, in a link that already runs. Phase 10 makes that true, so it is the phase to protect if time is short.
@@ -27,7 +27,7 @@ This file holds what is shared: the findings, the order and the architecture. Ea
 | 3 | 9, the rest | Import a model, and Veyra says "this looks like a door". Cloth, glass and the other kinds. | Nothing |
 | 4 | 11 | Act in front of a webcam and a character does it. Then film the scene with a phone. | Nothing. The phone and the computer talk directly |
 | 5 | 12 | A plain new scene takes on your own look in one press. | Several finished scenes by one person |
-| 6 | 13 | Friends walk around a level while you build it. | The relay |
+| 6 | 13 | Friends walk around a level while you build it. | Nothing |
 | 7 | 14 | A photo of a chair becomes a chair in the scene. | Its trial. If that fails, the phase stops. |
 
 Phase 9 goes first because it is the ten-second video. Phase 10 follows at once because every later feature should produce steps. Adding steps afterwards would mean rebuilding each of them.
@@ -48,7 +48,7 @@ Phase 9 goes first because it is the ten-second video. Phase 10 follows at once 
    stage in the studio       published page           the same player runs both
           |
           v
-    relay (phase 13): passes messages on, keeps nothing
+    guests (phase 13): their browsers, joined to the author's directly
 ```
 
 | Decision | Why | What it costs |
@@ -100,11 +100,10 @@ Limits such as "95 of 100" or "under 300 ms" are targets chosen for this plan, n
 | --- | --- |
 | 9, 10, 12 | Nothing new. |
 | 11 | The motion model is a file on the site. The phone needs the site for a moment to find the computer, and the free database does that. |
-| 13 | The relay. [Cloudflare's free plan](https://developers.cloudflare.com/durable-objects/platform/pricing) allows 100,000 requests a day and counts 20 incoming messages as one. Eight people sending 10 messages a second use 14,400 an hour, so **about 7 hours of full rooms a day**. Its page does not say whether a card is needed. |
+| 13 | Nothing new. The site introduces guests to the author's browser as it does a phone, and after that they talk directly. The first plan was a relay on a server, with a daily allowance. |
 | 14 | On the person's own computer: nothing. With rented graphics chips: a cost for every photo, to be decided after the trial. |
 
 ## Decisions for Rishinath, when their phase comes
 
-1. **Relay (phase 13):** an account at Cloudflare, or another host. Only Rishinath can open it.
-2. **Rented graphics chips (phase 14):** only if the trial on people's own computers fails.
-3. **Real people:** a style test needs scenes by one person, and several cases need phones. They are marked `person`.
+1. **Rented graphics chips (phase 14):** only if the trial on people's own computers fails.
+2. **Real people:** a style test needs scenes by one person, and several cases need phones. They are marked `person`.

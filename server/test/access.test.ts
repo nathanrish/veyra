@@ -220,6 +220,7 @@ describe('joining a phone', () => {
     expect(JSON.stringify(await rows())).not.toContain(CODE);
     expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: null });
     expect(await post(phone, 'take', { code: CODE })).toEqual({ offer: 'from the computer' });
+    expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: null, taken: true });
     expect((await rows())[0]!.offer).toBe(null);
     expect(await post(phone, 'answer', { code: CODE, answer: 'from the phone' })).toEqual({});
     expect(await post(ada, 'collect', { code: CODE })).toEqual({ answer: 'from the phone' });
@@ -232,7 +233,7 @@ describe('joining a phone', () => {
     for (const code of ['abcdefghijklmnopqrstuw', CODE.toUpperCase(), '', null, { a: 1 }, `${CODE}' or true --`]) expect(await post(thief, 'take', { code })).toBe(404);
     expect(await post(thief, 'answer', { code: CODE, answer: 'me first' })).toBe(404); // Without having taken it.
     expect(await post(phone, 'take', { code: CODE })).toEqual({ offer: 'hello' });
-    expect(await post(thief, 'take', { code: CODE })).toBe(404);
+    expect(await post(thief, 'take', { code: CODE })).toBe(409); // Someone is there, but nothing is told.
     await post(phone, 'answer', { code: CODE, answer: 'it is me' });
     expect(await post(thief, 'answer', { code: CODE, answer: 'no, me' })).toBe(404);
     expect(await post(admin, 'collect', { code: CODE })).toEqual({ answer: null }); // Someone else's.

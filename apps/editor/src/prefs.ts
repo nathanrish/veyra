@@ -1,5 +1,5 @@
 /** Small choices remembered in this browser. Without storage they last until the page closes. */
-type Choice = 'welcomed' | 'exact-numbers' | 'guide' | `model-${string}`;
+type Choice = 'welcomed' | 'exact-numbers' | 'guide' | 'my-name' | `model-${string}`;
 const kept = new Map<string, string>();
 
 export function recall(choice: Choice): string | null {

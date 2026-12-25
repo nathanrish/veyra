@@ -17,6 +17,8 @@ export interface Round extends Place { radius: number }
 export interface Company {
   /** Whoever doors open for. */
   visitor: Upright | null;
+  /** Others in the same scene, from other browsers. Doors open for them too. */
+  others?: Upright[];
   /** Everyone that nothing may push. */
   inTheWay: Upright[];
   balls: Round[];
