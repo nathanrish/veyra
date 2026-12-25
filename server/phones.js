@@ -55,6 +55,12 @@ export class Phones {
     return rows[0]?.offer ?? null;
   }
 
+  /** Whether somebody has taken what the computer said, and not answered yet. @param {string} code */
+  async busy(code) {
+    await this.#table();
+    return (await this.#sql`select code from phones where code = ${hidden(code)} and offer is null and answer is null and ends >= ${new Date(this.#now())}`).length > 0;
+  }
+
   /** @param {string} code @param {string} answer */
   async answer(code, answer) {
     await this.#table();

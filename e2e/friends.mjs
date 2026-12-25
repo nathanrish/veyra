@@ -53,7 +53,14 @@ async function guest(s, address, name, options = {}) {
   await inside(page);
   return page;
 }
-const inside = (page) => until(page, () => window.veyraVisit?.player, null, 'the guest did not come in');
+/** Says what the page showed when somebody does not get in, since that tells a closed door from a slow one. */
+const inside = async (page) => {
+  const began = Date.now();
+  // Being let in is up to the room. The first picture after that is up to the computer, and three pages may be drawing on this one.
+  await page.getByText('You', { exact: true }).waitFor({ timeout: 15_000 }).then(() => page.waitForFunction(() => window.veyraVisit?.player, null, { timeout: 45_000 }))
+    .catch(async () => assert.fail(`the guest did not come in, and reads: ${await page.locator('main').innerText()} (lines: ${await page.evaluate(() => window.peers.map((p) => `${p.connectionState}/${p.iceConnectionState}/${p.signalingState}`).join(', '))})`));
+  if (Date.now() - began > 15_000) console.log(`     coming in took ${Date.now() - began} ms`);
+};
 const placeOf = (page, id) => page.evaluate((id) => { const o = (window.veyraVisit?.player ?? window.veyraEditor.viewport.live).view.object(id); o.updateWorldMatrix(true, false); return [o.matrixWorld.elements[12], o.matrixWorld.elements[13], o.matrixWorld.elements[14]]; }, id);
 /** Goes somewhere in small steps, since nobody may leap. */
 const go = async (page, at) => {
@@ -200,7 +207,12 @@ await run({
     await ann.getByText(/^Open Door/).waitFor();
     await ann.keyboard.press('e');
     await until(page, (id) => window.veyraEditor.viewport.live.live.isOpen(id), door, 'the door did not open for the author');
-    const press = async (id) => { const { x, y } = await ben.evaluate((id) => window.veyraVisit.player.project(id), id); await ben.mouse.click(x, y); };
+    /** Points at something until the hand shows that it can be pressed, which takes until his physics is there. */
+    const press = async (id) => {
+      const { x, y } = await ben.evaluate((id) => window.veyraVisit.player.project(id), id), until = Date.now() + 15_000;
+      for (let i = 0; await ben.mouse.move(x + (i % 2), y), await ben.evaluate(() => window.veyraVisit.player.canvas.style.cursor) !== 'pointer'; i++) { assert.ok(Date.now() < until, 'the ball cannot be pressed'); await ben.waitForTimeout(200); }
+      await ben.mouse.click(x, y);
+    };
     await press(ball);
     await until(page, ([id, x]) => { const o = window.veyraEditor.viewport.live.view.object(id); return Math.abs(o.position.x - x) > 0.5 || Math.abs(o.position.z + 3) > 0.5; }, [ball, from[0]], 'the ball did not roll');
     await go(ann, [0, 0.5, -4]);
@@ -328,6 +340,24 @@ await run({
     await page.evaluate(() => window.room.close());
     await until(page, () => window.all.slice(0, 9).every((v) => v.heard.some((h) => ['ended', 'full', 'away'].includes(h))), null, 'someone was not told that the room is closed');
     assert.equal((await s.db.query('select count(*)::int as n from phones')).rows[0].n <= 1, true);
+    await s.close();
+  },
+
+  async 'P13-03 a crowd comes in through a slow door, and one who turns back does not block it'() {
+    const s = await site(), page = await bare(s);
+    // Each question to the site takes a second, so the last of them waits far longer than a closed room is waited for.
+    await page.route('**/api/phone/**', async (r) => { await new Promise((f) => setTimeout(f, 1000)); await r.continue().catch(() => {}); });
+    const code = await page.evaluate(() => window.code);
+    assert.equal(await page.evaluate(async (code) => (await fetch('/api/phone/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })).status, code), 200, 'someone looks in and turns back');
+    const waited = await page.evaluate(async () => {
+      const began = performance.now(), all = Array.from({ length: 9 }, () => window.visit());
+      const over = (h) => typeof h === 'number' || ['full', 'ended', 'unreachable', 'unavailable'].includes(h);
+      while (!all.every((v) => v.heard.some(over)) && performance.now() - began < 110_000) await new Promise((f) => setTimeout(f, 100));
+      return { took: performance.now() - began, got: all.map((v) => v.heard.find(over)) };
+    });
+    assert.deepEqual(waited.got.sort(), [1, 2, 3, 4, 5, 6, 7, 8, 'full']);
+    assert.ok(waited.took > 15_000, `the door was not slow: ${waited.took} ms`);
+    console.log('     nine came through a slow door in', Math.round(waited.took / 1000), 's');
     await s.close();
   },
 
