@@ -1,5 +1,5 @@
-// Puts the engine's files where the studio looks for them. They are too large for the repository, so they are taken from
-// a release of it, and only if they are exactly the ones that engine/release.json names.
+// Puts the engine's files where the studio looks for them. They are too large to stand among the code, so they
+// are taken from a branch of their own, and only if they are exactly the ones that engine/release.json names.
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,7 +12,7 @@ await mkdir(out, { recursive: true });
 await Promise.all(Object.entries(files).map(async ([name, wanted]) => {
   const file = path.join(kept, name);
   if (!right(await readFile(file).catch(() => ''), wanted)) {
-    const address = `https://github.com/nathanrish/veyra/releases/download/engine-${version}/${name}`;
+    const address = `https://raw.githubusercontent.com/nathanrish/veyra/engine-files/${version}/${name}`;
     const response = await fetch(address);
     if (!response.ok) throw new Error(`${address} answered ${response.status}`);
     const bytes = Buffer.from(await response.arrayBuffer());

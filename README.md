@@ -55,7 +55,7 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
 | `apps/playground` | The playground, login and admin pages | core, player, scenes, React |
 | `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, scenes, engine, React |
-| `engine` | Our build of Blender for the browser: how it is made (`build.sh`, `patches`), how the studio talks to it (`host`), and its own tests. The built files are in this repository's releases | nothing |
+| `engine` | Our build of Blender for the browser: how it is made (`build.sh`, `patches`), how the studio talks to it (`host`), and its own tests. The built files are on the branch `engine-files` | nothing |
 | `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 

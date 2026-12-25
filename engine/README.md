@@ -16,7 +16,7 @@ It needs Linux, git with Git LFS, Python 3.13 with pip, Node 22.15 or later, CMa
 node engine/pack.mjs ~/engine/dist/blender-wasm-browser <folder> <number>
 ```
 
-This packs the build and writes `engine.json` with the checksums and the address of the exact source. Each version gets a new number, because the browsers keep what they have fetched. Put the `.packed` files into a release of this repository called `engine-<number>`, copy `engine.json` to `engine/release.json`, and set `ENGINE_VERSION` in `apps/editor/src/engine/download.ts`. `npm run build` fetches the files from there and refuses any others.
+This packs the build and writes `engine.json` with the checksums and the address of the exact source. Each version gets a new number, because the browsers keep what they have fetched. Put the `.packed` files and `engine.json` into a folder `<number>` on the branch `engine-files`, copy `engine.json` to `engine/release.json`, and set `ENGINE_VERSION` in `apps/editor/src/engine/download.ts`. `npm run build` fetches the files from there and refuses any others.
 
 ## Testing
 

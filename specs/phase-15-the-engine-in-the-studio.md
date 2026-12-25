@@ -68,7 +68,7 @@ The engine keeps the last 16 shapes. If it is asked about another one, the studi
 
 **What is kept.** The last result of each shape, one before every tenth step, those of marked steps, and those that came without a step, such as from another version. Everything else can be worked out again. `detailFilesIn(recipe)` names all of these for every version.
 
-**Where it is served from.** `/studio/engine/<version>/`, never changed once published. The build takes it from a GitHub release of this repository and checks its SHA-256 against `engine/release.json`, so the repository does not hold files of this size. The files are packed with gzip, which every browser can undo itself.
+**Where it is served from.** `/studio/engine/<version>/`, never changed once published. The build takes it from the branch `engine-files` of this repository, which holds nothing else, and checks its SHA-256 against `engine/release.json`. So the code's own branches hold no files of this size, and that branch can go if the files move. The files are packed with gzip, which every browser can undo itself.
 
 ## Not in this phase
 
