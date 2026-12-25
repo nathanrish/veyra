@@ -17,13 +17,13 @@ const does = (page, id, what) => page.waitForFunction(([id, what]) => window.vey
 const play = async (page) => { await button(page, 'Play here').click(); await page.waitForFunction(() => window.veyraEditor.viewport.live); };
 
 await run({
-  async 'P16-01 P16-02 P16-09 each character stands in a free place, and walks and runs as the player'() {
+  async 'P16-01 P16-02 P16-09 P16-12 each character stands in a free place, and walks and runs as the player'() {
     const { page, close } = await open();
     await newProject(page);
     await opener(page).click();
     assert.deepEqual(await picker(page).getByRole('button').allInnerTexts(), CHARACTERS.map((c) => c.name));
     await page.waitForFunction(() => [...document.querySelectorAll('#characters img')].every((i) => i.complete && i.naturalWidth));
-    await picker(page).getByRole('link', { name: 'KayKit' }).waitFor();
+    for (const name of ['KayKit', 'Microsoft Rocketbox']) await picker(page).getByRole('link', { name }).waitFor();
     await shoot(page, 'characters-picker');
     await accessible(page, 'the characters');
     await page.keyboard.press('Escape');
@@ -38,19 +38,23 @@ await run({
     }
     await shoot(page, 'characters-all');
 
-    const knight = await named(page, 'Knight');
-    await page.evaluate((id) => window.veyraEditor.store.setRole(id, 'player'), knight.id);
-    await play(page);
-    for (const { id } of there.filter((n) => n.asset)) await does(page, id, 'Idle');
-    const before = (await live(page, knight.id)).at;
-    await page.keyboard.down('KeyS');
-    await does(page, knight.id, 'Walk');
-    await does(page, knight.id, 'Run');
-    await shoot(page, 'characters-run');
-    await page.keyboard.up('KeyS');
-    await does(page, knight.id, 'Idle');
-    const after = (await live(page, knight.id)).at;
-    assert.ok(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.5);
+    const everybody = there.filter((n) => n.asset);
+    for (const name of ['Knight', 'Woman in a blazer', 'Boy']) {
+      const { id } = await named(page, name);
+      await page.evaluate((id) => window.veyraEditor.store.setRole(id, 'player'), id);
+      await play(page);
+      for (const other of everybody) await does(page, other.id, 'Idle');
+      const before = (await live(page, id)).at;
+      await page.keyboard.down('KeyS');
+      await does(page, id, 'Walk');
+      await does(page, id, 'Run');
+      await shoot(page, `characters-run-${name.toLowerCase().replaceAll(' ', '-')}`);
+      await page.keyboard.up('KeyS');
+      await does(page, id, 'Idle');
+      const after = (await live(page, id)).at;
+      assert.ok(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.5, `${name} got somewhere`);
+      await button(page, 'Stop').click();
+    }
     await close();
   },
   async 'P16-03 a reaction plays an animation of a character'() {
@@ -116,9 +120,9 @@ await run({
     await page.keyboard.press('Enter');
     await picker(page).waitFor();
     for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Mage');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Businesswoman');
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => window.veyraEditor.store.state.scene.nodes.some((n) => n.name === 'Mage'));
+    await page.waitForFunction(() => window.veyraEditor.store.state.scene.nodes.some((n) => n.name === 'Businesswoman'));
     await picker(page).waitFor({ state: 'hidden' });
     await close();
 

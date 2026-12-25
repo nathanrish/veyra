@@ -9,7 +9,7 @@ import { atPace, learn, lookOf, styled, type Look } from '@veyra/core/style';
 import { SCENES } from '@veyra/scenes';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
-import { CHARACTER_SCALE, fetchCharacter, type ReadyCharacter } from './characters.ts';
+import { fetchCharacter, type ReadyCharacter } from './characters.ts';
 import { Clock } from './clock.ts';
 import { checkDetail, checkSize } from './limits.ts';
 import { packProject, PROJECT_FILE_SUFFIX, unpackProject } from './projectFile.ts';
@@ -866,13 +866,13 @@ export class EditorStore {
     let asset = assets.find((a) => sameBytes(this.files.get(a.file), bytes))?.id;
     if (!asset) {
       checkSize(name, bytes.byteLength, this.finished.assets.reduce((sum, a) => sum + (this.files.get(a.file)?.byteLength ?? 0), 0));
-      const file = this.#freePath(character.file);
+      const file = this.#freePath(character.file.split('/').at(-1)!);
       asset = freeId([...this.models.keys()].map((id) => ({ id })), 'asset', this.#spent);
       this.files.set(file, bytes);
       this.models.set(asset, model);
       assets = [...assets, { id: asset, file }];
     }
-    const size = CHARACTER_SCALE;
+    const size = character.scale;
     const { scene, id } = addNode(this.#state.scene, { name, asset, kind: { is: 'character' }, position: place(), scale: [size, size, size] }, this.#spent);
     this.commit(`Add ${name}`, this.#mine({ ...scene, assets }, id));
     this.select(id);

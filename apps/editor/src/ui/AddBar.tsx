@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { roomFor, type NewNode, type ReadyMade, type SceneNode } from '@veyra/core';
-import { CHARACTERS, pictureOf } from '../characters.ts';
+import { FANTASY, PEOPLE, pictureOf, type ReadyCharacter } from '../characters.ts';
 import { NEW_COLORS } from '../guide.ts';
 import { messageOf, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
@@ -56,6 +56,12 @@ export function AddBar({ store, viewport }: { store: EditorStore; viewport: View
       if (id) viewport?.reveal(id);
     }}><Icon name={icon} />{name}</button>
   );
+  const someone = (character: ReadyCharacter) => (
+    <button key={character.file} onClick={() => {
+      store.addCharacter(character, () => viewport?.dropPoint() ?? [0, 0, 0])
+        .then((id) => { if (id) viewport?.reveal(id); }, (err) => store.notify(messageOf(err), true));
+    }}><img src={pictureOf(character)} alt="" width="88" height="104" loading="lazy" />{character.name}</button>
+  );
   return (
     <div className="add" role="group" aria-label="Add">
       {SHAPES.map(({ name, type, color }) => (
@@ -69,13 +75,11 @@ export function AddBar({ store, viewport }: { store: EditorStore; viewport: View
       {THINGS.map(thing)}
       <Shelf id="more-things" name="More" label="More things" title="More things that work by themselves" icon="more">{MORE_THINGS.map(thing)}</Shelf>
       <Shelf id="characters" name="Characters" label="Characters" title="Add someone who can walk, sit, cheer and act" icon="character">
-        {CHARACTERS.map((character) => (
-          <button key={character.file} onClick={() => {
-            store.addCharacter(character, () => viewport?.dropPoint() ?? [0, 0, 0])
-              .then((id) => { if (id) viewport?.reveal(id); }, (err) => store.notify(messageOf(err), true));
-          }}><img src={pictureOf(character)} alt="" width="88" height="104" loading="lazy" />{character.name}</button>
-        ))}
-        <p>By <a href="https://kaylousberg.com" target="_blank" rel="noreferrer">KayKit</a>, free for any use</p>
+        <h3>People</h3>
+        {PEOPLE.map(someone)}
+        <h3>Fantasy</h3>
+        {FANTASY.map(someone)}
+        <p>People from <a href="https://github.com/microsoft/Microsoft-Rocketbox" target="_blank" rel="noreferrer">Microsoft Rocketbox</a> and fantasy by <a href="https://kaylousberg.com" target="_blank" rel="noreferrer">KayKit</a>, all free to use</p>
       </Shelf>
       <i />
       <button title="Add sunlight" onClick={() => add({ name: 'Sun', light: { type: 'sun', intensity: 2 } }, 5)}><Icon name="light" />Light</button>
