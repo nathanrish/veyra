@@ -62,7 +62,13 @@ const go = async (page, at) => {
     for (let i = 1; i <= steps; i++) { player.putAt({ at: at.map((v, k) => from[k] + (v - from[k]) * (i / steps)), facing: Math.PI }); await new Promise((f) => setTimeout(f, 200)); }
   }, at);
 };
-const walk = async (page, key, ms) => { await page.keyboard.down(key); await page.waitForTimeout(ms); await page.keyboard.up(key); };
+/** Holds a key, and waits until the figure has come to a stop, which takes a moment after the key is let go. */
+const walk = async (page, key, ms) => {
+  await page.keyboard.down(key);
+  await page.waitForTimeout(ms);
+  await page.keyboard.up(key);
+  await page.waitForFunction(() => { const now = String(window.veyraVisit.player.stand.at.map((v) => v.toFixed(3))), still = window.stood === now; window.stood = now; return still; }, null, { polling: 400 });
+};
 
 /** The author's and the guest's side of a room without the pages around them, to say things there that no page would say. */
 async function bare(s) {
@@ -156,7 +162,6 @@ await run({
     const s = await site(), page = await studio(s);
     const address = await open(page), ann = await guest(s, address, 'Ann');
     await walk(ann, 'ArrowRight', 700);
-    await ann.waitForTimeout(700); // She slows down.
     const before = await placeOf(ann, 'room-guest-1');
     const cut = (p) => p.evaluate(() => { for (const x of window.peers) x.close(); });
     await cut(ann);

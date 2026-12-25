@@ -93,7 +93,10 @@ export async function run(tests, lanes = availableParallelism() >= 4 ? 3 : 2) {
   const wanted = Object.entries(tests).filter(([name]) => name.includes(process.argv[3] ?? ''));
   await Promise.all(Array.from({ length: lanes }, async (_, lane) => {
     for (const [name, run] of wanted.filter((_, i) => i % lanes === lane)) {
-      try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!wholeSite)/.test(l)) ?? ''}`); }
+      try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!wholeSite)/.test(l)) ?? ''}`);
+        // The pages of a failed test would go on drawing and slow down the next one until it fails too.
+        if (lanes === 1) await Promise.all(browser.contexts().map((c) => c.close()));
+      }
     }
   }));
   await browser.close();
