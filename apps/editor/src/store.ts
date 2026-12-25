@@ -9,6 +9,7 @@ import { atPace, learn, lookOf, styled, type Look } from '@veyra/core/style';
 import { SCENES } from '@veyra/scenes';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
+import { CHARACTER_SCALE, fetchCharacter, type ReadyCharacter } from './characters.ts';
 import { Clock } from './clock.ts';
 import { checkDetail, checkSize } from './limits.ts';
 import { CannotRepeat, Details, isStandIn, standIn, wasRefused } from './engine/details.ts';
@@ -1119,6 +1120,31 @@ export class EditorStore {
     await this.#recognise(id).catch((e) => console.error(`${name} could not be looked at.`, e));
   }
 
+  /** Adds one of Veyra's own characters. Its place is asked for once it is here, since others may have come meanwhile. */
+  async addCharacter(character: ReadyCharacter, place: () => [number, number, number]): Promise<string | null> {
+    const project = this.#state.projectId, { name } = character;
+    const bytes = await fetchCharacter(character), model = await readModel(bytes, name);
+    if (project !== this.#state.projectId) return null; // Another project was opened meanwhile.
+
+    let { assets } = this.#state.scene;
+    // The same character again needs no file of its own.
+    let asset = assets.find((a) => sameBytes(this.files.get(a.file), bytes))?.id;
+    if (!asset) {
+      checkSize(name, bytes.byteLength, this.finished.assets.reduce((sum, a) => sum + (this.files.get(a.file)?.byteLength ?? 0), 0));
+      const file = this.#freePath(character.file);
+      asset = freeId([...this.models.keys()].map((id) => ({ id })), 'asset', this.#spent);
+      this.files.set(file, bytes);
+      this.models.set(asset, model);
+      assets = [...assets, { id: asset, file }];
+    }
+    const size = CHARACTER_SCALE;
+    const { scene, id } = addNode(this.#state.scene, { name, asset, kind: { is: 'character' }, position: place(), scale: [size, size, size] }, this.#spent);
+    this.commit(`Add ${name}`, this.#mine({ ...scene, assets }, id));
+    this.select(id);
+    if (!scene.player) this.notify(`${name} is here. To walk as it, make it the player under Play.`);
+    return id;
+  }
+
   // The author's own style
 
   /** Tries the open style on the scene, or on one thing in it. */
@@ -1353,6 +1379,13 @@ function cameWithVeyra(scene: Scene): boolean {
   ours ??= [STARTER, ...SCENES.map((s) => s.scene)].map((s) => nameless(parseScene(s)));
   const it = nameless(scene);
   return ours.some((o) => same(o, it));
+}
+
+function sameBytes(a: ArrayBuffer | undefined, b: ArrayBuffer): boolean {
+  if (a === b) return true;
+  if (a?.byteLength !== b.byteLength) return false;
+  const [x, y] = [new Uint8Array(a), new Uint8Array(b)];
+  return x.every((byte, i) => byte === y[i]);
 }
 
 const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>

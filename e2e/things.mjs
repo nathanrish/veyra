@@ -523,7 +523,7 @@ await run({
     const { page, close } = await open({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await newProject(page);
     await add(page, 'More').tap();
-    const box = await page.locator('.more-things').boundingBox();
+    const box = await page.locator('#more-things').boundingBox();
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 390, 'the other things fit on the screen');
     await shoot(page, 'kinds-phone');
     await accessible(page, 'more things on a phone');
