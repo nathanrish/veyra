@@ -1,7 +1,7 @@
 // Works on detailed shapes with Blender's engine in the built studio, in Chrome.
 // Test titles name the criteria in specs/phase-15-the-engine-in-the-studio.md that they prove.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { accessible, browser, button, colours, download, light, listed, mode, named, newProject, nodes, open, ready, run, saved, shoot, visit } from './harness.mjs';
 
@@ -142,6 +142,8 @@ await run({
     assert.ok(Date.now() - began < 10000, `ready after ${Date.now() - began} ms`);
     assert.deepEqual(asked, []);
     await page.context().setOffline(false);
+    // The playground cannot even ask for it, and P15-15 looks into a published page.
+    for (const file of await readdir('apps/playground/dist/assets')) if (file.endsWith('.js')) assert.ok(!(await readFile(`apps/playground/dist/assets/${file}`, 'utf8')).includes('veyra-engine'), file);
     await close();
   },
 
