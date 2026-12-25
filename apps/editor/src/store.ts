@@ -1,7 +1,7 @@
 import {
   addCamera, addCounter, addMovement, addNode, addThing, addTimeline, canPlay, countLamps, join, nameOfKind, nearestToJoin, setKind, thingOf, CAMERA, flatten, freeId, MOST_CAMERAS, MOST_LAMPS, MOST_STOPS, parseScene, removeCounter,
   restValues, setKeys, setRole, updateCamera, updateCounter, updateNode, usesOfCamera, valuesAt, withDescendants,
-  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Values,
+  updateTimeline, type Counter, type Kind, type KindName, type ReadyMade, type Movement, type NewNode, type Property, type Role, type Scene, type SceneNode, type Shot, type Stop, type Target, type Timeline, type Track, type Values,
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
@@ -58,6 +58,8 @@ export interface EditorState {
   history: boolean;
   /** The camera being looked through instead of the free one. CAMERA is the scene's own. */
   through: string | null;
+  /** The character that someone acts for, in front of the webcam. */
+  acting: string | null;
   tool: Tool;
   /** Which step of the work is being done. It decides which tools are on screen, and never changes the scene. */
   mode: WorkMode;
@@ -115,7 +117,7 @@ export class EditorStore {
     this.#making = new Making(startWith(parseScene(STARTER)));
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
-      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, looked: 0,
+      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, looked: 0,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -503,6 +505,22 @@ export class EditorStore {
     this.commit(`${label} ${this.nameOf(node)}`, updateTimeline(scene, id, { name }));
     this.openTimeline(id);
     this.togglePlay();
+  }
+
+  startActing(acting: string | null): void {
+    this.clock.pause();
+    if (acting) this.#set({ mode: 'animate', timelineId: null });
+    this.#set({ acting });
+  }
+  /** Puts what someone has acted on the timeline, as one step. */
+  keepTake(node: string, tracks: Track[], duration: number, loop: boolean): void {
+    const { scene, id } = addTimeline(this.#state.scene, this.#spent);
+    const name = `${this.nameOf(node)} acts`.slice(0, 60);
+    this.commit(`Act ${this.nameOf(node)}`, {
+      ...updateTimeline(scene, id, { name, tracks, duration, loop }),
+      interactions: [...scene.interactions, { when: { event: 'load' }, do: [{ action: 'play', timeline: id }] }],
+    });
+    this.openTimeline(id);
   }
 
   deleteTimeline(id: string): void {
@@ -942,7 +960,7 @@ export class EditorStore {
   #set(change: Partial<EditorState>): void {
     // Whoever goes on to something else has finished choosing a part, and trying things out.
     const elsewhere = ELSEWHERE.some((key) => key in change && change[key] !== this.#state[key]) || change.shaping;
-    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null } : {}), ...change };
+    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null } : {}), ...change };
     for (const listener of this.#listeners) listener();
   }
 }

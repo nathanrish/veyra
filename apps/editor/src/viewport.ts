@@ -31,6 +31,8 @@ const MARKS: Record<Item['by'], number> = { here: 0x7aa2ff, there: 0x62cf8a, bot
 /** Closer than this to the free camera, a camera in the scene would only fill the picture with its own lines. */
 const TOO_CLOSE = 0.8;
 
+export type Acted = { tracks: readonly Track[]; time: number } | { pose: () => void };
+
 /** The 3D editing view: the shared scene drawing, plus a free camera, handles and a selection box. */
 export class Viewport {
   #view: SceneView;
@@ -392,7 +394,7 @@ export class Viewport {
   /** Shows what the chosen thing turns around, while it stands still. */
   #showTurning(before: EditorState): void {
     const { scene, selection } = this.#shown;
-    const shown = (s: EditorState) => s.selection && s.mode === 'shape' && !s.running && !s.through && !s.shaping && !s.compare && !s.pressing && !s.trying;
+    const shown = (s: EditorState) => s.selection && s.mode === 'shape' && !s.running && !s.through && !s.shaping && !s.compare && !s.pressing && !s.trying && !s.acting;
     if (!selection || !shown(this.#shown)) return this.#turning.hide();
     if (scene.nodes !== before.scene.nodes || selection !== before.selection || !shown(before)) this.#turning.show(scene, selection);
   }
@@ -416,9 +418,40 @@ export class Viewport {
     if (!this.#live) this.#pose();
   }
 
+  /** Shows what someone acts instead of the open animation, until it is called without: tracks, or a way to pose the model. */
+  act(acted: Acted | null): void {
+    this.#acted = acted;
+    if (this.#live) return;
+    this.#pose();
+    this.#redraw();
+  }
+  #acted: Acted | null = null;
+  /** A model as it stands before anything moves it. All of its parts will go back to this. */
+  atRest(node: string): Object3D {
+    const model = this.#view.object(node);
+    model.traverse((o) => { if (o !== model && o.name) this.#view.part(node, o.name); });
+    this.#view.rest();
+    return model;
+  }
+  /** What the picture is drawn in, for what is shown on top of it. */
+  get around(): HTMLElement { return this.#view.canvas.parentElement!; }
+
+  /** Where parts of a model are in the picture, in pixels from its top left. */
+  partsOnScreen(node: string, names: readonly string[]): { name: string; x: number; y: number }[] {
+    const box = this.#view.canvas.getBoundingClientRect();
+    this.#view.object(node).updateWorldMatrix(true, true);
+    return names.flatMap((name) => {
+      const part = this.#view.part(node, name);
+      if (!part) return [];
+      const { x, y } = this.#onPage(part.getWorldPosition(new Vector3()));
+      return { name, x: x - box.left, y: y - box.top };
+    });
+  }
+
   /** Shows the open animation at the playhead, or everything at rest. */
   #pose(): void {
-    const tracks = this.store.timeline?.tracks ?? null;
+    const acted = this.#acted, tracks = acted ? 'tracks' in acted ? acted.tracks : null : this.store.timeline?.tracks ?? null;
+    const time = acted && 'tracks' in acted ? acted.time : this.store.clock.time;
     if (tracks !== this.#bound || tracks === null) {
       this.#bound = tracks;
       this.#tracks = [];
@@ -430,7 +463,8 @@ export class Viewport {
     }
     this.#view.rest();
     for (const { id, kind } of this.#shown.scene.nodes) if (kind?.is === 'lamp') showLamp(this.#shown.scene, id, this.#view, kind.on);
-    for (const { track, set } of this.#tracks) set(sampleTrack(track, this.store.clock.time));
+    for (const { track, set } of this.#tracks) set(sampleTrack(track, time));
+    if (acted && 'pose' in acted) acted.pose();
     this.#outline?.update();
   }
 
@@ -438,8 +472,8 @@ export class Viewport {
     const { selection, part, panel, through } = this.#shown;
     const marker = panel && panel !== 'journey' ? this.#markers.get(panel.camera) : undefined;
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
-    const { shaping, pressing } = this.#shown;
-    const object = through || pressing || this.#playing ? null // The handles would be in front of the part to press.
+    const { shaping, pressing, acting } = this.#shown;
+    const object = through || pressing || acting || this.#playing ? null // The handles would be in front of the part to press.
       : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;

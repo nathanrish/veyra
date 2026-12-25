@@ -76,6 +76,7 @@ function ModelPanel({ store, node, is }: { store: EditorStore; node: SceneNode; 
         <p>This {offer.sure ? 'is' : 'could be'} {aKind(offer.is)}. {offer.why}</p>
         <button onClick={() => store.setKind(node.id, offer.is)}>Make it {aKind(offer.is)}</button>
       </div>}
+      {is === 'character' && <button title="Do a move in front of your webcam, and it does the same" onClick={() => store.startActing(node.id)}>Act a move for it</button>}
       {moves && !pressing && <button onClick={() => store.startPressing(node.id)}>Choose the {moves}</button>}
       {pressing && <p className="offer">{is && canBeSeveral(is) ? `Press the ${moves} in the picture. Press more to add them, or one of them again to take it away.` : `Press ${is && is !== 'car' ? `the ${moves}` : 'a wheel'} in the picture.`}</p>}
     </>

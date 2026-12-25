@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
 import { CAMERA, canPlay, flatten, thingOf, type Movement, type Property, type SceneNode, type Target, type Values } from '@veyra/core';
 import { round, type EditorState, type EditorStore } from '../store.ts';
 import type { Viewport } from '../viewport.ts';
@@ -11,6 +11,9 @@ import { PagePanel } from './PagePanel.tsx';
 import { ShapePanel } from './ShapePanel.tsx';
 import { Reactions } from './Reactions.tsx';
 
+/** Fetched when someone acts, since few visits need it. */
+const ActPanel = lazy(() => import('./ActPanel.tsx'));
+
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
 
 export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: (stop: number) => void }) {
@@ -22,6 +25,7 @@ export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: 
   return (
     <section className="panel inspector" aria-label="Properties">
       {store.shaped ? <ShapePanel key={store.shaped.id} {...{ store, node: store.shaped, shaping: state.shaping! }} />
+        : node && viewport && state.acting === node.id ? <Suspense><ActPanel key={node.id} {...{ store, viewport, node }} /></Suspense>
         : node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
         : camera ? <CameraPanel key={camera.id} {...{ store, state, viewport, camera }} />
           : panel === 'journey' ? <JourneyPanel {...{ store, state, viewport, onPlay }} />
@@ -80,6 +84,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
       {mode === 'animate' && !light && (
         <div className="row moves" role="group" aria-label="Ready-made movement">
           {MOVEMENTS.map((m) => <button key={m.movement} title={m.hint} onClick={() => store.addMovement(node.id, m.movement, m.name)}>{m.name}</button>)}
+          {store.isOneModel(node.id) && <button className="act-it" title="Do a move in front of your webcam, and it does the same" onClick={() => store.startActing(node.id)}>Act it</button>}
         </div>
       )}
       {(mode === 'shape' || animating) && <ExactNumbers>
