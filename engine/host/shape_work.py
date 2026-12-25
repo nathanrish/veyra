@@ -405,6 +405,25 @@ def begin(key, corners, faces, paint, look, most):
     return {}
 
 
+# Opening a large shape for work takes as long as the work. So the last one stays open, because the next step mostly goes on from it.
+ready = {}
+
+
+def opened(key, mesh):
+    bm = ready.pop(key, None)
+    if not bm:
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+    return bm
+
+
+def leave_open(key, bm):
+    for old in ready.values():
+        old.free()
+    ready.clear()
+    ready[key] = bm
+
+
 def do(before, key, target, work, scale, most, hint=None):
     """Does one step and keeps the shape under a new key."""
     old = shape(before)
@@ -427,19 +446,23 @@ def do(before, key, target, work, scale, most, hint=None):
             # Worked on in the size people see, so that a width is the same in every direction.
             size = Matrix.Diagonal([abs(v) or 1 for v in scale])
             size = TO_BLENDER @ size @ TO_STUDIO
-            bm = bmesh.new()
-            bm.from_mesh(mesh)
-            bm.transform(size.to_4x4())
-            bm.normal_update()
+            bm = opened(before, mesh)
+            resized = any(abs(v) != 1 for v in scale if v)
+            if resized:
+                bm.transform(size.to_4x4())
+                bm.normal_update()
             try:
                 faces = ON_PARTS[work["do"]](bm, Chosen(bm, target["mode"], numbers), work)
                 bm.faces.index_update()
                 made = [f.index for f in faces if f.is_valid]
-                bm.transform(size.inverted().to_4x4())
+                if resized:
+                    bm.transform(size.inverted().to_4x4())
                 bm.normal_update()
                 bm.to_mesh(mesh)
-            finally:
+            except BaseException:
                 bm.free()
+                raise
+            leave_open(key, bm)
         finish(key, mesh, most)
     except BaseException:
         if mesh not in shapes.values():

@@ -631,13 +631,19 @@ export class Viewport {
   }
 
   /** The part of the shape being edited that a press means. */
-  #partAt(e: PointerEvent): string | null {
+  #partAt(e: Pick<PointerEvent, 'clientX' | 'clientY' | 'pointerType'>): string | null {
     if (!this.#shape.active) return null; // Its parts are still on their way.
     return this.#shape.partAt(e.clientX, e.clientY, this.#camera, this.#view.canvas.getBoundingClientRect(), e.pointerType === 'touch');
   }
 
   /** Where a part of the shape being edited appears on the page. Used by the browser tests. */
   partPosition(part: string): { x: number; y: number } { return this.#onPage(this.#shape.placeOf(part)); }
+
+  /** What a press at a place on the page would choose, what is lit up, and what an object looks like. Used by the browser tests. */
+  partUnder(clientX: number, clientY: number): string | null { return this.#partAt({ clientX, clientY, pointerType: 'mouse' }); }
+  get pointedAt(): string | null { return this.#detail.pointed; }
+  objectOf(id: string): Object3D { return this.#view.object(id); }
+  onPage(place: Vector3): { x: number; y: number } { return this.#onPage(place); }
 
   #onPage(place: Vector3): { x: number; y: number } {
     const p = place.project(this.#shown.through ? this.#view.camera : this.#camera);

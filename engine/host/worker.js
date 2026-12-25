@@ -90,6 +90,7 @@ const shaping = {
   shape: async ({ name, input, file, look }) => {
     if (file) blender.FS.writeFile('/veyra/source.blend', file);
     const answer = await ask(name, input);
+    if (name === 'look' && answer.arrays) answer.arrays = arrays(answer.arrays);
     if (look && !answer.cannot && !answer.lost && !answer.over && !answer.unknown) {
       const { looks, arrays: list } = await ask('look', { key: look });
       Object.assign(answer, { looks, arrays: arrays(list) });

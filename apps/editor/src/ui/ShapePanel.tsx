@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import type { SceneNode } from '@veyra/core';
-import { cornersOf, meshOf, middleIn, partsIn, type Mode, type Operation, type Shaping, type Vec3 } from '../shaping.ts';
+import type { Mode, Operation, Shaping, Vec3 } from '../shaping.ts';
 import { round, type EditorStore } from '../store.ts';
 import { ColorField, Field, NumberInput, VectorField } from './fields.tsx';
+import { DetailMaterial } from './MaterialPanel.tsx';
 
 const MODES: { mode: Mode; name: string; one: string }[] = [
   { mode: 'face', name: 'Faces', one: 'face' }, { mode: 'edge', name: 'Edges', one: 'edge' }, { mode: 'corner', name: 'Corners', one: 'corner' },
@@ -15,11 +16,12 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
   const [turn, setTurn] = useState(15);
   const [axis, setAxis] = useState(1);
   const [size, setSize] = useState(80);
-  const mesh = meshOf(node);
+  const [share, setShare] = useState(50);
   const { chosen, mode, several } = shaping;
+  const { editable, detail } = store;
   const { one, name: many } = MODES.find((m) => m.mode === mode)!;
   const done = () => store.seal();
-  const middle = chosen.length ? middleIn(mesh, node.scale, shaping) : null;
+  const middle = editable && chosen.length ? editable.middle(shaping, node.scale) : null;
   const faces = mode === 'face' && chosen.length > 0;
   const operation = (label: string, name: string, what: Operation, ready: boolean) => (
     <button disabled={!ready} onClick={() => store.operate(label, what, amount)}>{name}</button>
@@ -27,10 +29,12 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
   return (
     <>
       <div className="when"><h2>{store.state.mending ? 'Choose another part' : `Shape of ${store.nameOf(node.id)}`}</h2><button className="primary" onClick={() => store.stopShaping()}>{store.state.mending ? 'Cancel' : 'Done'}</button></div>
+      {!editable && <p role="status">{store.state.working ? 'Getting the parts of this shape.' : 'The parts of this shape are not here.'}</p>}
+      {editable && <>
       <div className="row" role="group" aria-label="Choose">
         {MODES.map((m) => <button key={m.mode} aria-pressed={mode === m.mode} onClick={() => store.setShapeMode(m.mode)}>{m.name}</button>)}
       </div>
-      <p role="status">{chosen.length ? `${chosen.length} of ${partsIn(mesh, mode).length} ${many.toLowerCase()} chosen` : `Press ${one === 'edge' ? 'near an edge' : `a ${one}`} to choose it.`}</p>
+      <p role="status">{chosen.length ? `${chosen.length.toLocaleString()} of ${editable.count(mode).toLocaleString()} ${many.toLowerCase()} chosen` : `Press ${one === 'edge' ? 'near an edge' : `a ${one}`} to choose it.`}</p>
       <div className="row">
         <button onClick={() => store.stepPart(-1)}>Previous</button>
         <button onClick={() => store.stepPart(1)}>Next</button>
@@ -58,19 +62,20 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
       </div>
       <p className="quiet">{faces ? 'Bevel and Round work on the edges of the chosen faces.' : chosen.length ? 'Extrude and Inset work on faces.' : 'Bevel and Round work on every edge while nothing is chosen.'}</p>
 
-      {faces && <>
+      {faces && detail && <><h2>{chosen.length > 1 ? 'Surface of these faces' : 'Surface of this face'}</h2><DetailMaterial {...{ store, node }} look={detail.lookOf(Number(chosen[0]))} /></>}
+      {faces && node.shape && <>
         <h2>Colour</h2>
-        <ColorField label={chosen.length > 1 ? 'These faces' : 'This face'} value={mesh.paint?.[Number(chosen[0])] ?? node.shape!.color} onDone={done} onChange={(color) => store.paintParts(color)} />
-        <button disabled={!chosen.some((f) => mesh.paint?.[Number(f)])} onClick={() => store.paintParts(null)}>Same as the whole shape</button>
+        <ColorField label={chosen.length > 1 ? 'These faces' : 'This face'} value={editable.colorOf(chosen[0]!) ?? node.shape.color} onDone={done} onChange={(color) => store.paintParts(color)} />
+        <button disabled={!chosen.some((f) => editable.colorOf(f))} onClick={() => store.paintParts(null)}>Same as the whole shape</button>
       </>}
 
       {middle && <>
         <h2>Move</h2>
         <VectorField label="Middle" value={middle.map(round) as Vec3} onDone={done} onChange={(v, which) => {
           const i = AXES.indexOf(which as 'X');
-          store.moveParts('Move part of', { by: middle.map((from, j) => (j === i ? v[i]! - from : 0)) as Vec3 }, `middle.${which}`);
+          store.placeParts(i as 0 | 1 | 2, v[i]!);
         }} />
-        {cornersOf(mesh, shaping).size > 1 && <>
+        {editable.corners(shaping) > 1 && <>
           <div className="when">
             <NumberInput label="Degrees" value={turn} step={5} min={-360} max={360} onDone={done} onChange={setTurn} />
             <select aria-label="Turn around" value={axis} onChange={(e) => setAxis(Number(e.target.value))}>
@@ -84,6 +89,21 @@ export function ShapePanel({ store, node, shaping }: { store: EditorStore; node:
             <button onClick={() => store.moveParts('Resize part of', { size: { by: [size / 100, size / 100, size / 100] } })}>Resize</button>
           </div>
         </>}
+      </>}
+
+      {detail && <>
+        <h2>Whole shape</h2>
+        <p className="quiet">{detail.triangles.toLocaleString()} triangles.</p>
+        <div className="row">
+          <button title="Four faces in place of each one, and rounder" onClick={() => store.rework('Smooth', { do: 'smooth' })}>Smooth</button>
+          <button title="Four faces in place of each one, in the same form" onClick={() => store.rework('Divide', { do: 'divide' })}>Divide</button>
+        </div>
+        <div className="when">
+          <NumberInput label="Keep percent" value={share} step={5} min={1} max={99} onDone={done} onChange={setShare} />
+          <span>percent of the faces</span>
+          <button title="Fewer faces in nearly the same form" onClick={() => store.rework('Simplify', { do: 'simplify', share: share / 100 })}>Simplify</button>
+        </div>
+      </>}
       </>}
       </>}
     </>

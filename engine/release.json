@@ -1,0 +1,19 @@
+{
+  "version": "1",
+  "blender": "fe16888d9e1e5eee3070535a221dd9ae2d671a77",
+  "source": "https://github.com/nathanrish/veyra/tree/fc5eabbfa6c06a6c5c9ddbeb1c5a64320e8cdd22/engine",
+  "files": {
+    "blender.js.packed": {
+      "bytes": 183712,
+      "sha256": "f5a8f67285c346ce8d79a89e4f197f519c2458f24dce65ccdfa58751d617f46b"
+    },
+    "blender.wasm.packed": {
+      "bytes": 26648931,
+      "sha256": "78bc5235f5058cf6f149959589d7a6fa5baa5bc136790fde34cd03326f602d6b"
+    },
+    "blender.data.packed": {
+      "bytes": 22518738,
+      "sha256": "9fa35984df044498e52bf0adbdb755bbecb8e1e558fb4a434824dec1e153d5a4"
+    }
+  }
+}

@@ -75,7 +75,7 @@ export async function getEngine(signal: AbortSignal, onProgress: (progress: Prog
   let done = 0;
   onProgress({ done, total });
   const more = (bytes: number) => onProgress({ done: done += bytes, total });
-  const get = (name: string) => fetched(`${name}.gz`, files[`${name}.gz`]!, signal, more);
+  const get = (name: string) => fetched(`${name}.packed`, files[`${name}.packed`]!, signal, more);
   const [glue, wasm, data] = await Promise.all([get('blender.js'), get('blender.wasm'), get('blender.data')]);
   await dropOthers(manifest);
   const compiled = await WebAssembly.compileStreaming(new Response(unpacked(wasm), { headers: { 'Content-Type': 'application/wasm' } }));

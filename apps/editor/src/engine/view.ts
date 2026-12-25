@@ -1,12 +1,12 @@
 import {
   BufferAttribute, BufferGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points,
-  PointsMaterial, Vector3, type Object3D, type PerspectiveCamera,
+  PointsMaterial, Vector3, type Material, type Object3D, type PerspectiveCamera,
 } from 'three';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { Mode } from '@veyra/core';
-import { CHOSEN, EDGES, emptied, Nearest, onPage, PartsView } from '../shapeView.ts';
+import { CHOSEN, EDGES, Nearest, onPage, PartsView } from '../shapeView.ts';
 import { moveParts, type Shaping, type Vec3 } from '../shaping.ts';
 import type { DetailedShape } from './shape.ts';
 
@@ -23,6 +23,7 @@ export class DetailView extends PartsView {
   #shape: DetailedShape | null = null;
   readonly #lines = new Group();
   readonly #under = new Group();
+  readonly #materials = new Map<string, Material>();
   #lined = '';
   #pointed: string | null = null;
   #drag: Drag | null = null;
@@ -30,6 +31,7 @@ export class DetailView extends PartsView {
   constructor(parent: Object3D) {
     super(parent);
     this.holder.add(this.#lines, this.#under);
+    for (const group of [this.#lines, this.#under, this.overlay]) group.addEventListener('childadded', ({ child }) => { child.frustumCulled = false; }); // Finding out how far it reaches takes longer than drawing it.
   }
 
   show(object: Object3D, shape: DetailedShape, shaping: Shaping): void {
@@ -46,18 +48,19 @@ export class DetailView extends PartsView {
   override hide(): void {
     this.#endDrag();
     this.point(null);
-    emptied(this.#lines);
+    this.#empty(this.#lines);
     this.#lined = '';
     this.#shape = null;
     super.hide();
   }
-  override dispose(): void { this.hide(); super.dispose(); }
+  override dispose(): void { this.hide(); super.dispose(); for (const m of this.#materials.values()) m.dispose(); }
 
+  get pointed(): string | null { return this.#pointed; }
   /** Lights up the part under the pointer. Answers whether that changed anything. */
   point(part: string | null): boolean {
     if (part === this.#pointed) return false;
     this.#pointed = part;
-    emptied(this.#under);
+    this.#empty(this.#under);
     if (part !== null) this.#mark(this.#under, this.shaping!.mode, [Number(part)], UNDER);
     return true;
   }
@@ -138,6 +141,15 @@ export class DetailView extends PartsView {
 
   protected middleOf(part: string): Vec3 { return this.#shape!.middleOf(this.shaping!.mode, [Number(part)]).map((v, i) => v * this.scale[i]!) as Vec3; }
 
+  protected override clear(): void { this.#empty(this.overlay); }
+  #empty(group: Group): void { for (const child of [...group.children] as Mesh[]) { child.removeFromParent(); child.geometry.dispose(); } }
+  /** Materials stay, because the graphics chip prepares each new one while the page waits. */
+  #material<M extends Material>(name: string, make: () => M): M {
+    let made = this.#materials.get(name);
+    if (!made) this.#materials.set(name, made = make());
+    return made as M;
+  }
+
   /** The corners of a list, in the size people see. */
   #places(list: ArrayLike<number>): Float32Array {
     const { corners } = this.#shape!.arrays, [x, y, z] = this.scale, out = new Float32Array(list.length * 3);
@@ -148,29 +160,29 @@ export class DetailView extends PartsView {
 
   /** All edges, and in corner mode all corners. */
   #line(mode: Mode): void {
-    emptied(this.#lines);
+    this.#empty(this.#lines);
     const shape = this.#shape!, dense = shape.count.edge > DENSE;
-    this.#lines.add(new LineSegments(this.#geometry(shape.arrays.edges), new LineBasicMaterial({ color: EDGES, transparent: dense, opacity: dense ? 0.3 : 1 })));
-    if (mode === 'corner') this.#lines.add(new Points(this.#geometry(Array.from({ length: shape.count.corner }, (_, i) => i)), new PointsMaterial({ color: EDGES, size: (dense ? 3 : 7) * devicePixelRatio, sizeAttenuation: false })));
+    this.#lines.add(new LineSegments(this.#geometry(shape.arrays.edges), this.#material(`lines ${dense}`, () => new LineBasicMaterial({ color: EDGES, transparent: dense, opacity: dense ? 0.3 : 1 }))));
+    if (mode === 'corner') this.#lines.add(new Points(this.#geometry(Array.from({ length: shape.count.corner }, (_, i) => i)), this.#material(`corners ${dense}`, () => new PointsMaterial({ color: EDGES, size: (dense ? 3 : 7) * devicePixelRatio, sizeAttenuation: false }))));
   }
   /** Marks some parts in a colour. */
   #mark(group: Group, mode: Mode, parts: readonly number[], color: number): void {
     const shape = this.#shape!, { edges, triangles, faces, loops, slots } = shape.arrays;
     if (!parts.length) return;
-    if (mode === 'corner') return void group.add(new Points(this.#geometry(parts), new PointsMaterial({ color, size: 12 * devicePixelRatio, sizeAttenuation: false })));
+    if (mode === 'corner') return void group.add(new Points(this.#geometry(parts), this.#material(`corner ${color}`, () => new PointsMaterial({ color, size: 12 * devicePixelRatio, sizeAttenuation: false }))));
     if (parts.length <= MOST_WIDE) {
       const around = mode === 'edge' ? parts : [...new Set(parts.flatMap((f) => shape.edgesAround(f)))];
-      group.add(new LineSegments2(new LineSegmentsGeometry().setPositions(this.#places(around.flatMap((e) => [edges[e * 2]!, edges[e * 2 + 1]!]))), new LineMaterial({ color, linewidth: mode === 'edge' ? 5 : 3 })));
+      group.add(new LineSegments2(new LineSegmentsGeometry().setPositions(this.#places(around.flatMap((e) => [edges[e * 2]!, edges[e * 2 + 1]!]))), this.#material(`wide ${color} ${mode}`, () => new LineMaterial({ color, linewidth: mode === 'edge' ? 5 : 3 }))));
     } else if (mode === 'edge') {
       const ends = new Int32Array(parts.length * 2);
       parts.forEach((e, i) => { ends[i * 2] = edges[e * 2]!; ends[i * 2 + 1] = edges[e * 2 + 1]!; });
-      group.add(new LineSegments(this.#geometry(ends), new LineBasicMaterial({ color })));
+      group.add(new LineSegments(this.#geometry(ends), this.#material(`thin ${color}`, () => new LineBasicMaterial({ color }))));
     }
     if (mode === 'edge') return;
     // A face with a look of its own only gets the outline, so its colour can be judged while it is being picked.
     const plain = new Set(parts.filter((f) => !slots[f])), list: number[] = [];
     if (!plain.size) return;
     for (let t = 0; t < faces.length; t++) if (plain.has(faces[t]!)) for (let k = 0; k < 3; k++) list.push(loops[triangles[t * 3 + k]!]!);
-    group.add(new Mesh(this.#geometry(list), new MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    group.add(new Mesh(this.#geometry(list), this.#material(`face ${color}`, () => new MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))));
   }
 }

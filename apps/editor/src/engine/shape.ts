@@ -49,16 +49,16 @@ export class DetailedShape {
   /** The edges around each face, found once and only when they are asked for. */
   edgesAround(face: number): number[] {
     if (!this.#edgesOfFace) {
-      const { edges, loops, starts } = this.arrays, many = this.count.corner;
-      // Sorted by their two corners, so that each side of a face can be looked up.
-      const names = new Float64Array(edges.length / 2);
-      for (let e = 0; e < names.length; e++) names[e] = Math.min(edges[e * 2]!, edges[e * 2 + 1]!) * many + Math.max(edges[e * 2]!, edges[e * 2 + 1]!);
-      const byName = new Map<number, number>();
-      for (let e = 0; e < names.length; e++) byName.set(names[e]!, e);
+      const { edges, loops, starts } = this.arrays;
+      // The edges that begin at each corner, as a chain: far quicker than a map when there are a hundred thousand.
+      const first = new Int32Array(this.count.corner).fill(-1), next = new Int32Array(this.count.edge);
+      for (let e = 0; e < next.length; e++) { const from = edges[e * 2]!; next[e] = first[from]!; first[from] = e; }
+      const between = (a: number, b: number): number => { let e = first[a]!; while (e >= 0 && edges[e * 2 + 1] !== b) e = next[e]!; return e; };
       const found = new Int32Array(loops.length);
       for (let f = 0; f < starts.length; f++) for (let l = starts[f]!, end = this.#end(f); l < end; l++) {
         const a = loops[l]!, b = loops[l + 1 < end ? l + 1 : starts[f]!]!;
-        found[l] = byName.get(Math.min(a, b) * many + Math.max(a, b)) ?? -1;
+        const e = between(a, b);
+        found[l] = e >= 0 ? e : between(b, a);
       }
       this.#edgesOfFace = { starts, edges: found };
     }

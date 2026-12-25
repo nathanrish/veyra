@@ -299,6 +299,13 @@ export class EditorStore {
 
   /** What the surface of a detailed shape is like, apart from faces that have their own. */
   lookOf(node: SceneNode): Look | null { return detailOf(node.asset) ? (this.models.get(node.asset!)?.root.userData.look as Look | undefined) ?? null : null; }
+  isDetailed(node: SceneNode): boolean { return detailOf(node.asset) !== null; }
+  /** The finished scene for visitors. Fails while something in it is still missing. */
+  toShow(): Scene {
+    const { finished } = this, missing = finished.nodes.filter((n) => detailOf(n.asset) && this.#details.isMissing(detailOf(n.asset)!));
+    if (missing.length) throw new Error(`${missing.map((n) => n.name || n.id).join(', ')} still has to be worked out. ${engineProblem() ?? 'Wait until that is done, then try again.'}`);
+    return finished;
+  }
   /** Changes the surface of a detailed shape, or of its chosen faces while it is being edited. */
   changeLook(label: string, look: Partial<Look>, mergeKey?: string): void {
     this.#want({ label, work: () => ({ do: 'look', look }), mergeKey: mergeKey && `look.${mergeKey}`, everywhere: !this.#state.shaping?.chosen.length });
@@ -326,6 +333,8 @@ export class EditorStore {
     if (node?.shape) await this.#beginDetail(node.id); else if (node && this.#state.selection === node.id) await this.#editDetail(node.id);
     void this.#restore();
   }
+  /** Ends the engine as a crash would. Used by the browser tests. */
+  breakEngine(): void { this.#details.engine.break(); }
   /** Stops the download of the engine. */
   cancelEngine(): void { this.#details.engine.cancel(); }
 
@@ -478,6 +487,7 @@ export class EditorStore {
           await this.#details.restore(key, origins);
           if (this.#state.projectId !== projectId) return;
           this.#set({ restored: this.#state.restored + 1 });
+          this.#savedRecipe = null; // Its file may be new, although no step is.
           if (differs) this.notify(`${name} was worked out again. It may look slightly different, because simplifying never gives exactly the same shape.`);
           this.#scheduleSave();
         } catch (e) {
@@ -1163,10 +1173,20 @@ export class EditorStore {
           bad: true,
           text: conflict
             ? 'This project was changed in another tab, so saving stopped here. Download the project file to keep this version, or reload to get the other one.'
-            : 'This browser could not save the project. Download the project file to keep your work.',
+            : `This browser could not save the project. ${await this.#shortOfSpace(e)}Download the project file to keep your work.`,
         },
       });
     }
+  }
+
+  /** What takes the space, when there is too little of it. */
+  async #shortOfSpace(e: unknown): Promise<string> {
+    if (!(e instanceof DOMException) || e.name !== 'QuotaExceededError') return '';
+    const mb = (bytes: number) => `${Math.max(Math.round(bytes / 1e6), 1)} MB`;
+    let models = 0, sources = 0;
+    for (const [file, { byteLength }] of this.files) if (file.startsWith('sources/')) sources += byteLength; else models += byteLength;
+    const { usage } = await navigator.storage.estimate().catch(() => ({ usage: 0 }));
+    return `It has no space left for Veyra. This project's models take ${mb(models)}${sources ? ` and the files to go on editing detailed shapes ${mb(sources)}` : ''}${usage ? `, of ${mb(usage)} for all projects and the engine` : ''}. Deleting old projects makes room. `;
   }
 
   #afterHistory(): void {

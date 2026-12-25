@@ -6,7 +6,7 @@ import { CameraPanel } from './CameraPanel.tsx';
 import { ColorField, ExactNumbers, Field, NumberInput, VectorField } from './fields.tsx';
 import { CountersPanel, KindPanel, RolePanel } from './GamePanel.tsx';
 import { JourneyPanel } from './JourneyPanel.tsx';
-import { MaterialPanel } from './MaterialPanel.tsx';
+import { DetailMaterial, MaterialPanel } from './MaterialPanel.tsx';
 import { PagePanel } from './PagePanel.tsx';
 import { ShapePanel } from './ShapePanel.tsx';
 import { Reactions } from './Reactions.tsx';
@@ -56,6 +56,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
   const target: Target = state.part ? { node: node.id, part: state.part } : { node: node.id };
   const placing = { store, target, name: state.part ?? name };
   const values = store.valuesOf(target);
+  const look = store.lookOf(node);
   const set = (label: string, v: Values, key: string) => store.setValues(target, v, `${label} ${name}`, key);
   return (
     <>
@@ -90,6 +91,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
         </>}
       </ExactNumbers>}
       {(mode === 'look' || animating) && shape && <MaterialPanel {...{ store, node, values, set }} />}
+      {mode === 'look' && look && <DetailMaterial {...{ store, node, look }} />}
       {mode === 'look' && light && <>
         <ColorField label="Colour" value={light.color} onDone={done} onChange={(color) => change('Colour', { light: { ...light, color } }, 'color')} />
         {light.ground && <ColorField label="From below" value={light.ground} onDone={done} onChange={(ground) => change('Colour', { light: { ...light, ground } }, 'ground')} />}
@@ -98,7 +100,7 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             onChange={(intensity) => change('Adjust', { light: { ...light, intensity } }, 'intensity')} />}
         </Field>
       </>}
-      {mode === 'look' && !shape && !light && <p className="quiet">{node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'look' && !shape && !light && !look && <p className="quiet">{store.isDetailed(node) ? 'This shape is still being worked out.' : node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
       {mode === 'animate' && <p className="quiet">{animating
         ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
         : 'Press a movement above, or start a new animation below to record your own.'}</p>}
@@ -116,7 +118,8 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             )}
           </Field>
         )}
-        {shape && <button className="primary" onClick={() => store.startShaping()}>Edit shape</button>}
+        {(shape || store.isDetailed(node)) && <button className="primary" onClick={() => store.startShaping()}>Edit shape</button>}
+        {shape && <button title="Works on this shape with Blender's engine: hundreds of thousands of faces, smoothing and simplifying" disabled={store.state.working !== null} onClick={() => void store.addDetail(node.id)}>Add detail</button>}
         <div className="row">
           <button onClick={() => viewport?.focus(node.id)}>Zoom to</button>
           <button onClick={() => store.duplicate(node.id)}>Duplicate</button>

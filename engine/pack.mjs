@@ -13,12 +13,13 @@ if (!version || !existsSync(path.join(build, 'blender.js'))) throw new Error('gi
 mkdirSync(out, { recursive: true });
 const made = JSON.parse(readFileSync(path.join(build, 'manifest.json'), 'utf8'));
 const files = {};
+// Not named .gz: some servers would then say that the browser should unpack it, and its size would be wrong.
 for (const name of ['blender.js', 'blender.wasm', 'blender.data']) {
   const file = path.join(build, name);
   const raw = existsSync(file) ? readFileSync(file) : brotliDecompressSync(readFileSync(`${file}.br`));
   const packed = gzipSync(raw, { level: 9 });
-  writeFileSync(path.join(out, `${name}.gz`), packed);
-  files[`${name}.gz`] = { bytes: packed.length, sha256: createHash('sha256').update(packed).digest('hex') };
+  writeFileSync(path.join(out, `${name}.packed`), packed);
+  files[`${name}.packed`] = { bytes: packed.length, sha256: createHash('sha256').update(packed).digest('hex') };
 }
 copyFileSync(path.join(build, 'LICENSE'), path.join(out, 'LICENSE'));
 // Whoever gets the engine can get exactly its source: this commit has the patches and names what they apply to.
