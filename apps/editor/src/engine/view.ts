@@ -162,7 +162,8 @@ export class DetailView extends PartsView {
   #line(mode: Mode): void {
     this.#empty(this.#lines);
     const shape = this.#shape!, dense = shape.count.edge > DENSE;
-    this.#lines.add(new LineSegments(this.#geometry(shape.arrays.edges), this.#material(`lines ${dense}`, () => new LineBasicMaterial({ color: EDGES, transparent: dense, opacity: dense ? 0.3 : 1 }))));
+    const opacity = Math.round(Math.max(0.3 * Math.sqrt(DENSE / shape.count.edge), 0.04) * 100) / 100;
+    this.#lines.add(new LineSegments(this.#geometry(shape.arrays.edges), this.#material(`lines ${dense && opacity}`, () => new LineBasicMaterial({ color: EDGES, transparent: dense, opacity: dense ? opacity : 1 }))));
     if (mode === 'corner') this.#lines.add(new Points(this.#geometry(Array.from({ length: shape.count.corner }, (_, i) => i)), this.#material(`corners ${dense}`, () => new PointsMaterial({ color: EDGES, size: (dense ? 3 : 7) * devicePixelRatio, sizeAttenuation: false }))));
   }
   /** Marks some parts in a colour. */

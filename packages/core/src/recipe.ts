@@ -453,7 +453,7 @@ const stepSchema = z.strictObject({
         parts: z.optional(z.array(z.array(z.number()).check(z.minLength(3), z.maxLength(6))).check(z.maxLength(MOST_DESCRIBED))),
       }),
       work: z.discriminatedUnion('do', [
-        sized, plainWork, paint, move, z.strictObject({ do: z.enum(['begin', 'smooth', 'divide']) }), z.strictObject({ do: z.literal('simplify'), share }),
+        sized, plainWork, paint, move, z.strictObject({ do: z.enum(['begin', 'smooth', 'divide']) }), z.strictObject({ do: z.literal('simplify'), share: z.number().check(z.gt(0), z.lte(1)) }),
         z.strictObject({ do: z.literal('look'), look: z.strictObject({
           color: z.optional(paintColor), opacity: z.optional(share), roughness: z.optional(share), metalness: z.optional(share), glow: z.optional(z.number().check(z.gte(0), z.lte(5))),
         }) }),

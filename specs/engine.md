@@ -13,7 +13,7 @@ It is not part of the studio, the playground or a published page yet.
 - **The page never waits inside the engine.** An edit is a promise. A worker that waits can't start threads, and Blender starts threads when it likes.
 - **A missing library is a fault, not a smaller build.** Without some of them Blender gives a wrong shape and no error: cuts with holes, a coarse skin, an empty rebuild. So every one that changes a shape is built in, or named under "Not in this step".
 - **Show the page only what it needs.** The first builds exported all 226,000 functions of Blender, and every thread made a JavaScript object for each. Exporting what numpy's extensions import, and nothing else, halved the memory and took the start in Safari's engine from a minute to seven seconds.
-- **The engine stays apart from the rest.** Blender is GPL, and so is everything in `engine/`. The rest of the repository does not import it.
+- **The engine stays apart from the rest.** Blender is GPL, and so is everything in `engine/`. Only the studio imports it, so the studio is GPL too. `packages/` never does.
 
 ## Not in this step
 

@@ -20,6 +20,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 8 | The first ten minutes: a start window, a guided first game, one-press movements | Done, apart from trying it with a newcomer |
 | 9 | Things that work by themselves: doors, drawers, cars, lamps, switches, fans, balls, cloth, glass and characters, and playing inside the studio while building | Built: also [recognised in imported models](specs/phase-9-things-that-work.md). Still to be tried on a phone |
 | 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | Done for Veyra's own shapes, with several versions of a scene side by side and merging. [Characters that adapt](specs/phase-10-change-the-past.md) are not built |
+| 15 | Detailed shapes with [Blender's engine](specs/phase-15-the-engine-in-the-studio.md), running in the browser | The first slice is built: one shape of hundreds of thousands of faces, from start to publishing. Not tried in Safari on a Mac, or on a computer with 8 GB |
 | 11 to 14 | Acting and filming, your own style, guests, objects from photos | [Planned](specs/the-six-features.md), not built |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
@@ -31,11 +32,11 @@ Needs Node 22, from 22.18 on.
 ```sh
 npm install
 npm run dev        # the playground; open the address it prints
-npm run dev:studio # the studio, without sign-in
+npm run dev:studio # the studio, without sign-in and without detailed shapes, which need the built one
 npm run dev:demo   # the player demo and speed test
 npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
-npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist
+npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist. Fetches the engine, 49 MB, the first time
 npm run pictures   # takes the playground's scene pictures again, after a build
 npm run size       # fails if the player passes 250 KB compressed
 npm run spec       # fails if an acceptance criterion has no test
@@ -53,7 +54,8 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | `packages/player` | Drawing (`view.ts`), model loading, reactions, physics, and what makes doors, cars, cloth and the other things work (`things.ts`, a file for each) | core, three.js |
 | `packages/scenes` | The ready-made scenes and their pictures, for the playground and the studio | nothing |
 | `apps/playground` | The playground, login and admin pages | core, player, scenes, React |
-| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, scenes, React |
+| `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, player, scenes, engine, React |
+| `engine` | Our build of Blender for the browser: how it is made (`build.sh`, `patches`), how the studio talks to it (`host`), and its own tests. The built files are in this repository's releases | nothing |
 | `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
 | `apps/demo` | A published page as a visitor sees it | player |
 
@@ -82,11 +84,15 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 - A step that worked on one face, edge or corner finds it again by where it came from. When an earlier change took it away, or two parts fit equally well, the step is marked instead.
 - Models must be self-contained `.glb` files under 10 MB and 500,000 triangles, and 40 MB together in a project. Draco and KTX2 compression are not supported; meshopt is.
 - An open animation records every change to placement, colour and camera. Choose another mode to edit the scene itself.
-- A shape can have up to 2,000 faces. Shapes cannot be joined together or cut out of each other yet.
+- A shape can have up to 2,000 faces. With "Add detail" it can have 500,000 triangles, but then its colour cannot be animated. Shapes cannot be joined together or cut out of each other yet.
+- Detailed shapes need Chrome, Edge or Firefox on a computer. They are not offered on phones, or in Safari, where nobody has tried them. The page has to be isolated (`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`, as in `vercel.json`).
+- While detailed shapes are edited, changing an early step works only if the later ones still fit. Otherwise the change is taken back.
 - While a journey has stops, it decides what visitors see, and a recorded camera move is not shown. Shadows reach only about 6 units from the middle of the scene, so a camera far from there sees none.
 - Colour and opacity can be changed and animated on basic shapes, not on models.
 - A scene can have up to eight lamps, and they cast no shadows. There is no sound.
 - The camera that follows the player does not move around walls, so a wall between them hides the player.
 - Only Veyra's own shapes, or things that an author marks by hand, can work as a door, a car or anything else. A car needs its wheels as separate parts, and nobody steers it but the player. While the scene runs in the studio, a journey does not play. Preview shows it.
 
-MIT licensed. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included.
+## Licence
+
+The scene format, the player, the playground and everything a published page contains are under the MIT licence. The studio (`apps/editor`) and `engine` are under the GNU General Public License, version 3 or later, because the studio works with Blender's engine. What people make with it is theirs. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included.

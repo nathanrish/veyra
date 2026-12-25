@@ -60,6 +60,12 @@ const assetOf = async (page, id) => (await nodes(page)).find((n) => n.id === id)
 const GRID = Array.from({ length: 1200 }, (_, i) => ({ x: 300 + (i % 40) * 14, y: 150 + Math.floor(i / 40) * 17 }));
 const picture = async (page) => { await page.waitForTimeout(250); return colours(page, GRID); };
 const different = (a, b, by = 12) => a.filter((c, i) => c.some((v, j) => Math.abs(v - b[i][j]) > by)).length;
+/** Waits until everything is stored, also what the engine goes on from. */
+const settled = async (page) => {
+  await page.waitForFunction(() => { const { state, files } = window.veyraEditor.store; return state.scene.assets.every((a) => !a.id.startsWith('detail-') || files.has(`sources/${a.id.slice(7)}.blend`)); }, null, { timeout: 30000 });
+  await page.waitForTimeout(700);
+  await saved(page);
+};
 const filesOf = (page) => page.evaluate(() => [...window.veyraEditor.store.files.keys()].sort());
 /** Reads and changes what the browser has stored for a project. */
 const inStorage = (page, change) => page.evaluate((change) => new Promise((done, fail) => {
@@ -104,12 +110,12 @@ await run({
     await page.locator('.ask').waitFor({ state: 'detached' });
     assert.deepEqual([asked, (await named(page, 'Thing')).asset], [[], undefined]);
 
-    const normal = await throttled(page, 8);
+    const normal = await throttled(page, 2);
     await button(page, 'Add detail').click();
     await button(page, 'Get it').click();
     const bar = page.getByLabel('Download of the engine');
     await bar.waitFor();
-    await page.waitForFunction(() => document.querySelector('.engine progress')?.value > 10);
+    await page.waitForFunction(() => document.querySelector('.engine progress')?.value > 3);
     await page.getByText(/Getting the engine: \d+ of 50 MB/).waitFor();
     await page.getByLabel('Position X').fill('1.5');
     assert.equal((await named(page, 'Thing')).position[0], 1.5, 'work goes on');
@@ -437,8 +443,7 @@ await run({
     await work(page, 'operate', 'Bevel', 'bevel', 0.1);
     await button(page, 'Done').click();
     await saved(page);
-    await page.waitForFunction(() => [...window.veyraEditor.store.files.keys()].some((f) => f.endsWith('.blend')));
-    await page.waitForTimeout(700); await saved(page);
+    await settled(page);
     const asset = await assetOf(page, id);
     const further = async (page) => {
       await listed(page, 'Thing').click();
@@ -455,12 +460,12 @@ await run({
     await ready(page);
     assert.equal(await assetOf(page, id), asset);
     await further(page);
-    const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Download').click()]), path = await file.path();
+    const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Download').click()]), buffer = await readFile(await file.path());
     await close();
-    const packed = Object.keys(unzipSync(await readFile(path)));
+    const packed = Object.keys(unzipSync(buffer));
     assert.ok(packed.some((f) => /models\/.*\.glb$/.test(f)) && packed.some((f) => /sources\/.*\.blend$/.test(f)), packed.join());
 
-    const openFile = async (page) => { await button(page, 'Projects').click(); await page.locator('#project-file').setInputFiles({ name: 'Thing.veyra.zip', mimeType: 'application/zip', buffer: await readFile(path) }); await page.waitForFunction(() => window.veyraEditor.store.state.scene.nodes.some((n) => n.name === 'Thing')); };
+    const openFile = async (page) => { await button(page, 'Projects').click(); await page.locator('#project-file').setInputFiles({ name: 'Thing.veyra.zip', mimeType: 'application/zip', buffer }); await page.waitForFunction(() => window.veyraEditor.store.state.scene.nodes.some((n) => n.name === 'Thing')); };
     const other = await open();
     await openFile(other.page);
     await listed(other.page, 'Thing').click();
@@ -537,13 +542,13 @@ await run({
   async 'P15-17 only what the history needs stays in storage, and an author short of space is told what takes it'() {
     const { page, id, close } = await detailed();
     for (let i = 0; i < 23; i++) await work(page, 'moveParts', 'Move part of', { by: [0.01 * (i + 1), 0, 0] }).then(() => i || choose(page, 'face', [0.5, 0, 0]));
-    await page.waitForTimeout(700); await saved(page);
+    await settled(page);
     const kept = await inStorage(page), models = kept.filter((f) => f.startsWith('models/'));
     const now = `models/${(await assetOf(page, id)).slice(7)}.glb`;
     assert.ok(models.includes(now) && models.length >= 2 && models.length <= 4, `kept: ${kept.join()}`);
     assert.ok(kept.includes(now.replace('models', 'sources').replace('.glb', '.blend')));
     await store(page, 'remove', id);
-    await page.waitForTimeout(700); await saved(page);
+    await settled(page);
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function () { throw new DOMException('full', 'QuotaExceededError'); };
@@ -560,7 +565,7 @@ await run({
     await choose(page, 'face', [0, 0.5, 0]);
     await work(page, 'operate', 'Extrude', 'extrude', 0.5);
     await button(page, 'Done').click();
-    await page.waitForTimeout(900); await saved(page);
+    await settled(page);
     const asset = await assetOf(page, id);
     const standsIn = (page) => page.evaluate((id) => { let lines = 0, meshes = 0; window.veyraEditor.viewport.objectOf(id).traverse((o) => { if (o.isLineSegments) lines++; else if (o.isMesh) meshes++; }); return lines > 0 && meshes === 0; }, id);
     const back = async (page) => {
@@ -571,7 +576,7 @@ await run({
       await page.waitForFunction(() => window.veyraEditor.store.detail);
       assert.equal((await size(page))[1], 1.5);
       await button(page, 'Done').click();
-      await page.waitForTimeout(900); await saved(page);
+      await settled(page);
     };
     for (const gone of ['models', 'all']) {
       await inStorage(page, gone);
@@ -602,7 +607,7 @@ await run({
     await work(page, 'rework', 'Divide', { do: 'divide' });
     await work(page, 'rework', 'Simplify', { do: 'simplify', share: 0.5 });
     await button(page, 'Done').click();
-    await page.waitForTimeout(900); await saved(page);
+    await settled(page);
     await inStorage(page, 'all');
     await page.reload(); await ready(page);
     await page.getByText(/Thing was worked out again. It may look slightly different/).waitFor({ timeout: 60000 });
@@ -633,7 +638,7 @@ await run({
     assert.equal(await notice(page), null);
     assert.equal((await size(page))[1], 1.5);
     await store(page, 'stopShaping');
-    await page.waitForTimeout(900); await saved(page);
+    await settled(page);
     await page.reload(); await ready(page);
     await page.getByRole('button', { name: 'History' }).click();
     await openVersion('Version 2');

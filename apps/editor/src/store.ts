@@ -391,8 +391,7 @@ export class EditorStore {
     }
     this.#engaged = false;
     this.#set({ working: null });
-    const key = detailOf(this.#state.scene.nodes.find((n) => n.id === this.#state.selection)?.asset);
-    if (key) void this.#keepSource(key);
+    void this.#keepSources();
   }
   async #workOn({ node: id, label, work, mergeKey, everywhere, choose, then }: Wanted): Promise<void> {
     const { scene, shaping, projectId } = this.#state, called = this.#called, node = scene.nodes.find((n) => n.id === id);
@@ -435,8 +434,15 @@ export class EditorStore {
     this.#set({ working: null });
     return true;
   }
-  async #keepSource(key: string): Promise<void> {
-    if (!(await this.#details.keepSource(key).catch(() => false)) || this.#engaged) return;
+  /** Stores what the shapes of the scene can be edited from. It is only read when a project is opened again. */
+  async #keepSources(): Promise<void> {
+    let more = false;
+    for (const { id } of this.#state.scene.assets) {
+      const key = detailOf(id);
+      if (key && await this.#details.keepSource(key).catch(() => false)) more = true;
+      if (this.#engaged) return; // Whatever comes next is more urgent, and ends here again.
+    }
+    if (!more) return;
     this.#details.prune(detailsIn(this.#making.recipe).kept, new Set(this.#state.scene.assets.flatMap((a) => detailOf(a.id) ?? [])));
     this.#savedRecipe = null; // The file is new, although no step is.
     this.#scheduleSave();
@@ -488,6 +494,7 @@ export class EditorStore {
           if (this.#state.projectId !== projectId) return;
           this.#set({ restored: this.#state.restored + 1 });
           this.#savedRecipe = null; // Its file may be new, although no step is.
+          void this.#keepSources();
           if (differs) this.notify(`${name} was worked out again. It may look slightly different, because simplifying never gives exactly the same shape.`);
           this.#scheduleSave();
         } catch (e) {
@@ -837,6 +844,7 @@ export class EditorStore {
     this.#state = { ...this.#state, mending: null, shaping: shaping && { ...shaping, chosen: [] } };
     this.#afterHistory();
     if (this.shaped && !this.editable) void this.#fetchDetail(this.shaped.id);
+    void this.#keepSources();
   }
 
   // The history
