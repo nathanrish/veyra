@@ -1,0 +1,31 @@
+{
+  "people": {
+    "woman": "Adults/Female_Adult_01",
+    "man": "Adults/Male_Adult_12",
+    "businesswoman": "Professions/Business_Female_01",
+    "man-in-a-tie": "Professions/Business_Male_07",
+    "woman-in-a-headscarf": "Adults/Female_Adult_06",
+    "man-in-a-tracksuit": "Adults/Male_Adult_10",
+    "woman-in-a-blazer": "Professions/Business_Female_02",
+    "older-man": "Adults/Male_Adult_03",
+    "doctor": "Professions/Medical_Female_02",
+    "builder": "Professions/Construction_Male_03",
+    "girl": "Children/Female_Child_01",
+    "boy": "Children/Male_Child_02"
+  },
+  "clips": {
+    "Idle": "idle_breathe_01",
+    "Walk": "walk_neutral_01",
+    "Run": "run_neutral_01",
+    "Cheer": "m_cheer_04",
+    "Wave": "wave_01",
+    "Clap": "claphands_01",
+    "Laugh": "gestic_laugh_low",
+    "Shrug": "gestic_shrug_01",
+    "Talk": "gestic_talk_neutral_01",
+    "Dance": "dancing_neutral",
+    "Sit down": "sit_down_chair_01",
+    "Sit": "sit_chair_idle_look_around",
+    "Stand up": "sit_stand_up_chair_01"
+  }
+}

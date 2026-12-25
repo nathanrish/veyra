@@ -23,7 +23,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 11 | Act a move in front of a webcam, and a character does it. Film the scene with a phone that you carry around | [Built](specs/phase-11-direct-it.md). Still to be tried on real phones |
 | 12 | Your style: Veyra learns the look of your scenes and gives it to others | [Built](specs/phase-12-your-style.md). Still to be tried blind by people |
 | 13 and 14 | Guests, objects from photos | [Planned](specs/the-six-features.md), not built |
-| 16 | Ready-made characters: nine rigged and animated ones by [KayKit](https://kaylousberg.com) (CC0), picked from pictures | [Built](specs/phase-16-ready-made-characters.md). Realistic people are next |
+| 16 | Ready-made characters: twelve everyday people from [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT) and nine fantasy ones by [KayKit](https://kaylousberg.com) (CC0), rigged, animated and picked from pictures | [Built](specs/phase-16-ready-made-characters.md) |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -40,6 +40,7 @@ npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
 npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist
 npm run characters -- <folder>  # makes the ready-made characters again from KayKit's files, see the script
+npm run people -- <folder> <made>  # and the people from Rocketbox's, which needs Blender
 npm run character-pictures      # and their pictures, after a build
 npm run pictures   # takes the playground's scene pictures again, after a build
 npm run size       # fails if the player passes 250 KB compressed
