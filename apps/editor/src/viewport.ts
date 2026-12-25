@@ -31,6 +31,9 @@ const MARKS: Record<Item['by'], number> = { here: 0x7aa2ff, there: 0x62cf8a, bot
 /** Closer than this to the free camera, a camera in the scene would only fill the picture with its own lines. */
 const TOO_CLOSE = 0.8;
 
+/** A style that is being tried is drawn, although it is not in the scene yet. */
+const drawn = ({ scene, styling }: EditorState): Scene => (styling && !styling.before ? styling.scene : scene);
+
 export type Acted = { tracks: readonly Track[]; time: number } | { pose: () => void };
 
 /** The 3D editing view: the shared scene drawing, plus a free camera, handles and a selection box. */
@@ -356,15 +359,16 @@ export class Viewport {
   #sync(state: EditorState): void {
     const before = this.#shown;
     this.#shown = state;
-    if (state.scene !== before.scene) {
-      if (this.#live) this.#live.update(this.#staged(state.scene)); else this.#view.update(state.scene, this.store.models);
+    const scene = drawn(state), changed = scene !== drawn(before);
+    if (changed) {
+      if (this.#live) this.#live.update(this.#staged(scene)); else this.#view.update(scene, this.store.models);
       this.#bound = null; // Objects may have been rebuilt.
     }
     if (this.#other && state.compare && state.compare !== before.compare) {
       if (state.compare.scene !== before.compare?.scene) this.#other.view.update(state.compare.scene, this.store.models);
       this.#markDifferences();
     }
-    if (!this.#live && (state.scene !== before.scene || state.timelineId !== before.timelineId)) this.#pose();
+    if (!this.#live && (changed || state.timelineId !== before.timelineId)) this.#pose();
     if (state.scene.cameras !== before.scene.cameras) this.#syncMarkers();
     if (state.scene.nodes !== before.scene.nodes) this.#syncLamps();
     // Stepping out of a camera leaves the free view where it stood, ready to be adjusted from there.
@@ -374,7 +378,7 @@ export class Viewport {
       this.#orbit.update();
     }
     const shaped = this.store.shaped;
-    if (state.scene !== before.scene || state.shaping !== before.shaping || state.selection !== before.selection) {
+    if (changed || state.shaping !== before.shaping || state.selection !== before.selection) {
       if (shaped) this.#shape.show(this.#view.object(shaped.id), meshOf(shaped), state.shaping!); else this.#shape.hide();
     }
     this.#handles.setSpace(shaped ? 'local' : 'world');

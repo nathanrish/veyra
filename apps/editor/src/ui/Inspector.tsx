@@ -14,6 +14,7 @@ import { Reactions } from './Reactions.tsx';
 /** Fetched when someone acts or films, since few visits need them. */
 const ActPanel = lazy(() => import('./ActPanel.tsx'));
 const FilmPanel = lazy(() => import('./FilmPanel.tsx'));
+const StylePanel = lazy(() => import('./StylePanel.tsx'));
 
 interface Props { store: EditorStore; state: EditorState; viewport: Viewport | null }
 
@@ -26,6 +27,7 @@ export function Inspector({ store, state, viewport, onPlay }: Props & { onPlay: 
   return (
     <section className="panel inspector" aria-label="Properties">
       {state.filming && viewport ? <Suspense><FilmPanel {...{ store, state, viewport }} /></Suspense>
+        : state.styling ? <Suspense><StylePanel {...{ store, state }} styling={state.styling} /></Suspense>
         : store.shaped ? <ShapePanel key={store.shaped.id} {...{ store, node: store.shaped, shaping: state.shaping! }} />
         : node && viewport && state.acting === node.id ? <Suspense><ActPanel key={node.id} {...{ store, viewport, node }} /></Suspense>
         : node ? <NodePanel key={node.id} {...{ store, state, viewport, node }} />
@@ -105,7 +107,8 @@ function NodePanel({ store, state, viewport, node }: Props & { node: SceneNode }
             onChange={(intensity) => change('Adjust', { light: { ...light, intensity } }, 'intensity')} />}
         </Field>
       </>}
-      {mode === 'look' && !shape && !light && <p className="quiet">{node.asset ? 'A model brings its own materials.' : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'look' && !shape && !light && <p className="quiet">{node.asset ? `A model brings its own materials.${node.finish ? ' Your style has changed how rough they are.' : ''}` : 'A group has no surface. Select something inside it.'}</p>}
+      {mode === 'look' && !light && <button onClick={() => store.startStyling(node.id)}>Use my style on this</button>}
       {mode === 'animate' && <p className="quiet">{animating
         ? `Changes here are recorded into ${store.timelineName(state.timelineId!)} at the playhead.`
         : 'Press a movement above, or start a new animation below to record your own.'}</p>}
@@ -161,6 +164,7 @@ function ScenePanel({ store, state, viewport }: Props) {
       <p className="quiet">{animating ? 'Select something to record how it moves. To record a camera move, turn the view and press Use the current view.'
         : mode === 'animate' ? 'Select something, then make it spin, bob or pulse with one press. Or start a new animation below and record your own.'
           : 'Select a shape to give it a material, or a light to change it.'}</p>
+      {mode === 'look' && <button className="my-style" title="Learn how your scenes look, and give this one the same look" onClick={() => store.startStyling(null)}>Your style</button>}
       {!animating && <>
         <h2>Surroundings</h2>
         <ColorField label="Background" value={scene.background} onDone={done}

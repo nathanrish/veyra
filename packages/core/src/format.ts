@@ -147,6 +147,8 @@ const node = z.strictObject({
   parts: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
   /** What it leaves out of that. */
   without: z.optional(z.array(place).check(z.minLength(1), z.maxLength(MOST_PARTS))),
+  /** How rough the surfaces of its model are instead, and how far they go there. Where a texture of the model decides that, the texture stays. */
+  finish: z.optional(z.strictObject({ roughness: unit, share: z._default(unit, 1) })),
   shape: z.optional(shape),
   light: z.optional(light),
   /** Its part in a game: it blocks, it drops, or it only notices being touched. */
@@ -459,6 +461,7 @@ export function findBrokenReferences(scene: Scene): string[] {
     if (n.kind?.is === 'car' && new Set(n.kind.wheels).size < n.kind.wheels.length) problems.push(`car "${n.id}" uses a wheel twice`);
     if (n.kind?.is === 'character' && !n.asset) problems.push(`character "${n.id}" needs a model`);
     if ((n.parts || n.without) && !n.asset) problems.push(`"${n.id}" shows parts of a model, but has none`);
+    if (n.finish && !n.asset) problems.push(`"${n.id}" has a finish for a model, but no model`);
     if (n.asset && !assets.has(n.asset)) problems.push(`node "${n.id}" uses missing asset "${n.asset}"`);
     if (n.parent && !nodes.has(n.parent)) problems.push(`node "${n.id}" has missing parent "${n.parent}"`);
     const seen = new Set([n.id]);

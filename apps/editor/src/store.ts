@@ -5,6 +5,8 @@ import {
 } from '@veyra/core';
 import { building, facesOf, filesIn, Making, MOST_VERSIONS, parseRecipe, resultsOf, same, shapeOp, spentIds, startWith, type Op, type Recipe, type Result, type Step, type Work } from '@veyra/core/recipe';
 import { broughtIn, deleteVersion, mergingWith, openOf, openVersion, renameVersion, startVersion, versionsOf, type Merging, type Side } from '@veyra/core/versions';
+import { atPace, learn, lookOf, styled, type Look } from '@veyra/core/style';
+import { SCENES } from '@veyra/scenes';
 import { readModel, type Model } from '@veyra/player/models';
 import { Box3, Vector3 } from 'three';
 import { Clock } from './clock.ts';
@@ -14,6 +16,7 @@ import { inMode, meshOf, partsIn, type Mode, type Movement3, type Operation, typ
 import { plain, takenOut, working } from './recognise/apply.ts';
 import type { Guess } from './recognise/index.ts';
 import { Imported } from './recognise/models.ts';
+import { StyleShelf } from './styles.ts';
 import { ConflictError, ProjectStorage, type ProjectSummary } from './storage.ts';
 
 export type Tool = 'translate' | 'rotate' | 'scale';
@@ -62,6 +65,8 @@ export interface EditorState {
   acting: string | null;
   /** The scene is being filmed with a phone. */
   filming: boolean;
+  /** A style being tried on the scene, or on one thing in it. It is only shown until it is kept. */
+  styling: { on: string | null; amount: number; /** Shows the scene without it. */ before: boolean; look: Look | null; scene: Scene } | null;
   tool: Tool;
   /** Which step of the work is being done. It decides which tools are on screen, and never changes the scene. */
   mode: WorkMode;
@@ -113,13 +118,16 @@ export class EditorStore {
   readonly files = new Map<string, ArrayBuffer>();
   readonly models = new Map<string, Model>();
   readonly clock = new Clock();
+  /** The styles that the author has learned or was given. */
+  readonly styles = new StyleShelf();
 
   private constructor(storage: ProjectStorage | null) {
     this.#storage = storage;
+    this.styles.subscribe(() => this.#restyle({}));
     this.#making = new Making(startWith(parseScene(STARTER)));
     this.#state = {
       projectId: '', scene: this.#making.scene, steps: this.#making.recipe.steps, results: this.#making.results, look: null, step: null, mending: null, history: false, selection: null, part: null, timelineId: null,
-      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, filming: false, looked: 0,
+      ...versionsState(this.#making.recipe), compare: null, pressing: null, trying: null, acting: null, filming: false, styling: null, looked: 0,
       panel: null, through: null, shaping: null, tool: 'translate', mode: 'shape', running: null,
       save: storage ? 'saved' : 'off', undoLabel: null, redoLabel: null, notice: null,
     };
@@ -271,7 +279,7 @@ export class EditorStore {
     const { scene: standing, grounds } = NEEDS_GROUND.has(is) ? grounded(next, id) : { scene: next, grounds: '' };
     // A new switch works the nearest thing that no other one does, so that it does something at once.
     const joined = is === 'switch' ? nearestToJoin(standing, id) : null;
-    const scene = joined ? join(standing, id, [joined.id]) : standing;
+    const scene = this.#mine(joined ? join(standing, id, [joined.id]) : standing, id);
     this.commit(`Add ${nameOfKind(is).toLowerCase()}`, scene);
     this.select(id);
     if (grounds) this.notify(`${grounds} became solid too, so the ${nameOfKind(is).toLowerCase()} has something to stand on.`);
@@ -476,7 +484,7 @@ export class EditorStore {
     if (journey.length >= MOST_STOPS) return this.notify(`A journey can have up to ${MOST_STOPS} stops.`);
     const at = camera ?? (cameras.find((c) => !journey.some((s) => s.camera === c.id)) ?? cameras[0])?.id;
     if (!at) return;
-    this.setJourney('Add stop', [...journey, { camera: at, arrive: { seconds: 1.5, ease: 'inOut' }, next: { event: 'after', seconds: 2 } }]);
+    this.setJourney('Add stop', [...journey, { camera: at, arrive: { seconds: this.#pace ?? 1.5, ease: 'inOut' }, next: { event: 'after', seconds: 2 } }]);
     this.openPanel('journey');
   }
 
@@ -504,7 +512,7 @@ export class EditorStore {
   addMovement(node: string, movement: Movement, label: string): void {
     const { scene, id } = addMovement(this.#state.scene, node, movement, this.#spent);
     const name = `${this.nameOf(node)} ${label.toLowerCase()}`.slice(0, 60);
-    this.commit(`${label} ${this.nameOf(node)}`, updateTimeline(scene, id, { name }));
+    this.commit(`${label} ${this.nameOf(node)}`, updateTimeline(scene, id, { ...(this.#pace ? atPace(scene.timelines.find((t) => t.id === id)!, this.#pace) : {}), name }));
     this.openTimeline(id);
     this.togglePlay();
   }
@@ -786,7 +794,7 @@ export class EditorStore {
   add(node: NewNode): string | null {
     if (node.light?.type === 'lamp' && !this.#lampFits()) return null;
     const { scene, id } = addNode(this.#state.scene, node, this.#spent);
-    this.commit(`Add ${node.name ?? 'object'}`, scene);
+    this.commit(`Add ${node.name ?? 'object'}`, this.#mine(scene, id));
     this.select(id);
     return id;
   }
@@ -837,13 +845,63 @@ export class EditorStore {
     const { scene, id } = addNode(this.#state.scene, {
       name, asset, position: [at[0], round(-box.min.y * scale), at[2]], scale: [scale, scale, scale],
     }, this.#spent);
-    this.commit(`Import ${name}`, { ...scene, assets: [...scene.assets, { id: asset, file: path }] });
+    this.commit(`Import ${name}`, this.#mine({ ...scene, assets: [...scene.assets, { id: asset, file: path }] }, id));
     this.select(id);
     const mb = file.size / 1024 / 1024;
     if (mb > 5) this.notify(`${name} is ${mb.toFixed(0)} MB, which will be slow to load on a phone.`);
     else if (resize) this.notify(`${name} was ${Number(size.toPrecision(2))} units across, so it was resized to fit. You can change its scale.`);
     // A model that cannot be looked at is still a model.
     await this.#recognise(id).catch((e) => console.error(`${name} could not be looked at.`, e));
+  }
+
+  // The author's own style
+
+  /** Tries the open style on the scene, or on one thing in it. */
+  startStyling(on: string | null): void {
+    this.stopPlay();
+    this.lookAt(null);
+    this.stopComparing();
+    this.#making.seal();
+    this.#set({ selection: on, part: null, panel: null, shaping: null, through: null });
+    this.#set({ styling: { on, amount: 1, before: false, look: null, scene: this.#state.scene } });
+    this.#restyle({});
+  }
+  stopStyling(): void { this.#set({ styling: null }); }
+  tryStyle(change: { amount?: number; before?: boolean }): void { this.#restyle(change); }
+  #restyle(change: { amount?: number; before?: boolean }): void {
+    if (!this.#state?.styling) return;
+    const { open } = this.styles.state, now = { ...this.#state.styling, ...change }, look = open && lookOf(open.style);
+    this.#set({ styling: { ...now, look, scene: look ? styled(this.#state.scene, look, now.amount, { only: now.on ?? undefined }) : this.#state.scene } });
+  }
+  /** Makes what is shown one step of the history. */
+  keepStyle(): void {
+    const { styling } = this.#state, { open } = this.styles.state;
+    if (!styling?.look || !open || !styling.amount) return;
+    const { on, look, amount } = styling, what = on === null ? 'the scene' : this.nameOf(on);
+    if (this.#make(`Use “${open.style.name}” on ${what}`, { do: 'style', look, amount, ...(on === null ? {} : { only: on }) })) {
+      this.#set({ styling: null, notice: null });
+      this.#afterHistory();
+      this.notify(`${on === null ? 'The scene' : what} has the look of “${open.style.name}” now. Undo takes it back, and the history lets you change how much.`);
+    }
+  }
+  /** Something new, in the author's style if they asked for that. */
+  #mine(scene: Scene, id: string): Scene {
+    const { fresh } = this.styles.state;
+    return fresh ? styled(scene, lookOf(fresh.style), 1, { only: id }) : scene;
+  }
+  get #pace(): number | undefined { const { fresh } = this.styles.state; return fresh ? lookOf(fresh.style).pace : undefined; }
+
+  /** Every project that a style could be learned from. What came with Veyra says nothing about its author until it is changed. */
+  async teachers(): Promise<(ProjectSummary & { own: boolean })[]> {
+    await this.flush();
+    return ((await this.#storage?.scenes()) ?? []).map(({ scene, ...project }) => ({ ...project, own: !cameWithVeyra(scene) }));
+  }
+  /** Learns from projects: a new style, or the open one again. */
+  async learnStyle(projects: readonly string[], again: boolean): Promise<void> {
+    await this.flush();
+    const scenes = ((await this.#storage?.scenes()) ?? []).filter((p) => projects.includes(p.id) && !cameWithVeyra(p.scene)).map((p) => p.scene);
+    const { open } = this.styles.state;
+    if (again && open) this.styles.change(learn(scenes, open.style)); else this.styles.add(learn(scenes));
   }
 
   // Projects
@@ -875,9 +933,10 @@ export class EditorStore {
     return { name: this.fileName(PROJECT_FILE_SUFFIX), bytes: packProject(this.finished, this.files, this.#making.recipe) };
   }
 
-  /** The project's name as a file name. */
-  fileName(ending: string): string {
-    return (this.#state.scene.name.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'scene') + ending;
+  styleFileName(name: string): string { return this.fileName('.veyra-style.json', name || 'style'); }
+  /** The project's name as a file name, or another one. */
+  fileName(ending: string, name = this.#state.scene.name): string {
+    return (name.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'scene') + ending;
   }
 
   /** Does the steps of a saved project again. If they do not lead to the saved scene, that scene is kept, as the first step. */
@@ -973,13 +1032,14 @@ export class EditorStore {
       through: through && (through === CAMERA ? open : exists(through)) ? through : null,
       ...(lost ? { running: null, notice: { text: 'There is no player any more, so play stopped.', bad: false } } : {}),
     });
+    this.#restyle({});
     this.#scheduleSave();
   }
 
   #set(change: Partial<EditorState>): void {
     // Whoever goes on to something else has finished choosing a part, and trying things out.
     const elsewhere = ELSEWHERE.some((key) => key in change && change[key] !== this.#state[key]) || change.shaping;
-    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null, filming: false } : {}), ...change };
+    this.#state = { ...this.#state, ...(elsewhere ? { pressing: null, trying: null, acting: null, filming: false, styling: null } : {}), ...change };
     for (const listener of this.#listeners) listener();
   }
 }
@@ -995,6 +1055,16 @@ const SEVERAL: Partial<Record<KindName, string>> = { door: 'doors', fan: 'fans',
 export const canBeSeveral = (is: KindName): boolean => is in SEVERAL || is === 'drawer';
 /** A kind in the middle of a sentence. */
 export const aKind = (is: KindName): string => (is === 'cloth' || is === 'glass' ? is : is === 'drawer' ? 'a chest of drawers' : `a ${is}`);
+
+/** A scene without its names, which say nothing about how it looks. */
+const nameless = (scene: Scene): object => ({ ...scene, name: '', nodes: scene.nodes.map(({ name: _, ...n }) => n) });
+let ours: object[] | null = null;
+/** Whether a scene is still as Veyra gave it out. */
+function cameWithVeyra(scene: Scene): boolean {
+  ours ??= [STARTER, ...SCENES.map((s) => s.scene)].map((s) => nameless(parseScene(s)));
+  const it = nameless(scene);
+  return ours.some((o) => same(o, it));
+}
 
 const versionsState = (recipe: Recipe): Pick<EditorState, 'versions' | 'version'> =>
   ({ version: openOf(recipe).id, versions: versionsOf(recipe).map(({ id, name, steps }) => ({ id, name, steps: steps.length })) });

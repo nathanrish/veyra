@@ -4,6 +4,7 @@ import { lastKeyTime, removeTimeline } from './animate.ts';
 import { findBrokenReferences, findMisfits, parseScene, type Scene } from './format.ts';
 import { paintFaces, ShapeError, type Mesh } from './mesh.ts';
 import { describe, find, meshOf, moveParts, namedWork, namesOf, operate, setNames, type Lost, type Movement3, type Parts, type Signs } from './parts.ts';
+import { lookSchema, styled, type Look } from './style.ts';
 
 /**
  * How a scene was made: every change to it, in order. Doing the steps again gives the scene, so an early one
@@ -33,7 +34,9 @@ export type Op =
   | { do: 'change'; edits: Edit[] }
   | { do: 'remove'; list: Listed; id: string }
   | { do: 'copy'; id: string; as: Record<string, string> }
-  | { do: 'shape'; node: string; target: Signs; work: Work };
+  | { do: 'shape'; node: string; target: Signs; work: Work }
+  /** Gives everything the look of a style, or one thing and what is inside it. */
+  | { do: 'style'; look: Look; amount: number; only?: string };
 export const MOST_VERSIONS = 10;
 /** Only a file made to do harm has more. */
 const MOST_STEPS = 20_000;
@@ -287,6 +290,10 @@ function perform({ id, op }: Step, before: Scene): Scene {
       keysBeside.set(scene.interactions, [...old, ...before.interactions.flatMap(({ when }, i) => ('node' in when && inside.has(when.node) ? [`${id}.${old[i]}`] : []))]);
       return checked(scene, before);
     }
+    case 'style': {
+      if (op.only !== undefined && !before.nodes.some((n) => n.id === op.only)) throw gone('What it styles is not there any more.');
+      return checked(carryAll(before, styled(before, op.look, op.amount, { only: op.only, step: id }), id), before);
+    }
     case 'shape': {
       const node = before.nodes.find((n) => n.id === op.node);
       if (!node?.shape) throw gone('The shape it works on is not there any more.');
@@ -382,6 +389,7 @@ const stepSchema = z.strictObject({
     z.strictObject({ do: z.literal('change'), edits: z.array(z.strictObject({ at: z.array(word), to: z.optional(z.unknown()), gone: z.optional(z.literal(true)), after: z.optional(z.nullable(word)), order: z.optional(z.array(word)) })) }),
     z.strictObject({ do: z.literal('remove'), list: z.enum(LISTS), id: word }),
     z.strictObject({ do: z.literal('copy'), id: word, as: z.record(word, word) }),
+    z.strictObject({ do: z.literal('style'), look: lookSchema, amount: z.number().check(z.gte(0), z.lte(1)), only: z.optional(word) }),
     z.strictObject({
       do: z.literal('shape'), node: word,
       target: z.strictObject({

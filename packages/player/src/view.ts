@@ -314,6 +314,30 @@ export class SceneView {
       material.emissiveIntensity = node.shape.glow;
       setOpacity(material, node.shape.opacity);
     }
+    if (node.asset) this.#finish(object, node);
+  }
+
+  /** Makes the surfaces of a model rougher or smoother. Copies of a model share their materials, so this one gets its own. */
+  #finish(object: Object3D, { finish }: SceneNode): void {
+    if (!finish && !object.userData.finished) return;
+    object.userData.finished = true;
+    const visit = (o: Object3D): void => {
+      if (o !== object && o.userData.veyraId) return; // Something else that is inside it.
+      if (o instanceof Mesh) {
+        const { own } = o.userData as { own?: Material | Material[] };
+        const before = (o.userData.own = own ?? o.material) as Material | Material[];
+        const made = [before].flat().map((m) => {
+          if (!finish || !(m instanceof MeshStandardMaterial) || m.roughnessMap) return m;
+          const next = m.clone();
+          next.roughness = m.roughness + (finish.roughness - m.roughness) * finish.share;
+          return next;
+        });
+        for (const m of [o.material].flat() as Material[]) if (![before].flat().includes(m)) m.dispose();
+        o.material = Array.isArray(before) ? made : made[0]!;
+      }
+      o.children.forEach(visit);
+    };
+    visit(object);
   }
 
   #create(node: SceneNode): Object3D {
