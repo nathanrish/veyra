@@ -1,0 +1,48 @@
+Keep all data of a shape on undo
+
+Undo steps mark generated addresses with bit 63, which a 32-bit pointer loses.
+What was left could be null or the same as another address, so undo dropped the
+first layer of some shapes, such as their texture layout.
+
+diff --git a/source/blender/blenloader/intern/writefile.cc b/source/blender/blenloader/intern/writefile.cc
+index 5d6d08d..b631bf1 100644
+--- a/source/blender/blenloader/intern/writefile.cc
++++ b/source/blender/blenloader/intern/writefile.cc
+@@ -641,6 +641,10 @@ static uint64_t get_stable_pointer_hint_for_id(const ID &id, const bool is_undo)
+      * #stable_id_from_hint also shifts further the generated values by 4, and some of the most
+      * significant bits are also reserved for flags, like the #generated_address_id_on_undo_flag
+      * one). */
++    if constexpr (sizeof(void *) == 4) {
++      /* Shifted like that, all UIDs with the same lowest 8 bits would start at the same address. */
++      return XXH3_64bits(&id.session_uid, sizeof(id.session_uid));
++    }
+     return uint64_t(id.session_uid) << 20;
+   }
+ 
+@@ -806,8 +810,12 @@ static void write_bhead(WriteData *wd, const BHead &bhead)
+ 
+ /**
+  * This bit is used to mark address ids that are generated for pointers during undo (when writing
+- * undo steps, most addresses are used as-is). */
+-constexpr uint64_t generated_address_id_on_undo_flag = uint64_t(1) << 63;
++ * undo steps, most addresses are used as-is).
++ *
++ * Address ids are stored as pointers, so on 32 bit builds the upper half is lost. There, the lowest
++ * bit is used instead: real addresses of allocated memory are always even. */
++constexpr uint64_t generated_address_id_on_undo_flag = sizeof(void *) == 4 ? uint64_t(1) :
++                                                                             uint64_t(1) << 63;
+ /** Mask to remove bits form the generated hash values used as stable addresses. */
+ constexpr uint64_t generated_address_id_mask = generated_address_id_on_undo_flag;
+ 
+@@ -816,6 +824,11 @@ static uint64_t stable_id_from_hint(const uint64_t hint)
+   /* Add a stride. This is not strictly necessary but may help with debugging later on because it's
+    * easier to identify bad ids. */
+   uint64_t stable_id = hint << 4;
++  if constexpr (sizeof(void *) == 4) {
++    /* Drop what a pointer can't hold here, so that ids which only differ there are seen as a
++     * collision, and one that becomes null is replaced. */
++    stable_id = uint32_t(stable_id);
++  }
+   if (stable_id == 0) {
+     /* Null values are reserved for nullptr. */
+     stable_id = (1 << 4);

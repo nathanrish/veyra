@@ -1,0 +1,698 @@
+Send only the changed part of a shape to the page
+
+An edit answered with the whole mesh, which took about half of its time on a
+large one. Every triangle now keeps its place in the page's buffer until it
+changes, and only the places that changed are sent. Also runs a script with an
+answer or an error, and tells which shapes were evaluated again. These calls
+give promises: an edit that needs a new thread never returned while the
+engine's first thread waited for it.
+
+diff --git a/source/creator/CMakeLists.txt b/source/creator/CMakeLists.txt
+index 3bd474d..9120f77 100644
+--- a/source/creator/CMakeLists.txt
++++ b/source/creator/CMakeLists.txt
+@@ -152,7 +152,8 @@ set(SRC
+ # The embind API of the headless WebAssembly builds; the final link adds
+ # -lembind (blender-wasm: scripts/link_blender_headless.sh).
+ if(EMSCRIPTEN AND WITH_HEADLESS)
+-  list(APPEND SRC bw_api.cc)
++  list(APPEND SRC bw_api.cc shape_changes.hh)
++  list(APPEND LIB PRIVATE bf::extern::xxhash)
+ endif()
+ 
+ if(CMAKE_GENERATOR MATCHES "^Visual Studio.+")
+diff --git a/source/creator/bw_api.cc b/source/creator/bw_api.cc
+index 70fe21d..d9567e2 100644
+--- a/source/creator/bw_api.cc
++++ b/source/creator/bw_api.cc
+@@ -19,6 +19,18 @@
+  *                          project's MeshData (glTF space, unindexed, grouped
+  *                          by material); its arrays view wasm memory until the
+  *                          next bwMesh call
++ *   bwRun(source)          runs a Python script, returns what it stored in `result`
++ *                          or its error, as JSON
++ *   bwTouched()            names of `all` mesh objects, and of those that were
++ *                          evaluated again, renamed or added since the last
++ *                          call: `touched`
++ *   bwChanges(name, version)  the triangles that changed since the version the
++ *                          page has, see shape_changes.hh; everything when the
++ *                          page has no version or an unknown one
++ *   bwFaceAt(name, place)  the face of the evaluated shape that is drawn there
++ *
++ * bwRun, bwTouched, bwChanges and bwFaceAt give promises. Await one before
++ * the next call, and copy the arrays of bwChanges at once.
+  *
+  * Every call runs on Blender's thread between requests: the server's poll
+  * loop (creator.cc, BLENDER_WASM_POLL) attaches the context and, in the
+@@ -44,10 +56,14 @@
+ #    include <pthread.h>
+ #  endif
+ 
++#  include "BLI_array.hh"
+ #  include "BLI_listbase_iterator.hh"
++#  include "BLI_map.hh"
++#  include "BLI_math_vector_c.hh"
+ #  include "BLI_math_vector_types.hh"
+ #  include "BLI_span.hh"
+ #  include "BLI_string.hh"
++#  include "BLI_task.hh"
+ #  include "BLI_utildefines.hh"
+ 
+ #  include "BKE_attribute.hh"
+@@ -56,7 +72,9 @@
+ #  include "BKE_idprop.hh"
+ #  include "BKE_main.hh"
+ #  include "BKE_mesh.hh"
++#  include "BKE_mesh_wrapper.hh"
+ #  include "BKE_object.hh"
++#  include "BKE_object_types.hh"
+ 
+ #  include "DEG_depsgraph.hh"
+ #  include "DEG_depsgraph_query.hh"
+@@ -70,6 +88,10 @@
+ 
+ #  include "WM_api.hh"
+ 
++#  include <xxhash.h>
++
++#  include "shape_changes.hh"
++
+ #  ifdef WITH_PYTHON
+ #    include "BPY_extern_run.hh"
+ #  endif
+@@ -95,17 +117,66 @@ template<typename T> static T on_blender(std::function<T()> fn)
+   return fn();
+ }
+ 
++/**
++ * The same without making the caller wait: gives a JS promise. While the caller's thread is
++ * blocked it can't start new threads, so a call that needs one, such as `import numpy` or a first
++ * heavy modifier, would never return.
++ */
++template<typename T>
++static emscripten::val promise_on_blender(std::function<T()> fn,
++                                          std::function<emscripten::val(T &)> to_js)
++{
++  using emscripten::val;
++#  ifdef __EMSCRIPTEN_PTHREADS__
++  if (!pthread_equal(pthread_self(), g_thread)) {
++    struct Call {
++      std::function<T()> fn;
++      std::function<val(T &)> to_js;
++      val resolvers;
++      T result{};
++    };
++    Call *call = new Call{
++        std::move(fn), std::move(to_js), val::global("Promise").call<val>("withResolvers")};
++    const val promise = call->resolvers["promise"];
++    g_queue.proxyCallback(
++        g_thread,
++        [call]() { call->result = call->fn(); },
++        [call]() {
++          call->resolvers.template call<void>("resolve", call->to_js(call->result));
++          delete call;
++        },
++        [call]() {
++          call->resolvers.template call<void>("reject", val("Blender's thread has ended"));
++          delete call;
++        });
++    return promise;
++  }
++#  endif
++  T result = fn();
++  return val::global("Promise").call<val>("resolve", to_js(result));
++}
++
+ /* --- JSON ------------------------------------------------------------------ */
+ static std::string json_string(const std::string &s)
+ {
+   std::string out = "\"";
+   for (const char c : s) {
+     switch (c) {
+-      case '"': out += "\\\""; break;
+-      case '\\': out += "\\\\"; break;
+-      case '\n': out += "\\n"; break;
+-      case '\r': out += "\\r"; break;
+-      case '\t': out += "\\t"; break;
++      case '"':
++        out += "\\\"";
++        break;
++      case '\\':
++        out += "\\\\";
++        break;
++      case '\n':
++        out += "\\n";
++        break;
++      case '\r':
++        out += "\\r";
++        break;
++      case '\t':
++        out += "\\t";
++        break;
+       default:
+         if (static_cast<unsigned char>(c) < 0x20) {
+           char esc[8];
+@@ -322,7 +393,8 @@ static std::string call(std::string idname, emscripten::val js_props)
+ {
+   std::vector<std::pair<std::string, Value>> props;
+   if (js_props.typeOf().as<std::string>() == "object" && !js_props.isNull()) {
+-    const emscripten::val keys = emscripten::val::global("Object").call<emscripten::val>("keys", js_props);
++    const emscripten::val keys = emscripten::val::global("Object").call<emscripten::val>("keys",
++                                                                                         js_props);
+     const int n = keys["length"].as<int>();
+     for (int i = 0; i < n; i++) {
+       const std::string key = keys[i].as<std::string>();
+@@ -377,11 +449,16 @@ static std::string bw_id_of(const Object *ob)
+ static const char *object_kind(const Object *ob)
+ {
+   switch (ob->type) {
+-    case OB_MESH: return "mesh";
+-    case OB_EMPTY: return "empty";
+-    case OB_LAMP: return "light";
+-    case OB_CAMERA: return "camera";
+-    default: return "other";
++    case OB_MESH:
++      return "mesh";
++    case OB_EMPTY:
++      return "empty";
++    case OB_LAMP:
++      return "light";
++    case OB_CAMERA:
++      return "camera";
++    default:
++      return "other";
+   }
+ }
+ 
+@@ -402,13 +479,26 @@ static std::string objects()
+       out += "{\"id\":" + (id.empty() ? std::string("null") : json_string(id));
+       out += ",\"name\":" + json_string(id_name(&ob->id));
+       out += ",\"kind\":" + json_string(object_kind(ob));
+-      out += ",\"parent\":" + (ob->parent ? json_string(parent.empty() ? id_name(&ob->parent->id) : parent) : std::string("null"));
++      out += ",\"parent\":" +
++             (ob->parent ? json_string(parent.empty() ? id_name(&ob->parent->id) : parent) :
++                           std::string("null"));
+       out += "}";
+     }
+     return out + "]";
+   });
+ }
+ 
++/** The evaluated mesh. In Edit Mode it can still be a BMesh, whose arrays are empty until asked.
++ */
++static const Mesh *finished_mesh(const Object *ob_eval)
++{
++  Mesh *mesh = const_cast<Mesh *>(BKE_object_get_evaluated_mesh(ob_eval));
++  if (mesh) {
++    BKE_mesh_wrapper_ensure_mdata(mesh);
++  }
++  return mesh;
++}
++
+ /* --- evaluated mesh ---------------------------------------------------------- */
+ struct MeshView {
+   bool ok = false;
+@@ -436,7 +526,7 @@ static MeshView read_mesh(const std::string &key)
+   }
+   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(g_context);
+   const Object *ob_eval = DEG_get_evaluated(depsgraph, found);
+-  const Mesh *mesh = ob_eval ? BKE_object_get_evaluated_mesh(ob_eval) : nullptr;
++  const Mesh *mesh = ob_eval ? finished_mesh(ob_eval) : nullptr;
+   if (!mesh) {
+     return view;
+   }
+@@ -452,7 +542,7 @@ static MeshView read_mesh(const std::string &key)
+   const VArray<float2> uvs = uv_name.is_empty() ?
+                                  VArray<float2>() :
+                                  *attributes.lookup<float2>(uv_name, bke::AttrDomain::Corner);
+-  view.has_uv = bool(uvs);
++  view.has_uv = uvs && !uvs.is_empty();
+ 
+   /* Triangles in material order (a counting sort), then emitted unindexed. */
+   int max_slot = 0;
+@@ -522,6 +612,278 @@ static emscripten::val mesh(std::string key)
+   return out;
+ }
+ 
++/* --- changed parts of a shape ------------------------------------------------ */
++
++/** Floats of a triangle: three positions, three normals, three texture coordinates. */
++static constexpr int floats_in_triangle = 9 + 9 + 6;
++
++/** What the page has of one object. */
++struct SentShape {
++  int version = 0;
++  bool has_uv = false;
++  shape_changes::Places places;
++};
++
++struct Changes {
++  bool ok = false;
++  bool whole = false;
++  int version = 0;
++  bool has_uv = false;
++  int size = 0;
++  int triangles = 0;
++  Vector<int> ranges; /* material, first place, count, ... */
++};
++
++/** By `session_uid`: names can change, and undo replaces the objects themselves. */
++static Map<uint32_t, SentShape> g_sent;
++static Map<uint32_t, std::pair<uint64_t, std::string>> g_touched; /* When evaluated, and name. */
++static int g_version = 0;
++static Vector<int> g_places;
++static Vector<float> g_changed_positions, g_changed_normals, g_changed_uvs;
++
++static Object *find_mesh_object(const std::string &key)
++{
++  if (!g_context || !G_MAIN) {
++    return nullptr;
++  }
++  for (Object &ob : G_MAIN->objects) {
++    if (ob.type == OB_MESH && (id_name(&ob.id) == key || bw_id_of(&ob) == key)) {
++      return &ob;
++    }
++  }
++  return nullptr;
++}
++
++static Changes read_changes(const std::string &key, const int page_version)
++{
++  Changes result;
++  Object *ob = find_mesh_object(key);
++  if (!ob) {
++    return result;
++  }
++  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(g_context);
++  Object *ob_eval = DEG_get_evaluated(depsgraph, ob);
++  const Mesh *mesh = ob_eval ? finished_mesh(ob_eval) : nullptr;
++  if (!mesh) {
++    return result;
++  }
++  const Span<float3> positions = mesh->vert_positions();
++  const Span<int> corner_verts = mesh->corner_verts();
++  const Span<int3> tris = mesh->corner_tris();
++  const Span<int> tri_faces = mesh->corner_tri_faces();
++  const Span<float3> normals = mesh->corner_normals();
++  const bke::AttributeAccessor attributes = mesh->attributes();
++  const VArraySpan<int> materials = *attributes.lookup_or_default<int>(
++      "material_index", bke::AttrDomain::Face, 0);
++  const StringRefNull uv_name = mesh->active_uv_map_name();
++  VArraySpan<float2> uvs;
++  if (!uv_name.is_empty()) {
++    if (const VArray<float2> found = *attributes.lookup<float2>(uv_name, bke::AttrDomain::Corner))
++    {
++      uvs = found;
++    }
++  }
++  const bool has_uv = !uvs.is_empty();
++
++  /* All that is drawn of a triangle, in glTF space like #read_mesh. */
++  auto read_triangle = [&](const int tri, float *r_floats) {
++    for (int k = 0; k < 3; k++) {
++      const int corner = tris[tri][k];
++      const float3 &position = positions[corner_verts[corner]];
++      const float3 &normal = normals[corner];
++      const float2 uv = has_uv ? uvs[corner] : float2(0.0f);
++      copy_v3_fl3(r_floats + k * 3, position.x, position.z, -position.y);
++      copy_v3_fl3(r_floats + 9 + k * 3, normal.x, normal.z, -normal.y);
++      r_floats[18 + k * 2] = uv.x;
++      r_floats[18 + k * 2 + 1] = has_uv ? 1.0f - uv.y : 0.0f;
++    }
++  };
++
++  Array<uint64_t> hashes(tris.size());
++  Array<int> tri_materials(tris.size());
++  threading::parallel_for(tris.index_range(), 4096, [&](const IndexRange range) {
++    float floats[floats_in_triangle];
++    for (const int tri : range) {
++      tri_materials[tri] = std::max(0, materials[tri_faces[tri]]);
++      read_triangle(tri, floats);
++      hashes[tri] = XXH3_64bits_withSeed(floats, sizeof(floats), uint64_t(tri_materials[tri]));
++    }
++  });
++
++  const uint32_t uid = ob->id.session_uid;
++  SentShape &sent = g_sent.lookup_or_add_default(uid);
++  /* Start again when the page has something else, and when most of its buffer is empty. */
++  result.whole = sent.version == 0 || sent.version != page_version || sent.has_uv != has_uv ||
++                 sent.places.size() >
++                     2 * int(tris.size()) + 16 * shape_changes::Places::block_size;
++  if (result.whole) {
++    sent = SentShape();
++    sent.has_uv = has_uv;
++  }
++  Vector<int> changed_tris;
++  sent.places.update(hashes, tri_materials, g_places, changed_tris);
++  if (result.whole || !changed_tris.is_empty()) {
++    /* Never repeated, so an answer that belongs to another shape is recognised. */
++    sent.version = ++g_version;
++  }
++
++  g_changed_positions.reinitialize(changed_tris.size() * 9);
++  g_changed_normals.reinitialize(changed_tris.size() * 9);
++  g_changed_uvs.reinitialize(has_uv ? changed_tris.size() * 6 : 0);
++  threading::parallel_for(changed_tris.index_range(), 4096, [&](const IndexRange range) {
++    float floats[floats_in_triangle];
++    for (const int i : range) {
++      if (changed_tris[i] == -1) {
++        std::fill_n(floats, floats_in_triangle, 0.0f);
++      }
++      else {
++        read_triangle(changed_tris[i], floats);
++      }
++      std::copy_n(floats, 9, g_changed_positions.data() + i * 9);
++      std::copy_n(floats + 9, 9, g_changed_normals.data() + i * 9);
++      if (has_uv) {
++        std::copy_n(floats + 18, 6, g_changed_uvs.data() + i * 6);
++      }
++    }
++  });
++
++  const Span<int> blocks = sent.places.blocks();
++  for (const int i : blocks.index_range()) {
++    if (i > 0 && blocks[i] == blocks[i - 1]) {
++      result.ranges.last() += shape_changes::Places::block_size;
++    }
++    else {
++      result.ranges.extend(
++          {blocks[i], i * shape_changes::Places::block_size, shape_changes::Places::block_size});
++    }
++  }
++  result.ok = true;
++  result.version = sent.version;
++  result.has_uv = has_uv;
++  result.size = sent.places.size();
++  result.triangles = int(tris.size());
++  return result;
++}
++
++static emscripten::val changes_to_js(const Changes &read)
++{
++  if (!read.ok) {
++    return emscripten::val::null();
++  }
++  using emscripten::typed_memory_view;
++  emscripten::val out = emscripten::val::object();
++  out.set("version", read.version);
++  out.set("whole", read.whole);
++  out.set("size", read.size);
++  out.set("triangles", read.triangles);
++  out.set("places", emscripten::val(typed_memory_view(g_places.size(), g_places.data())));
++  out.set(
++      "positions",
++      emscripten::val(typed_memory_view(g_changed_positions.size(), g_changed_positions.data())));
++  out.set("normals",
++          emscripten::val(typed_memory_view(g_changed_normals.size(), g_changed_normals.data())));
++  if (read.has_uv) {
++    out.set("uvs", emscripten::val(typed_memory_view(g_changed_uvs.size(), g_changed_uvs.data())));
++  }
++  emscripten::val ranges = emscripten::val::array();
++  for (int i = 0; i < read.ranges.size(); i += 3) {
++    emscripten::val range = emscripten::val::object();
++    range.set("material", read.ranges[i]);
++    range.set("start", read.ranges[i + 1]);
++    range.set("count", read.ranges[i + 2]);
++    ranges.call<void>("push", range);
++  }
++  out.set("ranges", ranges);
++  return out;
++}
++
++static emscripten::val changes(std::string key, int page_version)
++{
++  return promise_on_blender<Changes>(
++      [key, page_version]() { return read_changes(key, page_version); }, changes_to_js);
++}
++
++static emscripten::val touched()
++{
++  return promise_on_blender<std::string>(
++      []() -> std::string {
++        if (!g_context || !G_MAIN) {
++          return "{\"all\": [], \"touched\": []}";
++        }
++        Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(g_context);
++        Map<uint32_t, std::pair<uint64_t, std::string>> now;
++        std::string all, touched;
++        for (Object &ob : G_MAIN->objects) {
++          const Object *ob_eval = ob.type == OB_MESH ? DEG_get_evaluated(depsgraph, &ob) : nullptr;
++          if (!ob_eval || ob_eval == &ob || !ob_eval->runtime) {
++            continue;
++          }
++          const std::string name = id_name(&ob.id);
++          const std::pair<uint64_t, std::string> state = {ob_eval->runtime->last_update_geometry,
++                                                          name};
++          now.add(ob.id.session_uid, state);
++          all += (all.empty() ? "" : ",") + json_string(name);
++          const std::pair<uint64_t, std::string> *before = g_touched.lookup_ptr(ob.id.session_uid);
++          if (!before || *before != state) {
++            touched += (touched.empty() ? "" : ",") + json_string(name);
++          }
++        }
++        /* Objects that are gone are forgotten here. */
++        g_sent.remove_if([&](const auto &item) { return !now.contains(item.key); });
++        g_touched = std::move(now);
++        return "{\"all\": [" + all + "], \"touched\": [" + touched + "]}";
++      },
++      [](std::string &json) { return emscripten::val::u8string(json.c_str()); });
++}
++
++static emscripten::val face_at(std::string key, int place)
++{
++  return promise_on_blender<int>(
++      [key, place]() -> int {
++        Object *ob = find_mesh_object(key);
++        const SentShape *sent = ob ? g_sent.lookup_ptr(ob->id.session_uid) : nullptr;
++        if (!sent) {
++          return -1;
++        }
++        Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(g_context);
++        const Object *ob_eval = DEG_get_evaluated(depsgraph, ob);
++        const Mesh *mesh = ob_eval ? finished_mesh(ob_eval) : nullptr;
++        const Span<int> places = sent->places.places();
++        const int64_t tri = places.first_index_try(place);
++        /* Edited since the page last asked: the numbers no longer belong together. */
++        if (!mesh || tri == -1 || mesh->corner_tris().size() != places.size()) {
++          return -1;
++        }
++        return mesh->corner_tri_faces()[tri];
++      },
++      [](int &face) { return emscripten::val(face); });
++}
++
++static emscripten::val run(std::string source)
++{
++  return promise_on_blender<std::string>(
++      [source]() -> std::string {
++#  ifdef WITH_PYTHON
++        /* A JSON string made here is also a valid Python string. */
++        const char *imports[] = {"engine_session", nullptr};
++        const std::string expression = "engine_session.run(" + json_string(source) + ")";
++        char *value = nullptr;
++        if (g_context &&
++            BPY_run_string_as_string(g_context, imports, expression.c_str(), nullptr, &value) &&
++            value)
++        {
++          const std::string result = value;
++          MEM_delete(value);
++          return result;
++        }
++#  else
++        UNUSED_VARS(source);
++#  endif
++        return "{\"error\": \"The engine could not run a script.\"}";
++      },
++      [](std::string &json) { return emscripten::val::u8string(json.c_str()); });
++}
++
+ static std::string version()
+ {
+   return "1";
+@@ -556,6 +918,10 @@ EMSCRIPTEN_BINDINGS(blender_web)
+   emscripten::function("bwPython", &python);
+   emscripten::function("bwObjects", &objects);
+   emscripten::function("bwMesh", &mesh);
++  emscripten::function("bwRun", &run);
++  emscripten::function("bwTouched", &touched);
++  emscripten::function("bwChanges", &changes);
++  emscripten::function("bwFaceAt", &face_at);
+ }
+ 
+ #endif /* __EMSCRIPTEN__ && WITH_HEADLESS */
+diff --git a/source/creator/shape_changes.hh b/source/creator/shape_changes.hh
+new file mode 100644
+index 0000000..58d66ed
+--- /dev/null
++++ b/source/creator/shape_changes.hh
+@@ -0,0 +1,170 @@
++/* SPDX-FileCopyrightText: 2026 Veyra contributors
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later */
++
++#pragma once
++
++/** \file
++ * \ingroup creator
++ *
++ * Which triangles of a shape changed since the page last asked, so that an edit
++ * of a large shape sends only what it touched.
++ *
++ * The page keeps a drawing buffer with room for a number of triangles. Every
++ * triangle of the shape has a place in it, and keeps that place for as long as
++ * its content stays the same, wherever it moves in Blender's own order. A
++ * triangle is recognised by a hash of all that is drawn: corners, normals,
++ * texture coordinates and material. Places that are not used hold an empty
++ * triangle, which draws nothing.
++ *
++ * Places come in blocks that belong to one material each, so that the page can
++ * draw every material in few ranges.
++ */
++
++#include <algorithm>
++#include <cstdint>
++
++#include "BLI_map.hh"
++#include "BLI_set.hh"
++#include "BLI_span.hh"
++#include "BLI_vector.hh"
++
++namespace blender::shape_changes {
++
++class Places {
++ public:
++  static constexpr int block_size = 256;
++
++ private:
++  /* The triangles as they were last sent, in Blender's order. */
++  Vector<uint64_t> hashes_;
++  Vector<int> places_;
++  Vector<int> materials_;
++  /* The material of each block, and the unused places of each material. */
++  Vector<int> blocks_;
++  Map<int, Vector<int>> unused_;
++
++  int take(const int material)
++  {
++    Vector<int> &unused = unused_.lookup_or_add_default(material);
++    if (unused.is_empty()) {
++      const int first = int(blocks_.size()) * block_size;
++      blocks_.append(material);
++      /* Taken from the end, so the lowest place goes first. */
++      for (int i = block_size - 1; i >= 0; i--) {
++        unused.append(first + i);
++      }
++    }
++    return unused.pop_last();
++  }
++
++ public:
++  /** Room in the page's buffer, in triangles. */
++  int size() const
++  {
++    return int(blocks_.size()) * block_size;
++  }
++
++  int used() const
++  {
++    return int(places_.size());
++  }
++
++  Span<int> blocks() const
++  {
++    return blocks_;
++  }
++
++  /** The place of each triangle, in Blender's order. */
++  Span<int> places() const
++  {
++    return places_;
++  }
++
++  /**
++   * Compares the triangles with the last call.
++   * \param r_place, r_triangle: the places to write, in rising order, and the triangle that
++   * belongs there, or -1 to empty it.
++   */
++  void update(const Span<uint64_t> hashes,
++              const Span<int> materials,
++              Vector<int> &r_place,
++              Vector<int> &r_triangle)
++  {
++    const int old_num = int(hashes_.size());
++    const int new_num = int(hashes.size());
++    Vector<int> places(new_num, -1);
++
++    /* An edit usually leaves the start and the end of the list alone. */
++    int start = 0;
++    while (start < std::min(old_num, new_num) && hashes[start] == hashes_[start]) {
++      places[start] = places_[start];
++      start++;
++    }
++    int end = 0;
++    while (end < std::min(old_num, new_num) - start &&
++           hashes[new_num - 1 - end] == hashes_[old_num - 1 - end])
++    {
++      places[new_num - 1 - end] = places_[old_num - 1 - end];
++      end++;
++    }
++
++    /* In between, find triangles by their content. Equal ones are chained. */
++    const int old_end = old_num - end;
++    const int new_end = new_num - end;
++    Map<uint64_t, int> first;
++    first.reserve(old_end - start);
++    Vector<int> next(old_end - start, -1);
++    for (int i = old_end - 1; i >= start; i--) {
++      int &head = first.lookup_or_add(hashes_[i], -1);
++      next[i - start] = head;
++      head = i;
++    }
++    Vector<bool> kept(old_end - start, false);
++    Vector<int> missing;
++    for (int i = start; i < new_end; i++) {
++      int *head = first.lookup_ptr(hashes[i]);
++      if (head && *head != -1) {
++        places[i] = places_[*head];
++        kept[*head - start] = true;
++        *head = next[*head - start];
++      }
++      else {
++        missing.append(i);
++      }
++    }
++
++    Vector<std::pair<int, int>> writes;
++    Vector<int> freed;
++    for (int i = old_end - 1; i >= start; i--) {
++      if (!kept[i - start]) {
++        unused_.lookup_or_add_default(materials_[i]).append(places_[i]);
++        freed.append(places_[i]);
++      }
++    }
++    Set<int> refilled;
++    for (const int i : missing) {
++      places[i] = this->take(materials[i]);
++      writes.append({places[i], i});
++      refilled.add(places[i]);
++    }
++    for (const int place : freed) {
++      if (!refilled.contains(place)) {
++        writes.append({place, -1});
++      }
++    }
++    std::sort(writes.begin(), writes.end());
++
++    r_place.clear();
++    r_triangle.clear();
++    for (const auto &[place, triangle] : writes) {
++      r_place.append(place);
++      r_triangle.append(triangle);
++    }
++    hashes_ = hashes;
++    materials_ = materials;
++    places_ = std::move(places);
++  }
++};
++
++}  // namespace blender::shape_changes

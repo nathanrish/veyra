@@ -1,7 +1,8 @@
 import * as z from 'zod/mini';
 import { duplicateNode, removeCamera, removeCounter, removeNode, withDescendants } from './edit.ts';
 import { lastKeyTime, removeTimeline } from './animate.ts';
-import { findBrokenReferences, findMisfits, parseScene, type Scene } from './format.ts';
+import { detailAsset, detailOf, detailSource, keyAfter, MOST_DESCRIBED, withDetail, type DetailOp } from './detailed.ts';
+import { findBrokenReferences, findMisfits, parseScene, type Scene, type SceneNode } from './format.ts';
 import { paintFaces, ShapeError, type Mesh } from './mesh.ts';
 import { describe, find, meshOf, moveParts, namedWork, namesOf, operate, setNames, type Lost, type Movement3, type Parts, type Signs } from './parts.ts';
 import { lookSchema, styled, type Look } from './style.ts';
@@ -35,6 +36,7 @@ export type Op =
   | { do: 'remove'; list: Listed; id: string }
   | { do: 'copy'; id: string; as: Record<string, string> }
   | { do: 'shape'; node: string; target: Signs; work: Work }
+  | DetailOp
   /** Gives everything the look of a style, or one thing and what is inside it. */
   | { do: 'style'; look: Look; amount: number; only?: string };
 export const MOST_VERSIONS = 10;
@@ -300,6 +302,14 @@ function perform({ id, op }: Step, before: Scene): Scene {
       const { mesh } = work(op, meshOf(node), node.scale, id);
       return { ...before, nodes: before.nodes.map((n) => (n === node ? { ...n, shape: { ...n.shape!, mesh } } : n)) };
     }
+    case 'engine': {
+      const node = before.nodes.find((n) => n.id === op.node), key = node && keyAfter(node, op);
+      if (!key) throw gone('The shape it works on is not there any more.');
+      const after = withDetail(before, node, key);
+      // A roughness that the author picks counts for more than one that a style has laid over it.
+      const own = node.finish && op.work.do === 'look' && op.work.look.roughness !== undefined;
+      return checked(own ? { ...after, nodes: after.nodes.map((n) => { if (n.id !== node.id) return n; const { finish: _, ...rest } = n; return rest; }) } : after, before);
+    }
   }
 }
 
@@ -359,15 +369,54 @@ export function spentIds(recipe: Recipe): Set<string> {
   return spent;
 }
 
-/** Every model file that a step uses, also those that are not in the scene any more. */
+/** Every imported model that a step uses, also those that are not in the scene any more. */
 export function filesIn(recipe: Recipe): { id: string; file: string }[] {
   const found = new Map<string, { id: string; file: string }>();
   for (const { op } of allSteps(recipe)) {
     const assets = op.do === 'start' ? op.scene.assets : op.do === 'change' ? op.edits.flatMap(({ at, to }) => (at[0] === 'assets' && at.length === 2 && to ? [to as { id: string; file: string }] : [])) : [];
-    for (const a of assets) found.set(a.id, a);
+    for (const a of assets) if (!detailOf(a.id)) found.set(a.id, a);
   }
   return [...found.values()];
 }
+
+/** How a detailed shape came to be: the step that made it, and the node as it was before. */
+export interface Origin { op: DetailOp; node: SceneNode; scene: Scene }
+/** One before every so many steps on a shape is kept, so that nothing has to be done again from far back. */
+const KEEP_EVERY = 10;
+interface Details { origins: ReadonlyMap<string, Origin>; kept: ReadonlySet<string> }
+const detailsKnown = new WeakMap<Recipe, Details>();
+
+/** The detailed shapes of all versions: how each can be made again, and the keys whose files must be kept. */
+export function detailsIn(recipe: Recipe): Details {
+  const known = detailsKnown.get(recipe);
+  if (known) return known;
+  const origins = new Map<string, Origin>(), kept = new Set<string>();
+  const keep = (asset: string | undefined): void => { const key = detailOf(asset); if (key) kept.add(key); };
+  for (const { steps } of [recipe, ...(recipe.others ?? [])]) {
+    // What came with the first scene or from another version has no step here that could make it again.
+    for (const { op } of steps) {
+      if (op.do === 'start') op.scene.assets.forEach((a) => keep(a.id));
+      else if (op.do === 'change') for (const { at, to } of op.edits) if (at[0] === 'assets' && at.length === 2 && to) keep(at[1]);
+    }
+    if (!steps.some((s) => s.op.do === 'engine')) continue;
+    const results = resultsOf(steps), counts = new Map<string, number>();
+    steps.forEach(({ op, off }, i) => {
+      if (op.do !== 'engine' || off) return;
+      const { scene } = results[i - 1]!, node = scene.nodes.find((n) => n.id === op.node);
+      if (results[i]!.mark) return keep(node?.asset);
+      const count = (counts.get(op.node) ?? 0) + 1;
+      counts.set(op.node, count);
+      if (count % KEEP_EVERY === 0) keep(node!.asset);
+      const key = keyAfter(node!, op)!;
+      if (!origins.has(key)) origins.set(key, { op, node: node!, scene });
+    });
+    results.at(-1)!.scene.assets.forEach((a) => keep(a.id));
+  }
+  detailsKnown.set(recipe, { origins, kept });
+  return { origins, kept };
+}
+/** The files of the detailed shapes that belong to a project. Any of them can be missing, because all can be made again. */
+export const detailFilesIn = (recipe: Recipe): string[] => [...detailsIn(recipe).kept].flatMap((key) => [detailAsset(key).file, detailSource(key)]);
 
 /** Makes one step of all steps up to this one. What later steps speak of keeps its names. */
 export function folded(recipe: Recipe, results: readonly Result[], upTo: number): Recipe {
@@ -379,6 +428,16 @@ export function folded(recipe: Recipe, results: readonly Result[], upTo: number)
 }
 
 const vec = z.tuple([z.number(), z.number(), z.number()]);
+const paintColor = z.string().check(z.regex(/^#[0-9a-fA-F]{6}$/));
+/** The parts of a move, which Veyra's own shapes and detailed ones share. */
+const move = z.strictObject({
+  do: z.literal('move'), within: z.optional(vec), by: z.optional(vec), turn: z.optional(z.strictObject({ around: vec, degrees: z.number() })),
+  size: z.optional(z.strictObject({ by: vec, along: z.optional(z.tuple([z.number(), z.number(), z.number(), z.number()])) })),
+});
+const sized = z.strictObject({ do: z.enum(['extrude', 'inset', 'bevel', 'round']), amount: z.number() });
+const plainWork = z.strictObject({ do: z.enum(['delete', 'fill']) });
+const paint = z.strictObject({ do: z.literal('paint'), color: z.nullable(paintColor) });
+const share = z.number().check(z.gte(0), z.lte(1));
 const word = z.string().check(z.maxLength(200));
 const words = z.record(word, z.array(word));
 const sign = z.strictObject({ name: word, out: vec, at: vec });
@@ -396,14 +455,19 @@ const stepSchema = z.strictObject({
         mode: z.enum(['face', 'edge', 'corner']), all: z.optional(z.boolean()), none: z.optional(z.boolean()), faces: z.array(sign),
         meet: z.optional(z.array(z.strictObject({ of: z.array(z.int()), at: vec }))),
       }),
+      work: z.discriminatedUnion('do', [sized, plainWork, paint, move]),
+    }),
+    z.strictObject({
+      do: z.literal('engine'), node: word, by: word,
+      target: z.strictObject({
+        mode: z.enum(['face', 'edge', 'corner']), all: z.optional(z.literal(true)),
+        parts: z.optional(z.array(z.array(z.number()).check(z.minLength(3), z.maxLength(6))).check(z.maxLength(MOST_DESCRIBED))),
+      }),
       work: z.discriminatedUnion('do', [
-        z.strictObject({ do: z.enum(['extrude', 'inset', 'bevel', 'round']), amount: z.number() }),
-        z.strictObject({ do: z.enum(['delete', 'fill']) }),
-        z.strictObject({ do: z.literal('paint'), color: z.nullable(z.string().check(z.regex(/^#[0-9a-fA-F]{6}$/))) }),
-        z.strictObject({
-          do: z.literal('move'), within: z.optional(vec), by: z.optional(vec), turn: z.optional(z.strictObject({ around: vec, degrees: z.number() })),
-          size: z.optional(z.strictObject({ by: vec, along: z.optional(z.tuple([z.number(), z.number(), z.number(), z.number()])) })),
-        }),
+        sized, plainWork, paint, move, z.strictObject({ do: z.enum(['begin', 'smooth', 'divide']) }), z.strictObject({ do: z.literal('simplify'), share: z.number().check(z.gt(0), z.lte(1)) }),
+        z.strictObject({ do: z.literal('look'), look: z.strictObject({
+          color: z.optional(paintColor), opacity: z.optional(share), roughness: z.optional(share), metalness: z.optional(share), glow: z.optional(z.number().check(z.gte(0), z.lte(5))),
+        }) }),
       ]),
     }),
   ]),
@@ -541,6 +605,13 @@ export class Making {
     return null;
   }
 
+  /** What commit() would add: the work, joined with that of the last step where the merge key allows it, and the scene it is done in. */
+  plan(op: DetailOp, mergeKey: string | null = null): { op: DetailOp; scene: Scene } {
+    const { recipe, results, look } = this.#now, at = look ?? results.length - 1;
+    const merged = mergeKey !== null && mergeKey === this.#mergeKey && at > 0 ? mergedOp(recipe.steps[at]!, results[at - 1]!.scene, op) : null;
+    return merged ? { op: merged as DetailOp, scene: results[at - 1]!.scene } : { op, scene: this.scene };
+  }
+
   /** Puts other steps in place of these. Their results can be given if they were worked out before. */
   revise(label: string, steps: readonly Step[], { mergeKey = null, results = resultsOf(steps), look = this.#now.look }: { mergeKey?: string | null; results?: Result[]; look?: number | null } = {}): void {
     // Undoing this shows the same part of the history as doing it, so that the effect can be seen.
@@ -592,11 +663,25 @@ export class Making {
 /** One step for two in a row, or null if they do not add up to one. */
 function mergedOp({ id, op }: Step, before: Scene, to: Scene | Op): Op | null {
   if (!('do' in to)) return op.do === 'change' ? { do: 'change', edits: differences(before, to, id) } : null;
+  if (op.do === 'engine' && to.do === 'engine' && op.node === to.node) {
+    const [a, b] = [op.work, to.work];
+    if (!same(op.target, to.target) && a.do !== 'move') return null;
+    if (a.do === 'look' && b.do === 'look') return { ...op, work: { do: 'look', look: { ...a.look, ...b.look } } };
+    if (a.do === 'paint' && b.do === 'paint') return { ...op, work: b };
+    const work = a.do === 'move' && b.do === 'move' ? movedOn(a, b) : null;
+    return work && { ...op, work };
+  }
   if (op.do !== 'shape' || to.do !== 'shape' || op.node !== to.node) return null;
   const [a, b] = [op.work, to.work];
   if (a.do === 'paint' && b.do === 'paint') return { ...op, work: b };
-  if (a.do !== 'move' || b.do !== 'move' || !a.by || !b.by || a.turn || b.turn || a.size || b.size) return null;
-  return { ...op, work: { ...a, by: a.by.map((v, i) => Math.round((v + b.by![i]!) * 1e5) / 1e5) as [number, number, number] } };
+  const work = a.do === 'move' && b.do === 'move' ? movedOn(a, b) : null;
+  return work && { ...op, work };
+}
+type Moving = Extract<Work, { do: 'move' }>;
+/** Two moves of the same parts in one. */
+function movedOn(a: Moving, b: Moving): Moving | null {
+  if (!a.by || !b.by || a.turn || b.turn || a.size || b.size) return null;
+  return { ...a, by: a.by.map((v, i) => Math.round((v + b.by![i]!) * 1e5) / 1e5) as [number, number, number] };
 }
 
 /** A step of work on chosen parts of a shape. */

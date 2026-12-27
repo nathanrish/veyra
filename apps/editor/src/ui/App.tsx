@@ -9,6 +9,7 @@ import { Guide } from './Guide.tsx';
 import { isUsingKeys } from '@veyra/player/game';
 import { PlayBar } from './PlayBar.tsx';
 import { Icon, type IconName } from './icons.tsx';
+import { AskForEngine, EngineBanner, Licence } from './Engine.tsx';
 import { Inspector, Keys } from './Inspector.tsx';
 import { Preview } from './Preview.tsx';
 import { Projects } from './Projects.tsx';
@@ -58,7 +59,7 @@ export function App({ store }: { store: EditorStore }) {
     return () => { setViewport(null); created?.dispose(); };
   }, [store, state.projectId]);
 
-  useShortcuts(store, viewport, open !== null, () => setOpen('shortcuts'));
+  useShortcuts(store, viewport, open !== null || state.asking !== null, () => setOpen('shortcuts'));
 
   useEffect(() => {
     const save = () => { if (document.visibilityState === 'hidden') void store.flush(); };
@@ -126,6 +127,7 @@ export function App({ store }: { store: EditorStore }) {
             : <p>Step {state.look + 1} of {state.steps.length}. A change made here goes in after it.</p>}
           <button onClick={() => store.lookAt(null)}>Back to now</button>
         </div>}
+        <EngineBanner {...{ store, state }} />
         {state.running && <PlayBar {...{ store }} running={state.running} />}
         {state.pressing && state.look === null && <div className="banner">
           <p>Press what moves in {store.nameOf(state.pressing)}</p>
@@ -140,12 +142,13 @@ export function App({ store }: { store: EditorStore }) {
         {guided === state.projectId && !state.compare && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
-            <span>{state.notice.text}</span><button onClick={() => store.dismissNotice()}>Dismiss</button>
+            <span>{state.notice.text}</span>{state.notice.offer === 'simplify' && <button onClick={() => { store.dismissNotice(); store.rework('Simplify', { do: 'simplify', share: 0.5 }); }}>Simplify to half</button>}<button onClick={() => store.dismissNotice()}>Dismiss</button>
           </div>
         )}
       </main>
       <Inspector {...{ store, state, viewport }} onPlay={play} />
       {state.mode === 'animate' && <TimelinePanel {...{ store, state }} />}
+      {state.asking && <AskForEngine {...{ store }} asking={state.asking} />}
       {open === 'projects' && <Projects store={store} onGuide={guide} onClose={() => setOpen(null)} />}
       {open === 'publish' && <Publish store={store} onClose={() => setOpen(null)} />}
       {open === 'shortcuts' && <Shortcuts onClose={() => setOpen(null)} />}
@@ -166,8 +169,9 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
   useEffect(() => dialog.current?.showModal(), []);
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="shortcuts-title">
-      <h2 id="shortcuts-title">Shortcuts</h2>
+      <h2 id="shortcuts-title">Shortcuts and about</h2>
       <Keys list={SHORTCUTS} />
+      <Licence />
       <div className="row"><button onClick={() => dialog.current?.close()}>Close</button></div>
     </dialog>
   );

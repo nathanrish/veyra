@@ -11,7 +11,8 @@ import { SceneView, type Setter } from '@veyra/player/view';
 import { CAMERA, flatten, nearestRotation, sampleTrack, thingOf, withDescendants, type Property, type Scene, type Pose, type SceneNode, type Shot, type Track, type Values } from '@veyra/core';
 import type { Item, Side } from '@veyra/core/versions';
 import { createGrid } from './grid.ts';
-import { ShapeView } from './shapeView.ts';
+import { DetailView } from './engine/view.ts';
+import { ShapeView, type PartsView } from './shapeView.ts';
 import { meshOf } from './shaping.ts';
 import { TryOut, TurningView } from './turning.ts';
 import { messageOf, round, type EditorState, type EditorStore, type Tool } from './store.ts';
@@ -47,7 +48,8 @@ export class Viewport {
   #grid = createGrid();
   /** The small axes in a corner, which show how the view is turned. */
   #compass: ViewHelper;
-  #shape: ShapeView;
+  #own: ShapeView;
+  #detail: DetailView;
   #turning: TurningView;
   #trying: TryOut | null = null;
   /** Shows where the scene's cameras stand. */
@@ -81,7 +83,8 @@ export class Viewport {
 
     this.#helpers.add(this.#grid);
     three.add(this.#helpers);
-    this.#shape = new ShapeView(three);
+    this.#own = new ShapeView(three);
+    this.#detail = new DetailView(three);
     this.#turning = new TurningView(this.#helpers, () => this.#view);
 
     this.#camera.position.copy(this.#view.camera.position);
@@ -108,6 +111,7 @@ export class Viewport {
 
     this.#listenForTurning(canvas);
     this.#listenForTaps(canvas);
+    this.#listenForPointing(canvas);
     this.#unsubscribe = [
       store.subscribe(() => this.#sync(store.state)),
       store.clock.subscribe(() => { this.#pose(); this.#redraw(); }),
@@ -347,7 +351,8 @@ export class Viewport {
     this.#grid.material.dispose();
     this.#outline?.dispose();
     for (const marker of [...this.#markers.values(), ...this.#lamps.values()]) freeMarker(marker);
-    this.#shape.dispose();
+    this.#own.dispose();
+    this.#detail.dispose();
     this.#trying = null;
     this.#turning.dispose();
     this.#other?.orbit.dispose();
@@ -356,16 +361,19 @@ export class Viewport {
     this.#view.dispose();
   }
 
+  /** The parts of the shape being edited, whichever kind it is. */
+  get #shape(): PartsView { return this.#detail.active ? this.#detail : this.#own; }
+
   #sync(state: EditorState): void {
     const before = this.#shown;
     this.#shown = state;
-    const scene = drawn(state), changed = scene !== drawn(before);
+    const scene = drawn(state), changed = scene !== drawn(before) || state.restored !== before.restored;
     if (changed) {
       if (this.#live) this.#live.update(this.#staged(scene)); else this.#view.update(scene, this.store.models);
       this.#bound = null; // Objects may have been rebuilt.
     }
-    if (this.#other && state.compare && state.compare !== before.compare) {
-      if (state.compare.scene !== before.compare?.scene) this.#other.view.update(state.compare.scene, this.store.models);
+    if (this.#other && state.compare && (state.compare !== before.compare || state.restored !== before.restored)) {
+      if (state.compare.scene !== before.compare?.scene || state.restored !== before.restored) this.#other.view.update(state.compare.scene, this.store.models);
       this.#markDifferences();
     }
     if (!this.#live && (changed || state.timelineId !== before.timelineId)) this.#pose();
@@ -378,8 +386,10 @@ export class Viewport {
       this.#orbit.update();
     }
     const shaped = this.store.shaped;
-    if (changed || state.shaping !== before.shaping || state.selection !== before.selection) {
-      if (shaped) this.#shape.show(this.#view.object(shaped.id), meshOf(shaped), state.shaping!); else this.#shape.hide();
+    const detail = this.store.detail;
+    if (changed || state.shaping !== before.shaping || state.selection !== before.selection || state.working !== before.working) {
+      if (shaped?.shape) this.#own.show(this.#view.object(shaped.id), meshOf(shaped), state.shaping!); else this.#own.hide();
+      if (shaped && detail) this.#detail.show(this.#view.object(shaped.id), detail, state.shaping!); else this.#detail.hide();
     }
     this.#handles.setSpace(shaped ? 'local' : 'world');
     this.#handles.setMode(state.selection ? state.tool : 'translate');
@@ -500,7 +510,7 @@ export class Viewport {
     // Seen through one of the scene's cameras, the picture should be what a visitor sees.
     const { shaping, pressing, acting, filming } = this.#shown;
     const object = through || pressing || acting || filming || this.#playing ? null // The handles would be in front of the part to press.
-      : shaping ? (shaping.chosen.length && !this.#shown.mending ? this.#shape.grip : null)
+      : shaping ? (shaping.chosen.length && this.#shape.active && !this.#shown.mending ? this.#shape.grip : null)
       : selection ? (part && this.#view.part(selection, part)) || this.#view.object(selection)
         : marker?.visible ? marker : null;
     if (object !== (this.#handles.object ?? null)) {
@@ -574,8 +584,7 @@ export class Viewport {
     const { selection: id, part, panel, tool } = this.#shown;
     const object = this.#handles.object;
     if (this.#shown.shaping) {
-      const mesh = this.#shape.dragged, before = meshOf(this.store.shaped!);
-      if (mesh.corners.some((c, i) => c.some((v, j) => Math.abs(v - before.corners[i]![j]!) >= 5e-5))) {
+      if (this.#shape.changed) {
         const { scale } = this.store.shaped!, within = this.#shape.scale.map((v, i) => (scale[i] ? Number((v / scale[i]!).toPrecision(6)) : 1)) as [number, number, number];
         this.store.moveParts(`${LABELS[tool]} part of`, { ...this.#shape.movement, ...(within.some((v) => v !== 1) ? { within } : {}) });
       }
@@ -661,6 +670,19 @@ export class Viewport {
     void this.store.pressPart(owner.worldToLocal(hit.point.clone()).toArray()).catch((e) => this.store.notify(messageOf(e), true));
   }
 
+  /** On a detailed shape the parts are small, so the one that a press would choose lights up. */
+  #listenForPointing(canvas: HTMLCanvasElement): void {
+    const { signal } = this.#abort;
+    let last: PointerEvent | null = null, waiting = false;
+    const show = () => {
+      waiting = false;
+      if (this.#detail.active && !this.#handles.dragging && this.#detail.point(last && !last.buttons && !this.#shown.through ? this.#partAt(last) : null)) this.#redraw();
+    };
+    const soon = (e: PointerEvent | null) => { last = e; if (this.#detail.active && !waiting) { waiting = true; requestAnimationFrame(show); } };
+    canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') soon(e); }, { signal });
+    canvas.addEventListener('pointerleave', () => soon(null), { signal });
+  }
+
   /** The first press on a thing means all of it. Another press means the part that was pressed. */
   #choose(id: string | null): void {
     const { scene, selection } = this.#shown;
@@ -669,18 +691,19 @@ export class Viewport {
   }
 
   /** The part of the shape being edited that a press means. */
-  #partAt(e: PointerEvent): string | null {
-    const shaped = this.store.shaped!;
-    if (this.#shown.shaping!.mode !== 'face') {
-      return this.#shape.near(e.clientX, e.clientY, this.#camera, this.#view.canvas.getBoundingClientRect(), e.pointerType === 'touch');
-    }
-    const object = this.#view.object(shaped.id) as Mesh;
-    const hit = this.#view.reach(e.clientX, e.clientY, this.#camera, [object]);
-    return hit?.chain[0] === object ? String((object.geometry.userData.faceOf as number[])[hit.triangle]) : null;
+  #partAt(e: Pick<PointerEvent, 'clientX' | 'clientY' | 'pointerType'>): string | null {
+    if (!this.#shape.active) return null; // Its parts are still on their way.
+    return this.#shape.partAt(e.clientX, e.clientY, this.#camera, this.#view.canvas.getBoundingClientRect(), e.pointerType === 'touch');
   }
 
   /** Where a part of the shape being edited appears on the page. Used by the browser tests. */
   partPosition(part: string): { x: number; y: number } { return this.#onPage(this.#shape.placeOf(part)); }
+
+  /** What a press at a place on the page would choose, what is lit up, and what an object looks like. Used by the browser tests. */
+  partUnder(clientX: number, clientY: number): string | null { return this.#partAt({ clientX, clientY, pointerType: 'mouse' }); }
+  get pointedAt(): string | null { return this.#detail.pointed; }
+  objectOf(id: string): Object3D { return this.#view.object(id); }
+  onPage(place: Vector3): { x: number; y: number } { return this.#onPage(place); }
 
   #onPage(place: Vector3): { x: number; y: number } {
     const p = place.project(this.#shown.through ? this.#view.camera : this.#camera);

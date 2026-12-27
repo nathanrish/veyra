@@ -1,0 +1,100 @@
+diff --git a/source/blender/makesdna/DNA_scene_types.h b/source/blender/makesdna/DNA_scene_types.h
+index acdb7a78..f1983f48 100644
+--- a/source/blender/makesdna/DNA_scene_types.h
++++ b/source/blender/makesdna/DNA_scene_types.h
+@@ -2892,6 +2892,13 @@ struct Scene {
+   /** Physics simulation settings. */
+   struct PhysicsSettings physics_settings;
+ 
++  /**
++   * Keeps the 8-byte members below aligned when pointers are 4 bytes (wasm32). Without it the
++   * compiler inserts a gap that SDNA has no member for, and other builds of Blender refuse the
++   * file with "Invalid struct size in SDNA".
++   */
++  void *_pad9 = nullptr;
++
+   /**
+    * XXX: runtime flag for drawing, actually belongs in the window,
+    * only used by #BKE_object_handle_update()
+@@ -2930,6 +2937,9 @@ struct Scene {
+   struct SceneGpencil grease_pencil_settings;
+   struct SceneHydra hydra;
+ 
++  /** Pads the size to a multiple of 8 when pointers are 4 bytes, see #_pad9. */
++  void *_pad10 = nullptr;
++
+   bke::SceneRuntime *runtime = nullptr;
+ #ifdef __cplusplus
+   /* Return the frame rate of the scene. */
+diff --git a/source/blender/makesdna/intern/makesdna.cc b/source/blender/makesdna/intern/makesdna.cc
+index 1e0144fb..6cccc0cb 100644
+--- a/source/blender/makesdna/intern/makesdna.cc
++++ b/source/blender/makesdna/intern/makesdna.cc
+@@ -252,6 +252,29 @@ static int align_up_native(int offset, int a)
+   return (a > 1) ? ((offset + a - 1) / a) * a : offset;
+ }
+ 
++/**
++ * SDNA stores the size of each struct and the types of its members, but not their offsets. Readers
++ * add up the members to check the size, so padding that only the compiler knows about makes the
++ * file unreadable elsewhere. On wasm32 the 32/64 bit checks above do not catch this, because
++ * pointers take 4 bytes there while `int64_t` and `double` still align to 8.
++ */
++static bool check_no_implicit_padding(const TypeInfo &struct_info,
++                                      const char *member_name,
++                                      const int offset,
++                                      const int alignment)
++{
++  const int padding = align_up_native(offset, alignment) - offset;
++  if (padding == 0) {
++    return true;
++  }
++  fprintf(stderr,
++          "Implicit padding in struct: %s before %s (%d bytes, add a padding pointer)\n",
++          struct_info.name.c_str(),
++          member_name,
++          padding);
++  return false;
++}
++
+ static bool check_member_alignment(const TypeInfo &struct_info,
+                                    const TypeInfo &member_type,
+                                    const int len,
+@@ -375,6 +398,13 @@ static int compute_type_size_and_alignment(TypeTable &table,
+               dna_error = true;
+             }
+ 
++            if (!check_no_implicit_padding(struct_info,
++                                           cp,
++                                           size_native,
++                                           member_align_native(member_type, parsed_member)))
++            {
++              dna_error = true;
++            }
+             size_native = align_up_native(
+                 size_native, member_align_native(member_type, parsed_member));
+             max_align_native = std::max(
+@@ -438,6 +468,13 @@ static int compute_type_size_and_alignment(TypeTable &table,
+               dna_error = true;
+             }
+ 
++            if (!check_no_implicit_padding(struct_info,
++                                           cp,
++                                           size_native,
++                                           member_align_native(member_type, parsed_member)))
++            {
++              dna_error = true;
++            }
+             size_native = align_up_native(
+                 size_native, member_align_native(member_type, parsed_member));
+             max_align_native = std::max(
+@@ -469,6 +506,9 @@ static int compute_type_size_and_alignment(TypeTable &table,
+ 
+           /* Pad the struct tail to its own alignment, matching the C compiler
+            * (no-op when the struct is already naturally/hand-padded). */
++          if (!check_no_implicit_padding(struct_info, "(end)", size_native, max_align_native)) {
++            dna_error = true;
++          }
+           size_native = align_up_native(size_native, max_align_native);
+ 
+           struct_info.size_native = short(size_native);
