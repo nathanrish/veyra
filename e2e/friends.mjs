@@ -210,11 +210,11 @@ await run({
     const live = (id, ask) => page.evaluate(([id, ask]) => window.veyraEditor.viewport.live.live[ask](id), [id, ask]);
     assert.equal(await live(door, 'isOpen'), false);
     const lit = await live(lamp, 'isOn'), from = await placeOf(page, ball);
-    // The key that uses what is near, and a press on something further away.
+    // A door opens by itself for whoever comes near, also for a guest, and everyone sees it.
     await go(ann, [-2.5, 0.5, -1.7]);
-    await ann.getByText(/^Open Door/).waitFor();
-    await ann.keyboard.press('e');
-    await until(page, (id) => window.veyraEditor.viewport.live.live.isOpen(id), door, 'the door did not open for the author');
+    await until(page, (id) => window.veyraEditor.viewport.live.live.isOpen(id), door, 'the door did not open for Ann');
+    for (const g of [ann, ben]) await until(g, (id) => { const { player, scene } = window.veyraVisit, leaf = scene.nodes.find((n) => n.parent === id && n.name === 'Leaf'); return 2 * Math.acos(Math.min(1, Math.abs(player.view.object(leaf.id).quaternion.w))) > 0.5; }, door, 'a guest did not see the door open'); // By half a radian at least.
+    // A press on something further away, and then the key that uses what is near.
     /** Points at something until the hand shows that it can be pressed, which takes until his physics is there. */
     const press = async (id) => {
       const { x, y } = await ben.evaluate((id) => window.veyraVisit.player.project(id), id), until = Date.now() + 15_000;
