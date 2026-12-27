@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { parseScene, type Scene } from '@veyra/core';
-import { filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
+import { detailOf, parseScene, type Scene } from '@veyra/core';
+import { detailFilesIn, filesIn, packRecipe, type Recipe } from '@veyra/core/recipe';
 
 /** A project file is a plain zip: scene.json beside its models, and history.json with how it was made and its other versions. Anyone can open it without Veyra. */
 export const PROJECT_FILE_SUFFIX = '.veyra.zip';
@@ -11,7 +11,9 @@ export type AssetFiles = ReadonlyMap<string, ArrayBuffer>;
 export function packProject(scene: Scene, files: AssetFiles, recipe?: Recipe): Uint8Array<ArrayBuffer> {
   const entries: Record<string, Uint8Array> = { 'scene.json': strToU8(JSON.stringify(scene, null, 2)) };
   if (recipe) entries['history.json'] = strToU8(JSON.stringify(packRecipe(recipe)));
-  for (const { file } of [...scene.assets, ...(recipe ? filesIn(recipe) : [])]) entries[file] ??= new Uint8Array(requireFile(files, file));
+  for (const { id, file } of [...scene.assets, ...(recipe ? filesIn(recipe) : [])]) if (!detailOf(id)) entries[file] ??= new Uint8Array(requireFile(files, file));
+  // Detailed shapes, and what they can be worked on from. One that is missing can be made again from the history.
+  for (const file of recipe ? detailFilesIn(recipe) : scene.assets.map((a) => a.file)) if (files.has(file)) entries[file] ??= new Uint8Array(files.get(file)!);
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
 }
 
@@ -22,7 +24,7 @@ export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): {
   try {
     entries = unzipSync(new Uint8Array(bytes), {
       filter: ({ name, originalSize }) => {
-        if (name !== 'scene.json' && name !== 'history.json' && !/\.glb$/i.test(name)) return false;
+        if (name !== 'scene.json' && name !== 'history.json' && !/\.glb$/i.test(name) && !/^sources\/[a-z0-9]+\.blend$/.test(name)) return false;
         total += originalSize;
         if (total > limit) throw new RangeError();
         return true;
@@ -36,7 +38,7 @@ export function unpackProject(bytes: ArrayBuffer, limit = MAX_UNPACKED_BYTES): {
   try { json = JSON.parse(strFromU8(entries['scene.json'])); } catch { throw new Error('The scene in this project file is damaged'); }
   const scene = parseScene(json);
   const files = new Map(Object.entries(entries).filter(([name]) => !name.endsWith('.json')).map(([name, bytes]) => [name, bytes.slice().buffer]));
-  for (const { file } of scene.assets) if (!files.has(file)) throw new Error(`This project file is missing ${file}`);
+  for (const { id, file } of scene.assets) if (!files.has(file) && !detailOf(id)) throw new Error(`This project file is missing ${file}`);
   if (!entries['history.json']) return { scene, files };
   // A damaged history costs only the history.
   let recipe: unknown = null;

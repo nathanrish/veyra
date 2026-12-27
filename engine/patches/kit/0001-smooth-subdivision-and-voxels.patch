@@ -1,0 +1,284 @@
+diff --git a/build.sh b/build.sh
+index 5a9627e..75172e1 100755
+--- a/build.sh
++++ b/build.sh
+@@ -146,12 +146,20 @@ numpy() {
+ # so it only acts in the build it is for (BLI_THREADS_INLINE: the
+ # single-threaded one). Applied once; a patch already in the tree is skipped.
+ blender_patches() {
+-  local p
++  # A stamp for each patch: a later patch may change the same lines, and then an
++  # earlier one can no longer be recognised in the source.
++  local p stamp
++  mkdir -p "$ROOT/.stamps/patches"
+   for p in "$ROOT"/patches/blender/*.patch; do
+     [ -f "$p" ] || continue
+-    if git -C "$BLENDER_SRC" apply --reverse --check "$p" 2>/dev/null; then continue; fi
+-    log "applying $(basename "$p")"
+-    git -C "$BLENDER_SRC" apply "$p" || die "$(basename "$p") does not apply to $BLENDER_SRC"
++    stamp="$ROOT/.stamps/patches/$(basename "$p")"
++    if cmp -s "$p" "$stamp"; then continue; fi
++    [ ! -f "$stamp" ] || die "$(basename "$p") changed after it was applied; start from a fresh $BLENDER_SRC"
++    if ! git -C "$BLENDER_SRC" apply --reverse --check "$p" 2>/dev/null; then
++      log "applying $(basename "$p")"
++      git -C "$BLENDER_SRC" apply "$p" || die "$(basename "$p") does not apply to $BLENDER_SRC"
++    fi
++    cp "$p" "$stamp"
+   done
+ }
+ 
+diff --git a/cmake/blender-wasm-headless-cache.cmake b/cmake/blender-wasm-headless-cache.cmake
+index 05658c4..045f610 100644
+--- a/cmake/blender-wasm-headless-cache.cmake
++++ b/cmake/blender-wasm-headless-cache.cmake
+@@ -44,3 +44,16 @@ set(WITH_NANOVDB              OFF CACHE BOOL "" FORCE)
+ set(WITH_OPENIMAGEIO         ON  CACHE BOOL "" FORCE)
+ set(WITH_IMAGE_CINEON        OFF CACHE BOOL "" FORCE)
+ set(WITH_IMAGE_WEBP          OFF CACHE BOOL "" FORCE)
++
++# --- Smooth subdivision and voxel remesh -----------------------------------
++# With these off the Subdivision Surface modifier returns its input and voxel
++# Remesh returns an empty mesh, both without an error.
++set(WITH_OPENSUBDIV          ON  CACHE BOOL "" FORCE)
++set(WITH_OPENVDB             ON  CACHE BOOL "" FORCE)
++set(WITH_OPENVDB_BLOSC       OFF CACHE BOOL "" FORCE)
++set(WITH_GMP                 ON  CACHE BOOL "" FORCE)
++set(WITH_MANIFOLD            ON  CACHE BOOL "" FORCE)
++# Bullet also makes the convex hulls that the Skin modifier is built from.
++# Without it Skin returns a different shape, with no error.
++set(WITH_BULLET              ON  CACHE BOOL "" FORCE)
++set(WITH_QUADRIFLOW          ON  CACHE BOOL "" FORCE)
+diff --git a/scripts/build_all_deps.sh b/scripts/build_all_deps.sh
+index 26dd503..fa85d6c 100755
+--- a/scripts/build_all_deps.sh
++++ b/scripts/build_all_deps.sh
+@@ -60,13 +60,17 @@ wave ocio ocio
+ # Wave 6: OpenImageIO (OpenEXR, OCIO, png, jpeg, fmt, robin-map, zstd).
+ wave oiio oiio
+ 
++# Wave 7: smooth subdivision (TBB), voxel volumes (TBB, zlib) and exact cuts (TBB).
++wave surfaces opensubdiv openvdb gmp manifold
++
+ # --- WebGPU shader toolchain: GLSL --(shaderc)--> SPIR-V --(Tint)--> WGSL. -----
+ # Needed by the WITH_WEBGPU_BACKEND build/link (libtint_*.a, libSPIRV-Tools*.a,
+ # libshaderc_combined.a). Run one heavy build per wave (NOT parallel) so the
+ # huge Tint/shaderc/glslang compiles don't OOM the runner. Tint clones Dawn and
+ # must precede spirv_tools (which reuses Dawn's SPIRV-Tools source tree).
+ # GUI only, and the GUI is a pthread build: the single-threaded flavour is headless.
+-if [ "$THREADS" = 1 ]; then
++# GUI_DEPS=0 skips it for a headless-only build.
++if [ "$THREADS" = 1 ] && [ "${GUI_DEPS:-1}" = 1 ]; then
+   wave tint    tint
+   wave spirv   spirv_tools
+   wave shaderc shaderc
+diff --git a/scripts/build_gmp.sh b/scripts/build_gmp.sh
+new file mode 100755
+index 0000000..2be29be
+--- /dev/null
++++ b/scripts/build_gmp.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# GMP 6.3.0 with its C++ part -> wasm sysroot, for exact cuts. Without it the
++# Boolean modifier's "Exact" setting, the default, quietly uses the least exact
++# method and can leave holes. From Ubuntu's archive, which has the same sources
++# without the manual, because gmplib.org is not reachable from everywhere.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://archive.ubuntu.com/ubuntu/pool/main/g/gmp/gmp_6.3.0+dfsg.orig.tar.xz" \
++  "gmp_6.3.0+dfsg.orig.tar.xz" "gmp-6.3.0+dfsg")
++echo "bd2966e6d277f79328e894a5a9f3ba3fbf2ed2be81def5f48623e30c23fb1572  $DL/gmp_6.3.0+dfsg.orig.tar.xz" | sha256sum -c - >&2
++# configure still asks for the makefile of the missing manual.
++mkdir -p "$src/doc"; touch "$src/doc/Makefile.in" "$src/doc/version.texi" "$src/doc/stamp-vti"
++rm -rf "$BLD/gmp"; mkdir -p "$BLD/gmp"; cd "$BLD/gmp"
++CC_FOR_BUILD=cc CFLAGS="$WASM_CFLAGS" CXXFLAGS="$WASM_CXXFLAGS" emconfigure "$src/configure" \
++  --host=none --prefix="$SYSROOT" --disable-assembly --enable-cxx --disable-shared --enable-static
++emmake make -j"$NPROC" SUBDIRS="mpn mpz mpq mpf printf scanf rand cxx"
++emmake make install SUBDIRS="mpn mpz mpq mpf printf scanf rand cxx"
++log "done"
+diff --git a/scripts/build_manifold.sh b/scripts/build_manifold.sh
+new file mode 100755
+index 0000000..1558d60
+--- /dev/null
++++ b/scripts/build_manifold.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# Manifold 3.4.1 -> wasm sysroot, for exact cuts of closed shapes. Without it
++# the Boolean modifier's "Manifold" setting quietly uses the least exact method.
++# The version and checksum are the ones Blender pins.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://codeload.github.com/elalish/manifold/tar.gz/refs/tags/v3.4.1" \
++  "manifold-v3.4.1.tar.gz" "manifold-3.4.1")
++# With emscripten it only expects to be a web page of its own, and stops before
++# it installs what other projects need to find it.
++perl -0pi -e 's/if\(EMSCRIPTEN\)\n  return\(\)\nendif\(\)\n//' "$src/CMakeLists.txt"
++par=ON; [ "$THREADS" = 0 ] && par=OFF
++em_cmake "$src" manifold \
++  -DMANIFOLD_JSBIND=OFF -DMANIFOLD_CBIND=OFF -DMANIFOLD_PYBIND=OFF \
++  -DMANIFOLD_PAR="$par" -DMANIFOLD_CROSS_SECTION=OFF -DMANIFOLD_EXPORT=OFF \
++  -DMANIFOLD_DEBUG=OFF -DMANIFOLD_TEST=OFF -DMANIFOLD_DOWNLOADS=OFF \
++  -DTBB_ROOT="$SYSROOT" -DTRACY_ENABLE=OFF
++log "done"
+diff --git a/scripts/build_opensubdiv.sh b/scripts/build_opensubdiv.sh
+new file mode 100644
+index 0000000..e368c84
+--- /dev/null
++++ b/scripts/build_opensubdiv.sh
+@@ -0,0 +1,18 @@
++#!/usr/bin/env bash
++# OpenSubdiv 3.7.0 -> wasm sysroot. Without it the Subdivision Surface and
++# Multires modifiers return their input unchanged and report no error.
++# CPU evaluator only; the version and checksum are the ones Blender pins.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://codeload.github.com/PixarAnimationStudios/OpenSubdiv/tar.gz/refs/tags/v3_7_0" \
++  "opensubdiv-v3_7_0.tar.gz" "OpenSubdiv-3_7_0")
++echo "470d53c4d4335a601c33a052ce7c33b4  $DL/opensubdiv-v3_7_0.tar.gz" | md5sum -c - >&2
++no_tbb=OFF; [ "$THREADS" = 0 ] && no_tbb=ON
++flags=()
++for f in EXAMPLES TUTORIALS REGRESSION PTEX DOC OMP CUDA OPENCL CLEW OPENGL METAL DX \
++         TESTS GLTESTS GLEW GLFW MACOS_FRAMEWORK; do flags+=("-DNO_$f=ON"); done
++# The patch shader source is only text; Blender looks for the library it is in (osdGPU).
++em_cmake "$src" opensubdiv "${flags[@]}" -DNO_TBB="$no_tbb" -DTBB_LOCATION="$SYSROOT" \
++  -DOSD_PATCH_SHADER_SOURCE_GLSL=ON
++log "done"
+diff --git a/scripts/build_openvdb.sh b/scripts/build_openvdb.sh
+new file mode 100644
+index 0000000..b1724a4
+--- /dev/null
++++ b/scripts/build_openvdb.sh
+@@ -0,0 +1,20 @@
++#!/usr/bin/env bash
++# OpenVDB 13.0.0 (core library, static) -> wasm sysroot. The voxel Remesh
++# modifier, voxel remesh in sculpt mode and the volume nodes need it.
++# Built without Blosc: only reading external Blosc-compressed .vdb files needs
++# that. The version and checksum are the ones Blender pins.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++src=$(fetch_extract \
++  "https://codeload.github.com/AcademySoftwareFoundation/openvdb/tar.gz/refs/tags/v13.0.0" \
++  "openvdb-13.0.0.tar.gz" "openvdb-13.0.0")
++echo "7a10f529ed12d9e3ed6d3fd50f157378  $DL/openvdb-13.0.0.tar.gz" | md5sum -c - >&2
++em_cmake "$src" openvdb \
++  -DOPENVDB_CORE_SHARED=OFF -DOPENVDB_CORE_STATIC=ON \
++  -DOPENVDB_BUILD_BINARIES=OFF -DOPENVDB_BUILD_UNITTESTS=OFF \
++  -DOPENVDB_BUILD_PYTHON_MODULE=OFF -DOPENVDB_BUILD_NANOVDB=OFF \
++  -DOPENVDB_USE_DELAYED_LOADING=OFF -DUSE_STATIC_DEPENDENCIES=ON \
++  -DUSE_BLOSC=OFF -DUSE_ZLIB=ON -DUSE_LOG4CPLUS=OFF \
++  -DUSE_CCACHE=OFF -DDISABLE_DEPENDENCY_VERSION_CHECKS=ON \
++  -DTBB_ROOT="$SYSROOT" -DZLIB_ROOT="$SYSROOT"
++log "done"
+diff --git a/scripts/fetch_sources_from_git.sh b/scripts/fetch_sources_from_git.sh
+new file mode 100644
+index 0000000..3c4d02a
+--- /dev/null
++++ b/scripts/fetch_sources_from_git.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# Fetch the dependencies whose release hosts (osgeo.org, savannah.gnu.org,
++# python.org) are often blocked by CI or sandbox network policies from the
++# projects' own Git repositories instead, at the same release tags.
++# Optional: run it before `./build.sh deps`, for the same THREADS flavour.
++set -euo pipefail
++source "$(dirname "$0")/dep_common.sh"
++get() {  # get <git-url> <tag> <dirname> <archive-name>
++  [ -d "$SRC/$3" ] || git clone -q --depth 1 -b "$2" "$1" "$SRC/$3"
++  # fetch_extract skips the download when the archive is there.
++  [ -f "$DL/$4" ] || tar -C "$SRC" --exclude=.git -czf "$DL/$4" "$3"
++  log "$3 at $(git -C "$SRC/$3" rev-parse HEAD 2>/dev/null || echo cached)"
++}
++get https://gitlab.com/libtiff/libtiff.git v4.7.1 tiff-4.7.1 tiff-4.7.1.tar.gz
++get https://github.com/freetype/freetype.git VER-2-13-3 freetype-2.13.3 freetype-2.13.3.tar.gz
++get https://github.com/python/cpython.git v3.13.13 Python-3.13.13 Python-3.13.13.tar.xz
+diff --git a/scripts/link_blender_headless.sh b/scripts/link_blender_headless.sh
+index b4770f3..9cb8206 100755
+--- a/scripts/link_blender_headless.sh
++++ b/scripts/link_blender_headless.sh
+@@ -26,10 +26,13 @@
+ #   one, and silently discards the caller's config — preRun never runs, so
+ #   BLENDER_SYSTEM_RESOURCES is never set and Blender cannot find its scripts.
+ #
+-# * MAIN_MODULE=1 enables emscripten's dlopen, which CPython's dynload_shlib
+-#   uses to load numpy's SIDE_MODULE extensions. =1, not =2: =2 prunes exports
+-#   to what it can prove is needed, dropping Python C-API *data* symbols numpy's
+-#   _multiarray_umath needs ('PyExc_ValueError'). Every input must be -fPIC.
++# * MAIN_MODULE enables emscripten's dlopen, which CPython's dynload_shlib uses
++#   to load numpy's SIDE_MODULE extensions. =2, not =1: =1 exports every symbol,
++#   226,000 of them, and each thread makes a JavaScript object for each. That
++#   takes most of a gigabyte in Chromium, and a minute to start in Safari's
++#   engine. =2 exports what it can prove is needed, so the extensions are named
++#   on the command line and everything they import is kept. AUTOLOAD_DYLIBS=0
++#   leaves loading them to Python. Every input must be -fPIC.
+ #
+ # * Undefined symbols. Blender's link leaves ~99 undefined (CPython bz2/sqlite3
+ #   with no backing libs, the fork's two wgpu_* entry points, browser-only
+@@ -104,7 +107,7 @@ if [ "$THREADS" = 0 ]; then
+   THREAD_FLAGS="$ABI_FLAGS -sJSPI"
+ else
+   THREAD_FLAGS="-pthread -sPROXY_TO_PTHREAD -sDEFAULT_PTHREAD_STACK_SIZE=4194304 \
+-  -sPTHREAD_POOL_SIZE=4 -sPTHREAD_POOL_SIZE_STRICT=0"
++  -sPTHREAD_POOL_SIZE=4 -sPTHREAD_POOL_SIZE_STRICT=0 --pre-js $ROOT/scripts/webkit_threads_pre.js"
+ fi
+ 
+ # LINK_NAMES=1 keeps function names (--profiling-funcs), so a trap's stack
+@@ -120,25 +123,41 @@ FLAGS="$THREAD_FLAGS $NAME_FLAGS -lembind \
+   -sSTACK_SIZE=16777216 \
+   -sFORCE_FILESYSTEM=1 \
+   -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall,cwrap,ENV,HEAPU8,HEAPU16,HEAPF32 \
+-  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sERROR_ON_UNDEFINED_SYMBOLS=0 \
++  -sENVIRONMENT=$ENVIRONMENT -sASSERTIONS=$ASSERTIONS -sDYNAMIC_EXECUTION=0 -sERROR_ON_UNDEFINED_SYMBOLS=0 \
+   -sMODULARIZE=1 -sEXPORT_ES6=0 -sEXPORT_NAME=createBlenderModule \
+-  -sMAIN_MODULE=1 \
++  -sMAIN_MODULE=2 -sAUTOLOAD_DYLIBS=0 $(find "$STAGE/python3.13" -name '*.so' | tr '\n' ' ') \
+   --preload-file $STAGE/$BLENDER_VERSION_DIR@/$BLENDER_VERSION_DIR \
+   --preload-file $STAGE/python3.13@$SYSROOT/lib/python3.13"
+ 
++# Where a thread is woken by a message (webkit_threads_pre.js), one meant for the
++# main thread names it as its target, and emscripten 6.0.1 stops at an assertion.
++accept_messages_to_main() {
++  python3 - "$OUT/blender.js" <<'EOF'
++import sys
++glue = open(sys.argv[1]).read()
++line = "if (d.targetThread) {"
++if glue.count(line) != 1:
++    sys.exit("the glue no longer has the line that relays messages: check accept_messages_to_main")
++open(sys.argv[1], "w").write(glue.replace(line, "if (d.targetThread && d.targetThread != _pthread_self()) {"))
++EOF
++}
++
+ link_once() {
+   local cmd stub
+   cmd=$(cmake_link_cmd "$OUT/blender.js")
+   stub=$(undef_stub_object)
+   log "relinking blender -> $OUT/blender.js ($TARGET, headless, $LINK_OPT)"
+   ( cd "$BLENDER_BUILD" && eval "$cmd $EXTRA_LINK_LIBS $stub $FLAGS" ) 2>&1 | tee "$OUT/link.log"
++  [ "$THREADS" = 0 ] || accept_messages_to_main
+ }
+ 
+ # Unresolved symbols the glue stubs with an abort-on-call; `daemon` has always
+ # been one and is never called.
+ KNOWN_UNRESOLVED="${KNOWN_UNRESOLVED:-daemon}"
++# numpy's extensions also name symbols that they define themselves.
++own_symbols() { find "$STAGE/python3.13" -name '*.so' -exec "$EMSDK/upstream/bin/llvm-nm" --defined-only --format=just-symbols {} +; }
+ new_unresolved() {
+-  unresolved_symbols "$OUT/blender.js" | grep -vxF -f <(tr ' ' '\n' <<< "$KNOWN_UNRESOLVED") || true
++  unresolved_symbols "$OUT/blender.js" | grep -vxF -f <(tr ' ' '\n' <<< "$KNOWN_UNRESOLVED"; own_symbols) || true
+ }
+ 
+ link_once
+diff --git a/scripts/webkit_threads_pre.js b/scripts/webkit_threads_pre.js
+new file mode 100644
+index 0000000..eade451
+--- /dev/null
++++ b/scripts/webkit_threads_pre.js
+@@ -0,0 +1,7 @@
++// WebKit sometimes loses a wake-up from Atomics.waitAsync in a
++// worker. The waiting thread then sleeps until something unrelated wakes it,
++// and Blender hangs for up to 30 seconds while it starts. Seen in WebKitGTK
++// 2.52.6. Without waitAsync, emscripten sends a message instead.
++if (globalThis.Atomics && /AppleWebKit/.test(globalThis.navigator?.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent)) {
++  Atomics.waitAsync = undefined;
++}

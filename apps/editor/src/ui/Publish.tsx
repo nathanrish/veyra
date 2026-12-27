@@ -21,7 +21,7 @@ export function Publish({ store, onClose }: { store: EditorStore; onClose: () =>
   // The player is large, so it is fetched only when someone publishes.
   const site = useMemo(async (): Promise<SiteFiles> => {
     const player = await import('virtual:veyra-player');
-    return buildSite(store.finished, store.files, player.default);
+    return buildSite(store.toShow(), store.files, player.default);
   }, [store]);
   const [size, setSize] = useState('');
   useEffect(() => { site.then((s) => setSize(`${(sizeOf(s) / 1024 / 1024).toFixed(1)} MB`), (e) => setError(messageOf(e))); }, [site]);

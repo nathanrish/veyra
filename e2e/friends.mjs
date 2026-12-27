@@ -290,6 +290,28 @@ await run({
     await s.close();
   },
 
+  async 'P13-07 P13-08 a guest sees a detailed shape, and each change to it'() {
+    const s = await site(), page = await studio(s), address = await open(page), ann = await guest(s, address, 'Ann');
+    const idle = () => page.waitForFunction(() => { const { working, engine, notice } = window.veyraEditor.store.state; return notice || (window.veyraEditor.store.detail && working === null && engine.is !== 'fetching' && engine.is !== 'starting'); }, null, { timeout: 60_000 });
+    /** The shape that the author has now is what the guest is shown, and not a stand-in for it. */
+    const seen = async (what) => {
+      const asset = (await scene(page)).nodes.find((n) => n.id === 'coin').asset;
+      assert.match(asset, /^detail-/);
+      await until(ann, (asset) => { const { player } = window.veyraVisit, node = player.scene.nodes.find((n) => n.id === 'coin'); let faces = 0; player.view.object('coin').traverse((o) => { if (o.geometry) faces += (o.geometry.index ?? o.geometry.attributes.position).count / 3; }); return node.asset === asset && faces > 12; }, asset, what);
+      return asset;
+    };
+    await page.evaluate(async () => { const { store } = window.veyraEditor; store.select('coin'); await store.addDetail('coin'); await store.answer(true); });
+    await idle();
+    assert.equal(await page.evaluate(() => window.veyraEditor.store.state.notice), null);
+    const first = await seen('the detailed shape did not arrive');
+    await page.evaluate(() => { const { store } = window.veyraEditor; store.setShapeMode('face'); store.choosePart(store.editable.parts('face')[0], false); store.moveParts('Move Faces', { by: [0, 1, 0] }); });
+    await page.waitForFunction((first) => window.veyraEditor.store.state.scene.nodes.find((n) => n.id === 'coin').asset !== first, first, { timeout: 30_000 });
+    await idle();
+    assert.notEqual(await seen('the change to the detailed shape did not arrive'), first);
+    await shoot(ann, 'friends-detail');
+    await s.close();
+  },
+
   async 'P13-11 P13-05 on a slow line that loses messages, one\'s own figure answers at once'() {
     const s = await site(), page = await studio(s), slow = (share) => {
       window.share = share;
