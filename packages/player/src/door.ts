@@ -108,8 +108,9 @@ export class Door implements Working {
   }
 
   /** Answers whether it has begun to open. */
-  step(seconds: number, { visitor, inTheWay }: Company): boolean {
+  step(seconds: number, { visitor: one, others = [], inTheWay }: Company): boolean {
     let opened = false;
+    const [visitor = null] = [...(one ? [one] : []), ...others].sort((a, b) => this.distance(a) - this.distance(b));
     const gap = visitor && !this.locked ? this.distance(visitor) : Infinity;
     if (!this.#near && gap < NEAR) {
       this.#near = true;

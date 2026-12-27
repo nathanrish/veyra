@@ -22,7 +22,8 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 10 | A history that can be changed: every step is kept, an early one can be changed, and the later ones follow | Done for Veyra's own shapes, with several versions of a scene side by side and merging. [Characters that adapt](specs/phase-10-change-the-past.md) are not built |
 | 11 | Act a move in front of a webcam, and a character does it. Film the scene with a phone that you carry around | [Built](specs/phase-11-direct-it.md). Still to be tried on real phones |
 | 12 | Your style: Veyra learns the look of your scenes and gives it to others | [Built](specs/phase-12-your-style.md). Still to be tried blind by people |
-| 13 and 14 | Guests, objects from photos | [Planned](specs/the-six-features.md), not built |
+| 13 | Build while they play: friends open a link and walk around in the scene you are building | [Built](specs/phase-13-build-while-they-play.md). Still to be tried by friends on other networks |
+| 14 | Objects from photos | [Planned](specs/the-six-features.md), not built |
 | 15 | Detailed shapes with [Blender's engine](specs/phase-15-the-engine-in-the-studio.md), running in the browser | The first slice is built: one shape of hundreds of thousands of faces, from start to publishing. Not tried in Safari on a Mac, or on a computer with 8 GB |
 | 16 | Ready-made characters: twelve everyday people from [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT) and nine fantasy ones by [KayKit](https://kaylousberg.com) (CC0), rigged, animated and picked from pictures | [Built](specs/phase-16-ready-made-characters.md) |
 

@@ -1,6 +1,7 @@
 import RAPIER, { type Collider, type ColliderDesc, type RigidBody, type World } from '@dimforge/rapier3d-compat';
 import { Box3, Matrix4, Quaternion, Vector3, type BufferGeometry, type Mesh, type Object3D } from 'three';
 import { sameStand, type Scene, type SceneNode } from '@veyra/core';
+import type { Stand } from '@veyra/core/room';
 import { boxOf, cornersOf, meshesOf, PAST_SHARDS, place, skinAround, turn, UP } from './space.ts';
 import type { Car, Company, Glass, Place, Round, Upright } from './things.ts';
 
@@ -51,6 +52,8 @@ export interface PhysicsOptions {
   works?: Works | null;
   /** Nothing falls until something touches it. */
   still?: boolean;
+  /** The player may begin inside something solid, and then goes to the nearest free place. */
+  findRoom?: boolean;
 }
 interface Pose { position: Vector3; rotation: Quaternion }
 
@@ -73,7 +76,7 @@ export class Physics {
   #held: string | null = null;
   #bottom: number;
 
-  constructor(scene: Scene, private stage: Stage, { before, works, still }: PhysicsOptions = {}) {
+  constructor(scene: Scene, private stage: Stage, { before, works, still, findRoom }: PhysicsOptions = {}) {
     this.#scene = scene;
     this.#world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.#world.timestep = STEP;
@@ -138,6 +141,7 @@ export class Physics {
       const old = before ? before.#scene.nodes.find((n) => n.id === player.id) : undefined;
       const moved = !!old && !sameStand(old, player);
       this.#hero = new Hero(this.#world, scene.player, stage, roles, before ? before.#hero : null, moved);
+      if (findRoom) this.#hero.findRoom();
       lowest = Math.min(lowest, this.#hero.start.y);
     }
     if (before) {
@@ -304,6 +308,11 @@ export class Physics {
     body.setLinvel({ x, y, z }, true);
     body.setAngvel({ x: z / collider.radius(), y: 0, z: -x / collider.radius() }, true);
   }
+
+  /** Where the player's own object is, for other browsers. In a car it is where the car is. */
+  get stand(): Stand | null { return this.#hero?.stand ?? null; }
+  /** Puts the player somewhere, or back to where it began. */
+  putAt(at: Stand | null): void { if (at) this.#hero?.putAt(at); else this.#hero?.goBack(); }
 
   /** How fast the player walks, for whoever moves its legs. */
   get pace(): number { return this.#hero && !this.#driven ? this.#hero.pace : 0; }
@@ -478,6 +487,19 @@ class Hero {
     return { x, z, radius: this.#radius, low: y - this.height / 2, high: y + this.height / 2 };
   }
 
+  get stand(): Stand {
+    const facing = this.#heading - this.#facing, at = this.position.clone().add(this.#toOrigin.clone().applyQuaternion(new Quaternion().setFromAxisAngle(UP, facing)));
+    return { at: at.toArray(), facing };
+  }
+  putAt({ at, facing }: Stand): void {
+    this.#heading = this.#headingBefore = facing + this.#facing;
+    this.position.set(...at).sub(this.#toOrigin.clone().applyQuaternion(new Quaternion().setFromAxisAngle(UP, facing)));
+    this.#before.copy(this.position);
+    this.#cameraAt.copy(this.position);
+    this.#cameraBefore.copy(this.position);
+    this.#rise = 0;
+  }
+
   /** Out of sight, in a car. */
   hide(): void { this.#object.visible = false; this.body.setEnabled(false); }
   /** Goes along with the car it sits in. */
@@ -515,7 +537,23 @@ class Hero {
     this.#rise = 0;
   }
 
+  /** A new world finds nothing before its first step, so it waits for the second. */
+  findRoom(): void { this.#looksIn = 2; }
+  #looksIn = 0;
+  /** Out of whatever has been put around it: beside it if there is room, or else on top. */
+  #getFree(): void {
+    // Less than this is a floor that rose a little, or a wall that came nearer, and is walked out of.
+    if (this.#contacts(this.position).every(({ depth }) => depth < this.#radius)) return;
+    const from = this.position.clone(), ways = Array.from({ length: 12 }, (_, i) => (i / 12) * 2 * Math.PI), step = this.#radius * 1.5;
+    for (let far = step; far < 16 * step; far += step) {
+      for (const way of ways) if (this.#fits(this.position.set(from.x + Math.sin(way) * far, from.y, from.z + Math.cos(way) * far))) return;
+    }
+    this.position.copy(from);
+    for (let up = 0; up < 400 && !this.#fits(this.position); up++) this.position.y += this.#radius;
+  }
+
   move({ right, ahead, jump }: Controls): void {
+    if (this.#looksIn && !--this.#looksIn) this.#getFree();
     this.#before.copy(this.position);
     this.#headingBefore = this.#heading;
     this.#cameraBefore.copy(this.#cameraAt);
@@ -624,6 +662,7 @@ class Hero {
     this.body.setTranslation(this.#start, true);
     this.#run.set(0, 0, 0);
     this.#rise = 0;
+    this.#looksIn = 1; // Something may stand there by now.
   }
 
   outline(margin: number): { shape: InstanceType<typeof RAPIER.Capsule>; position: Vector3; rotation: typeof UPRIGHT } {

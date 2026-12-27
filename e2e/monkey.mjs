@@ -16,6 +16,8 @@ const random = (seed) => () => {
 const press = (seed) => async () => {
   const { page, errors, close } = await open();
   page.on('dialog', (d) => d.dismiss());
+  // This studio has no site behind it. With someone to answer, a room opens, and is pressed around in too. Nobody ever comes.
+  await page.route('**/api/phone/*', (r) => r.fulfill({ json: r.request().url().endsWith('/collect') ? { answer: null } : {} }));
   const next = random(seed);
   const log = [];
   // Every other run starts with two versions, or it would rarely get to comparing them.
