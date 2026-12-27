@@ -167,7 +167,9 @@ button.name { text-decoration: underline; text-decoration-color: var(--line); te
 .shelf:popover-open { display: grid; grid-template-columns: repeat(3, auto); gap: 2px }
 .add .shelf button { min-width: 72px; padding: 9px 6px 8px }
 #characters { max-height: calc(100dvh - 16px); overflow-y: auto }
-#characters button { width: 104px; padding: 4px 4px 7px }
+#characters h3 { grid-column: 1 / -1; margin: 6px 6px 2px; font-size: 13px }
+#characters button { align-self: start; width: 104px; padding: 4px 4px 7px }
+@media (min-width: 700px) { #characters:popover-open { grid-template-columns: repeat(6, auto) } }
 #characters img { border-radius: 6px; background: var(--field) }
 #characters p { grid-column: 1 / -1; padding: 5px 0 4px; color: var(--quiet); font-size: 12px; text-align: center }
 .add .icon { width: 20px; height: 20px }
