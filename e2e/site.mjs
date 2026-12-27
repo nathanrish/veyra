@@ -103,8 +103,9 @@ await run({
     assert.match(picked, /^brick-/);
     const old = await page.evaluate((id) => window.veyraPlayground.toy.original.nodes.find((n) => n.id === id).position, picked);
     assert.notDeepEqual((await node(page, picked)).position, old);
-    await page.waitForTimeout(1200);
-    assert.ok((await live(page, picked))[1] < 1, 'let go, it falls');
+    // It falls as fast as pictures are drawn, which is slow without a graphics chip.
+    await page.waitForFunction((id) => window.veyraPlayground.table.player.view.object(id).position.y < 1, picked, { timeout: 15_000 })
+      .catch(async () => assert.fail(`let go, it falls, but ${picked} is at ${await live(page, picked)}`));
     await shoot(page, 'playground-drag');
     let where, before;
     do { // On a slow machine it is still coming to rest here.
