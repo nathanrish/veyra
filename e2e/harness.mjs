@@ -1,5 +1,6 @@
 // What the editor's browser tests share. Run "npm run build" first. Pass a folder to also save screenshots there.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { createServer } from 'node:http';
@@ -21,9 +22,17 @@ export const browser = await chromium.launch({
 });
 const desktop = { viewport: { width: 1200, height: 760 } };
 
+/** The browser contexts that the running test has opened. */
+const opened = new AsyncLocalStorage();
+const newContext = async (options) => {
+  const context = await browser.newContext(options);
+  opened.getStore()?.push(context);
+  return context;
+};
+
 /** Chrome draws without a graphics chip here, so the scene gets the simpler light unless a test asks for the full one. */
 export async function open({ fullLight = false, firstVisit = false, ...options } = desktop) {
-  const context = await browser.newContext({ ...desktop, ...options });
+  const context = await newContext({ ...desktop, ...options });
   if (fullLight) await context.addInitScript(() => { window.veyraFullLight = true; });
   // Most tests are about someone who has been here before, and likes exact numbers.
   if (!firstVisit) await context.addInitScript(() => { try { localStorage['veyra-welcomed'] = 'yes'; localStorage['veyra-exact-numbers'] ??= 'open'; } catch { /* No storage here. */ } });
@@ -67,7 +76,7 @@ export async function host(files) {
 /** Opens a published page as a visitor would. Fails if it calls anywhere else or logs an error. */
 export async function visit(files, options = {}) {
   const site = await host(files);
-  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...options });
+  const context = await newContext({ viewport: { width: 1000, height: 700 }, ...options });
   const page = await context.newPage();
   const problems = [];
   page.on('request', (r) => { if (!r.url().startsWith(site.url) && !/^(blob|data):/.test(r.url())) problems.push(`called ${r.url()}`); });
@@ -108,7 +117,11 @@ export async function run(tests, alone = {}) {
   const inTurn = async (list) => {
     let failed = 0;
     for (const [name, run] of list) {
-      try { await run(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!harness)/.test(l)) ?? ''}`); }
+      const contexts = [];
+      try { await opened.run(contexts, run); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}\n     ${e.stack.split('\n').find((l) => /e2e\/(?!harness)/.test(l)) ?? ''}`);
+        // Its pages would go on drawing and slow down the next tests until they fail too.
+        await Promise.all(contexts.map((c) => c.close()));
+      }
     }
     return failed;
   };

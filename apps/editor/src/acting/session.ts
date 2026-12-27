@@ -99,6 +99,8 @@ export class Acting {
   #told: Partial<Record<Role, string>> = {};
   #busy = false;
   #light = 128;
+  /** When the light was last looked at. */
+  #lit = 0;
   /** What was seen lately, and what was seen in this recording. */
   #recent: Seen[] = [];
   #recorded: Seen[] = [];
@@ -251,7 +253,7 @@ export class Acting {
     this.seen = seen;
     this.#times = [...this.#times.filter((x) => t - x < 2), t];
     const rate = this.#times.length > 3 ? (this.#times.length - 1) / Math.max(0.05, t - this.#times[0]!) : 0;
-    if (this.#times.length % 6 === 0) this.#light = this.#lightOf();
+    if (Math.abs(t - this.#lit) > 0.25) { this.#light = this.#lightOf(); this.#lit = t; }
     const advice = adviceOn(seen, this.#light), { stage } = this.#state;
     if (advice) this.#goodSince = 0; else this.#goodSince ||= t;
     if (seen) {

@@ -25,9 +25,12 @@ const pictures = await (async () => {
   await page.close();
   return all;
 })();
-/** Gives the page a webcam that shows the film, changed as the test wants: { zoom, up, dark, empty }. */
+/** Gives the page a webcam that shows the film, changed as the test wants: { zoom, up, dark, empty }.
+ * With { slow }, each look at it takes that many milliseconds more, as on a slow computer. */
 const webcam = (context, how = {}) => context.addInitScript(([pictures, how]) => {
   window.camera = { how, streams: [] };
+  const look = window.createImageBitmap.bind(window);
+  window.createImageBitmap = async (...what) => { const { slow } = window.camera.how; if (slow) await new Promise((done) => { setTimeout(done, slow); }); return look(...what); };
   navigator.mediaDevices.getUserMedia = async () => {
     const film = await Promise.all(pictures.map(async (src) => { const image = Object.assign(new Image(), { src }); await image.decode(); return image; }));
     const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }), to = canvas.getContext('2d'), began = performance.now();
@@ -238,7 +241,8 @@ await run({
     await button(page, 'Record').click();
     await how({ dark: 0.15 });
     await page.locator('.act-large').getByText(/too dark/).waitFor({ timeout: 60_000 });
-    await how({ zoom: 1.5, up: 0 });
+    // A slow computer sees that the light is on again too.
+    await how({ zoom: 1.5, up: 0, slow: 600 });
     await page.locator('.act-large').getByText(/Step back until your feet/).waitFor({ timeout: 60_000 });
     await shoot(page, 'act-advice');
     assert.equal(await page.locator('.act-large').getAttribute('data-stage'), 'placing');
