@@ -8,7 +8,7 @@ export * from './words.ts';
  */
 
 /** Asks the site something. Throws a Refused when it says no, and anything else when it cannot be reached. */
-export type Call = <T>(path: 'wait' | 'collect' | 'take' | 'answer', body: object) => Promise<T>;
+export type Call = <T>(path: 'wait' | 'collect' | 'take' | 'answer' | 'leave', body: object) => Promise<T>;
 export class Refused extends Error { constructor(readonly status: number) { super(`refused with ${status}`); } }
 
 export const call: Call = async (path, body) => {

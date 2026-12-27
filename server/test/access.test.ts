@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Access, PASS_LASTS } from '../access.js';
 import { patient, People, type Sql } from '../people.js';
-import { CODE_LASTS, Phones } from '../phones.js';
+import { CODE_LASTS, TURN_LASTS, Phones } from '../phones.js';
 import { FakeSignIn } from './fakeGitHub.js';
 
 const SITE = 'https://veyra.test';
@@ -249,6 +249,30 @@ describe('joining a phone', () => {
     expect(await post(phone, 'answer', { code: CODE, answer: 'too late' })).toBe(404);
     await access.awake();
     expect(await rows()).toEqual([]);
+  });
+  it('P13-03 a room stays known while people come in one after another, until it is closed', async () => {
+    const { ada, admin, phone } = await studio(), other = new Browser(), collect = () => post(ada, 'collect', { code: CODE, room: true });
+    const known = async () => expect(await post(other, 'take', { code: CODE })).toBe(409);
+    await post(ada, 'wait', { code: CODE, offer: 'first' });
+    expect(await post(phone, 'take', { code: CODE })).toEqual({ offer: 'first' });
+    await known();
+    await post(phone, 'answer', { code: CODE, answer: 'me' });
+    await known();
+    expect(await post(admin, 'collect', { code: CODE, room: true })).toEqual({ answer: null, taken: undefined });
+    expect(await collect()).toEqual({ answer: 'me' });
+    await known();
+    await post(ada, 'wait', { code: CODE, offer: 'second' });
+    expect(await post(other, 'take', { code: CODE })).toEqual({ offer: 'second' });
+    // The author's browser has gone without a word.
+    now += TURN_LASTS + 1;
+    expect(await post(phone, 'take', { code: CODE })).toBe(404);
+    await post(ada, 'wait', { code: CODE, offer: 'third' });
+    await post(admin, 'leave', { code: CODE });
+    expect(await rows()).toHaveLength(1);
+    await post(ada, 'leave', { code: CODE });
+    expect(await rows()).toEqual([]);
+    expect(await post(phone, 'take', { code: CODE })).toBe(404);
+    expect(await post(phone, 'leave', { code: CODE })).toBe(403);
   });
   it('P11-12 only an approved person can wait for a phone, from this site', async () => {
     const { ada, phone } = await studio(), eve = new Browser();

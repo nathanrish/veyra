@@ -89,10 +89,11 @@ export class Access {
         case 'POST /api/people': return await this.#asAdmin(request, (people, admin) => this.#decide(request, people, admin));
         case 'POST /api/phone/wait': return await this.#asApproved(request, async (person, { code, offer }) =>
           (isCode(code) && isWords(offer) && await this.#phones.wait(person.id, code, offer) ? answer(200, {}) : answer(400, { problem: 'request' })));
-        case 'POST /api/phone/collect': return await this.#asApproved(request, async (person, { code }) => {
-          const said = isCode(code) ? await this.#phones.collect(person.id, code) : null;
-          return answer(200, { answer: said, ...(!said && isCode(code) && await this.#phones.busy(code) ? { taken: true } : {}) });
+        case 'POST /api/phone/collect': return await this.#asApproved(request, async (person, { code, room }) => {
+          const said = !isCode(code) ? null : room === true ? await this.#phones.collectForRoom(person.id, code) : await this.#phones.collect(person.id, code);
+          return answer(200, { answer: said, ...(!said && isCode(code) && await this.#phones.taken(code) ? { taken: true } : {}) });
         });
+        case 'POST /api/phone/leave': return await this.#asApproved(request, async (person, { code }) => { if (isCode(code)) await this.#phones.leave(person.id, code); return answer(200, {}); });
         // The code is all that a phone has to show. Its owner need not be signed in there.
         case 'POST /api/phone/take': return await this.#take(request);
         case 'POST /api/phone/answer': return await this.#reply(request);
@@ -239,8 +240,8 @@ export class Access {
     const { code } = await read(request);
     const offer = isCode(code) ? await this.#phones.take(code) : null;
     if (offer) return answer(200, { offer });
-    // Someone else is at the door just now, which is no reason to give up.
-    return isCode(code) && await this.#phones.busy(code) ? answer(409, { problem: 'busy' }) : answer(404, { problem: 'code' });
+    // Someone else is just coming in, which is no reason to give up.
+    return isCode(code) && await this.#phones.knows(code) ? answer(409, { problem: 'busy' }) : answer(404, { problem: 'code' });
   }
 
   /** @param {Request} request */

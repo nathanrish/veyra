@@ -24,7 +24,7 @@ const RENEW_MS = 60_000;
 export const SEAT_LASTS_MS = 60_000;
 /** How long a guest waits for the author. */
 export const AUTHOR_LASTS_MS = 5 * 60_000;
-/** People come in one after another. A guest waits as long as others are coming in, and this long after the last sign of them. */
+/** People come in one after another. A guest waits as long as the site knows the room, and this long after it last did. */
 const DOOR_MS = 15_000;
 /** How often the author asks whether someone is at the door, and how often once someone is. */
 const ASK_MS = 1500, ASK_SOON_MS = 400;
@@ -139,6 +139,7 @@ export class Room {
   }
   close(): void {
     this.#abort.abort();
+    this.#forget(this.#code);
     for (const seat of this.#seats.values()) { clearTimeout(seat.timer); this.#leave(seat, { say: 'closed' }); }
     this.#seats.clear();
     this.#events.stage('closed');
@@ -164,7 +165,10 @@ export class Room {
     this.#remove(seat, 'away');
     this.#renew();
   }
+  /** Tells the site that nobody waits here any more, so that whoever comes now hears so soon. */
+  #forget(code: string): void { void this.#call('leave', { code }).catch(() => {}); }
   #renew(): void {
+    this.#forget(this.#code);
     this.#code = newCode();
     this.#abort.abort();
     this.#abort = new AbortController();
@@ -194,6 +198,7 @@ export class Room {
       const line = new Line(true);
       try {
         await this.#call('wait', { code, offer: await described(line.peer, await line.peer.createOffer(), signal) });
+        if (signal.aborted) this.#forget(code);
         signal.throwIfAborted();
         if (!known) this.#events.stage('open', code);
         known = true;
@@ -202,7 +207,7 @@ export class Room {
         let until = performance.now() + RENEW_MS, taken = false;
         while (!answer && performance.now() < until) {
           await pause(taken ? ASK_SOON_MS : this.#seats.size < MOST_GUESTS ? ASK_MS : 4000, signal);
-          const heard = await this.#call<{ answer: string | null; taken?: boolean }>('collect', { code }).catch((e) => { if (e instanceof Refused) throw e; return { answer: null, taken }; });
+          const heard = await this.#call<{ answer: string | null; taken?: boolean }>('collect', { code, room: true }).catch((e) => { if (e instanceof Refused) throw e; return { answer: null, taken }; });
           answer = heard.answer;
           if (heard.taken && !taken) { taken = true; until = Math.min(until, performance.now() + ANSWER_MS); }
         }
@@ -305,7 +310,7 @@ export class Visit {
       } catch (e) {
         line.end();
         if (signal.aborted) return;
-        if (e instanceof Refused && e.status === 409) known(); // Someone else is just coming in.
+        if (e instanceof Refused && e.status === 409) known(); // The room is there, and someone else is just coming in.
         const lost = e instanceof Error && e.message === 'unreachable';
         if ((lost && !again && ++unreachable > 1) || performance.now() > ends) return this.#end(lost ? 'unreachable' : e instanceof Refused ? 'ended' : 'unavailable');
         try { await pause(500 + Math.random() * 1000, signal); } catch { return; }

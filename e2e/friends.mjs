@@ -171,9 +171,14 @@ await run({
     await walk(ann, 'ArrowRight', 700);
     const before = await placeOf(ann, 'room-guest-1');
     const cut = (p) => p.evaluate(() => { for (const x of window.peers) x.close(); });
+    // She is let in again only after both sides were seen without her.
+    let letIn = () => {};
+    const seen = new Promise((f) => { letIn = f; });
+    await ann.route('**/api/phone/take', async (r) => { await seen; await r.continue().catch(() => {}); });
     await cut(ann);
     await page.getByText('Lost the connection, may come back').waitFor({ timeout: 20_000 });
     await ann.getByText('Everything holds still until it is back.').waitFor({ timeout: 20_000 });
+    letIn();
     await until(ann, () => window.veyraVisit.player.speed === 1, null, 'Ann did not come back');
     await page.getByText('Lost the connection, may come back').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.guests li').count(), 1);
@@ -356,8 +361,8 @@ await run({
 
   async 'P13-03 a crowd comes in through a slow door, and one who turns back does not block it'() {
     const s = await site(), page = await bare(s);
-    // Each question to the site takes a second, so the last of them waits far longer than a closed room is waited for.
-    await page.route('**/api/phone/**', async (r) => { await new Promise((f) => setTimeout(f, 1000)); await r.continue().catch(() => {}); });
+    // The author's computer takes long to say how it can be reached, so most of the time nobody can be let in just now.
+    await page.route('**/api/phone/wait', async (r) => { await new Promise((f) => setTimeout(f, 4000)); await r.continue().catch(() => {}); });
     const code = await page.evaluate(() => window.code);
     assert.equal(await page.evaluate(async (code) => (await fetch('/api/phone/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) })).status, code), 200, 'someone looks in and turns back');
     const waited = await page.evaluate(async () => {
