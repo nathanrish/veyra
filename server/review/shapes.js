@@ -26,7 +26,10 @@ export const TYPES = /** @type {const} */ ({
 
 /** What a file holds, as its sender knows it. zero is the frame at the file's time 0. */
 const manifest = z.object({
-  fps: z.number().check(z.minimum(1), z.maximum(240)), first: frame, last: frame, zero: frame,
+  fps: z.number().check(z.minimum(1), z.maximum(240)),
+  /** How many frames a second has in the file, where that is not how fast it plays. Blender's 23.976 is written as 24. */
+  clock: z.optional(z.number().check(z.minimum(1), z.maximum(240))),
+  first: frame, last: frame, zero: frame,
   camera: z.optional(short(120)), aspect: z.optional(z.number().check(z.minimum(0.1), z.maximum(10))),
   /** Everything in the file moves at once, as Blender sends it. Otherwise its animations are alternatives. */
   together: z.optional(z.boolean()), sentWith: z.optional(short(60)),

@@ -456,7 +456,7 @@ function createLight(light: NonNullable<SceneNode['light']>): Object3D {
 }
 
 /** Such as a virtual machine, or a browser with its graphics acceleration turned off. */
-function drawsInSoftware(renderer: WebGLRenderer): boolean {
+export function drawsInSoftware(renderer: WebGLRenderer): boolean {
   const gl = renderer.getContext();
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));

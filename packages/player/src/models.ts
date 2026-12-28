@@ -6,7 +6,7 @@ export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 
 export interface Model { root: Object3D; clips: AnimationClip[] }
 
-const tooBig = (label: string) => new Error(`${label} is larger than ${MAX_ASSET_BYTES / 1024 / 1024} MB`);
+const tooBig = (label: string, most = MAX_ASSET_BYTES) => new Error(`${label} is larger than ${most / 1024 / 1024} MB`);
 
 export async function download(url: URL, label: string): Promise<ArrayBuffer> {
   const response = await fetch(url);
@@ -15,9 +15,9 @@ export async function download(url: URL, label: string): Promise<ArrayBuffer> {
   return response.arrayBuffer();
 }
 
-/** Checks and opens a GLB from an untrusted source. */
-export async function readModel(buffer: ArrayBuffer, label: string): Promise<Model> {
-  if (buffer.byteLength > MAX_ASSET_BYTES) throw tooBig(label);
+/** Checks and opens a GLB from an untrusted source. Whoever has to open larger ones than a page should says so. */
+export async function readModel(buffer: ArrayBuffer, label: string, most = MAX_ASSET_BYTES): Promise<Model> {
+  if (buffer.byteLength > most) throw tooBig(label, most);
 
   const loader = new GLTFLoader();
   if (glbUses(buffer, 'EXT_meshopt_compression', label)) {

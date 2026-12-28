@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+id = "veyra_review"
+version = "0.1.0"
+name = "Veyra Review"
+tagline = "Send models, shots and renders for review in the browser"
+maintainer = "Veyra"
+type = "add-on"
+website = "https://github.com/nathanrish/veyra"
+tags = ["Pipeline", "Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Send what you choose to your Veyra project"
+files = "Write the exported file to a temporary folder, and read renders"

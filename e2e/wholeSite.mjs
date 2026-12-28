@@ -3,13 +3,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { PGlite } from '@electric-sql/pglite';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
-import { Access } from '../server/access.js';
-import { People } from '../server/people.js';
-import { Phones } from '../server/phones.js';
-import { FakeSignIn } from '../server/test/fakeGitHub.js';
+import { asRequest, localServer, reply } from '../scripts/review-local.mjs';
 
 const shots = process.argv[2];
 if (shots) await mkdir(shots, { recursive: true });
@@ -23,28 +19,16 @@ export const browser = await chromium.launch({
 
 /** A site with nobody in it. */
 export async function site() {
-  const db = new PGlite();
-  const github = new FakeSignIn('client', 'secret');
   const world = { broken: false, now: 0, calls: [] };
-  const sql = async (strings, ...values) => {
-    if (world.broken) throw new Error('connection refused');
-    return (await db.sql(strings, ...values)).rows;
-  };
-  const access = new Access({ people: new People(sql), phones: new Phones(sql, () => Date.now() + world.now), clientId: 'client', clientSecret: 'secret', adminId: 99, fetch: github.fetch, now: () => Date.now() + world.now });
+  const { db, github, access, files } = localServer(() => url, { now: () => world.now, broken: () => world.broken });
   const answer = async (req, res, next) => {
     for (const rule of headers) if (new RegExp(`^${rule.source}$`).test(req.url.split('?')[0])) for (const h of rule.headers) res.setHeader(h.key, h.value);
-    const mine = /^\/(api|studio)(\/|$)/.exec(req.url)?.[1];
+    const mine = /^\/(api|studio|files)(\/|$)/.exec(req.url)?.[1];
     if (!mine) return next();
     if (mine === 'api') world.calls.push(req.url);
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
-    const response = mine === 'api' ? await access.handle(request) : access.guard(request);
-    if (!response) return next();
-    res.statusCode = response.status;
-    for (const [k, v] of response.headers) if (k !== 'set-cookie') res.setHeader(k, v);
-    res.setHeader('Set-Cookie', response.headers.getSetCookie());
-    res.end(Buffer.from(await response.arrayBuffer()));
+    const request = await asRequest(req);
+    const response = mine === 'api' ? await access.handle(request) : mine === 'files' ? await files.handle(request) : access.guard(request);
+    return response ? reply(response, res) : next();
   };
   const server = await preview({
     root: 'apps/playground', configFile: false, logLevel: 'error', preview: { port: 0, host: 'localhost' },
@@ -68,12 +52,13 @@ export async function site() {
     return page;
   };
   return {
-    url, world, db, github, person, errors,
-    async signIn(page, id, login) {
+    url, world, db, files, github, person, errors,
+    /** From the login page, or another one with the same button. */
+    async signIn(page, id, login, from = '/login/') {
       github.user = { ...github.user, id, login };
-      await page.goto(`${url}/login/`);
+      await page.goto(`${url}${from}`);
       await button(page, 'Sign in with GitHub', 'link').click();
-      await page.waitForURL(/\/(login|studio)\/(\?.*)?$/);
+      await page.waitForURL(/\/(login|studio|review)\/(\?.*)?$/);
     },
     async close() { for (const c of browser.contexts()) if (c.pages().some((p) => p.url().startsWith(url))) await c.close(); await server.close(); await db.close(); assert.deepEqual(errors, []); },
   };
