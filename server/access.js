@@ -1,6 +1,7 @@
 // @ts-check
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isCode, isWords } from './phones.js';
+import { asPerson, asSender } from './review/routes.js';
 import { Seal } from './seal.js';
 
 /**
@@ -10,7 +11,7 @@ import { Seal } from './seal.js';
  * @typedef {import('./people.js').People} People
  * @typedef {import('./people.js').Person} Person
  * @typedef {import('./phones.js').Phones} Phones
- * @typedef {{ people: People | null, phones?: Phones, clientId?: string, clientSecret?: string, site?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
+ * @typedef {{ people: People | null, phones?: Phones, review?: import('./review/review.js').Review, clientId?: string, clientSecret?: string, site?: string, adminId?: number, fetch?: typeof fetch, now?: () => number }} Setup
  */
 
 const MINUTE = 60_000;
@@ -73,13 +74,18 @@ export class Access {
     const route = `${request.method} ${url.pathname.replace(/\/$/, '')}`;
     const page = route.startsWith('GET /api/auth/');
     if (!this.#ready) return page ? go('/login/?problem=setup') : answer(503, { problem: 'setup' });
+    const review = /^\/api\/review\/(.+?)\/?$/.exec(url.pathname)?.[1];
+    if (review && !this.#setup.review) return answer(503, { problem: 'setup' });
+    // Blender brings a key and no cookies, so there is nothing that another site could borrow.
+    const key = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
     // A page on another site can send a request with this visitor's cookies, but not with this site's origin.
-    if (request.method !== 'GET' && request.headers.get('origin') !== url.origin) return answer(403, { problem: 'origin' });
+    if (request.method !== 'GET' && !(review && key) && request.headers.get('origin') !== url.origin) return answer(403, { problem: 'origin' });
     try {
+      if (review) return await this.#review(request, review, key);
       switch (route) {
         case 'GET /api/auth/start':
           // GitHub accepts one address only, and the cookies of a sign-in stay with the address it began at.
-          return this.#setup.site && this.#setup.site !== url.origin ? go(`${this.#setup.site}/api/auth/start`) : this.#start(url);
+          return this.#setup.site && this.#setup.site !== url.origin ? go(`${this.#setup.site}/api/auth/start${url.search}`) : this.#start(url);
         case 'GET /api/auth/callback': return await this.#finish(request, url);
         case 'GET /api/auth/pass': return await this.#pass(request);
         case 'POST /api/auth/out': return answer(200, {}, this.#signedOut());
@@ -100,7 +106,7 @@ export class Access {
         default: return answer(404, { problem: 'missing' });
       }
     } catch (e) {
-      console.error('Sign-in failed:', e instanceof Error ? e.message : e);
+      console.error(review ? 'Review failed:' : 'Sign-in failed:', e instanceof Error ? e.message : e);
       return page ? go('/login/?problem=unavailable') : answer(503, { problem: 'unavailable' });
     }
   }
@@ -130,8 +136,11 @@ export class Access {
       client_id: this.#setup.clientId ?? '', redirect_uri: `${url.origin}/api/auth/callback`, state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     }).toString();
+    // Only a page of the review can be gone back to. Anything else could lead somewhere that is not Veyra.
+    const back = url.searchParams.get('back') ?? '';
+    const next = /^\/review\/(\?[\w=&%.-]*)?$/.test(back) ? { back } : {};
     // Kept only in the browser that began, so the sign-in cannot be finished in another one.
-    return go(ask.href, [cookie(SIGN_IN, this.#seal.close('signin', { state, verifier }, this.#now() + SIGN_IN_LASTS), SIGN_IN_LASTS)]);
+    return go(ask.href, [cookie(SIGN_IN, this.#seal.close('signin', { state, verifier, ...next }, this.#now() + SIGN_IN_LASTS), SIGN_IN_LASTS)]);
   }
 
   /** @param {Request} request @param {URL} url */
@@ -158,7 +167,7 @@ export class Access {
     if (!Number.isSafeInteger(id) || typeof login !== 'string') throw new Error('GitHub did not say who signed in');
     const person = await this.#people.arrive(id, login);
     const session = cookie(SESSION, this.#seal.close('session', { id }, this.#now() + SESSION_LASTS), SESSION_LASTS);
-    return go(this.#mayEnter(person) ? '/studio/' : '/login/', [done, session, this.#passFor(person)]);
+    return go(began.back ?? (this.#mayEnter(person) ? '/studio/' : '/login/'), [done, session, this.#passFor(person)]);
   }
 
   /** @param {string} url @param {RequestInit} options */
@@ -202,7 +211,10 @@ export class Access {
   /** @param {Request} request */
   async #forget(request) {
     const person = await this.#who(request);
-    if (person) await this.#people.forget(person.id);
+    if (person) {
+      await this.#setup.review?.forget(person.id);
+      await this.#people.forget(person.id);
+    }
     return answer(200, {}, this.#signedOut());
   }
 
@@ -220,6 +232,16 @@ export class Access {
     if (!Number.isSafeInteger(id) || !STATUSES.includes(status) || id === admin.id) return answer(400, { problem: 'request' });
     const person = await people.answer(id, status);
     return person ? answer(200, person) : answer(404, { problem: 'missing' });
+  }
+
+  // Reviewing. Its own rules are in review/, where being in a project matters and not being approved.
+
+  /** @param {Request} request @param {string} path @param {string | undefined} key */
+  async #review(request, path, key) {
+    const review = /** @type {import('./review/review.js').Review} */ (this.#setup.review);
+    if (key) return asSender(review, request, path, key);
+    const person = await this.#who(request);
+    return person ? asPerson(review, request, path, person, this.#mayEnter(person)) : answer(401, { problem: 'signin' });
   }
 
   // Joining a phone
