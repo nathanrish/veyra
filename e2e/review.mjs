@@ -69,7 +69,7 @@ await run({
     await page.getByRole('link', { name: 'Courtyard' }).click();
     const card = page.locator('.card');
     await card.getByText('3D v1: in review').waitFor();
-    assert.equal(await card.getByRole('link', { name: 'Lamp', exact: true }).count(), 2);
+    assert.equal(await card.getByRole('link', { name: 'Lamp', exact: true }).count(), 1);
     await page.waitForFunction(() => document.querySelector('.card img')?.naturalWidth > 100, null, { timeout: 15_000 }).catch(async () => { await page.reload(); await page.locator('.card img').waitFor(); });
     const words = (await page.locator('main > section').innerText()).toLowerCase();
     assert.ok(!/shot|sequence|cut/.test(words), words);
@@ -86,6 +86,8 @@ await run({
     assert.equal(got('Lantern').tracks['3d'].number, 3);
     assert.deepEqual(got('010').uses.find((u) => u.item === got('Lantern').id), { item: got('Lantern').id, number: 2, changed: false });
     await page.getByText('1 model outdated').waitFor();
+    // What nobody has opened yet gets its picture from the first page that shows it.
+    await page.waitForFunction(() => document.querySelectorAll('.card img').length === 5, null, { timeout: 60_000 });
     await accessible(page, 'a full project');
     await shoot(page, 'review-project');
     // The order can be changed.
@@ -179,7 +181,7 @@ await run({
 
     await button(page, 'Approve').click();
     await page.locator('.decide .chip').getByText('Approved').waitFor();
-    await page.getByLabel('Version').selectOption({ label: 'Version 1' });
+    await page.getByLabel('Version', { exact: true }).selectOption({ label: 'Version 1' });
     await page.getByText('This is version 1.').waitFor();
     await opened(page);
     await page.locator('.history').getByText('Changes needed').waitFor();
@@ -321,6 +323,7 @@ await run({
     await page.getByRole('button', { name: /^Withdraw/ }).click();
     await page.getByText('Your connections').waitFor({ state: 'detached' });
     assert.equal((await sender()).status, 401);
+    s.errors.splice(0, Infinity, ...s.errors.filter((e) => !/status of 404/.test(e))); // Bob, twice.
     await s.close();
   },
 
@@ -334,7 +337,7 @@ await run({
     await page.keyboard.type('Too dark.');
     await page.keyboard.press('Control+Enter');
     await page.getByText('Too dark.').waitFor();
-    assert.equal(await page.getByLabel('Comment 1', { exact: true }).isVisible(), true);
+    await page.getByLabel('Comment 1', { exact: true }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing is wider than the phone');
     await accessible(page, 'at phone size');
     await shoot(page, 'review-phone');

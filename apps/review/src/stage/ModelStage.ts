@@ -208,9 +208,9 @@ export class ModelStage implements Stage {
   pick(point: Point): Anchor | null {
     const met = this.#meets(this.#ray(point)), hit = met && hitAt(met.mesh, met.triangle, met.point);
     if (!hit) return null;
-    const { position } = this.#camera;
+    const { position, fov, aspect } = this.#camera;
     const target = this.#through ? position.clone().add(this.#camera.getWorldDirection(new Vector3()).multiplyScalar(met.distance)) : this.#controls.target;
-    return { ...describe(hit), frame: this.frame, view: { position: array(position), target: array(target), camera: this.#through } };
+    return { ...describe(hit), frame: this.frame, view: { position: array(position), target: array(target), camera: this.#through, fov: Number(fov.toFixed(3)), aspect: Number(aspect.toFixed(4)) } };
   }
 
   find(anchor: Anchor, exact: boolean): Pin {
@@ -240,7 +240,9 @@ export class ModelStage implements Stage {
     if (anchor.on !== '3d') return;
     if (anchor.view.camera && this.own) { this.through = true; return; }
     this.#through = false;
-    this.#camera.fov = 35;
+    // In a narrower window than theirs, it shows more above and below, so that nothing is cut off at the sides.
+    const { fov, aspect } = anchor.view;
+    this.#camera.fov = MathUtils.radToDeg(2 * Math.atan(Math.tan(MathUtils.degToRad(fov / 2)) * Math.max(1, aspect / this.#camera.aspect)));
     this.#camera.position.set(...anchor.view.position);
     this.#controls.target.set(...anchor.view.target);
     this.#controls.update();

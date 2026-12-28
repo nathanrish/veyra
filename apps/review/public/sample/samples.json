@@ -1,0 +1,170 @@
+[
+ {
+  "file": "knight-1.glb",
+  "kind": "model",
+  "name": "Knight",
+  "note": "Walk cycle, for a first look",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1,
+   "last": 26,
+   "zero": 0,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": []
+ },
+ {
+  "file": "lantern-1.glb",
+  "kind": "model",
+  "name": "Lantern",
+  "note": "Blocked out",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1,
+   "last": 1,
+   "zero": 0,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": []
+ },
+ {
+  "file": "lantern-2.glb",
+  "kind": "model",
+  "name": "Lantern",
+  "note": "Taller handle, so that a glove fits through",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1,
+   "last": 1,
+   "zero": 0,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": []
+ },
+ {
+  "file": "010-1.glb",
+  "kind": "shot",
+  "name": "010",
+  "sequence": "Courtyard",
+  "note": "The knight comes in",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1001,
+   "last": 1048,
+   "zero": 0,
+   "camera": "Shot camera",
+   "aspect": 1.7777777777777777,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": [
+   {
+    "version": 1,
+    "changed": false,
+    "name": "Knight"
+   },
+   {
+    "version": 2,
+    "changed": false,
+    "name": "Lantern"
+   }
+  ]
+ },
+ {
+  "file": "010-1.mp4",
+  "kind": "shot",
+  "name": "010",
+  "note": "First light",
+  "manifest": {
+   "fps": 24,
+   "first": 1001,
+   "last": 1048,
+   "zero": 1001,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": []
+ },
+ {
+  "file": "lantern-3.glb",
+  "kind": "model",
+  "name": "Lantern",
+  "note": "Round glass, all of it built anew",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1,
+   "last": 1,
+   "zero": 0,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": []
+ },
+ {
+  "file": "020-1.glb",
+  "kind": "shot",
+  "name": "020",
+  "sequence": "Courtyard",
+  "note": "He sees the light",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1001,
+   "last": 1036,
+   "zero": 0,
+   "camera": "Shot camera",
+   "aspect": 1.7777777777777777,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": [
+   {
+    "version": 1,
+    "changed": false,
+    "name": "Knight"
+   },
+   {
+    "version": 3,
+    "changed": false,
+    "name": "Lantern"
+   }
+  ]
+ },
+ {
+  "file": "030-1.glb",
+  "kind": "shot",
+  "name": "030",
+  "sequence": "Courtyard",
+  "note": "The lantern, with him behind it",
+  "manifest": {
+   "fps": 24,
+   "clock": 24,
+   "first": 1001,
+   "last": 1036,
+   "zero": 0,
+   "camera": "Shot camera",
+   "aspect": 1.7777777777777777,
+   "together": true,
+   "sentWith": "Blender 5.3.1"
+  },
+  "uses": [
+   {
+    "version": 1,
+    "changed": false,
+    "name": "Knight"
+   },
+   {
+    "version": 3,
+    "changed": false,
+    "name": "Lantern"
+   }
+  ]
+ }
+]

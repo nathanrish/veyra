@@ -43,7 +43,10 @@ export function ItemView({ place }: { place: Place }) {
 
   useEffect(() => { if (item) document.title = `${item.name} - Veyra review`; }, [item]);
   useEffect(() => { setDraft(null); setPointing(null); }, [version?.id]);
-  useEffect(() => { if (stage instanceof ModelStage) stage.pointing = !!pointing; }, [stage, pointing]);
+  useEffect(() => {
+    if (stage instanceof ModelStage) stage.pointing = !!pointing;
+    if (pointing) view.current?.querySelector<HTMLElement>('.aim')?.focus(); // The arrow keys move the cross.
+  }, [stage, pointing]);
 
   // Pins follow every picture that is drawn, without asking React each time.
   const all = [...waiting.filter((p) => p.pin && !(pointing instanceof Object && pointing.id === p.comment.id)).map((p) => ({ key: p.comment.id, pin: p.pin!, label: String(p.label) })), ...(draft ? [{ key: 'draft', pin: draft.pin, label: '+' }] : [])];
@@ -74,7 +77,6 @@ export function ItemView({ place }: { place: Place }) {
   const act = (work: () => Promise<unknown>) => doing.run(async () => { await work(); await reload(); });
   const point = (what: 'new' | Comment | null) => {
     stage?.pause(); setDraft(null); setPointing(what); setAim(null);
-    if (what) view.current?.querySelector<HTMLElement>('.aim')?.focus();
   };
   const press = (at: Point) => {
     const anchor = stage?.pick(at);
@@ -98,14 +100,14 @@ export function ItemView({ place }: { place: Place }) {
   const tracks = (['3d', 'render'] as const).filter((t) => t === track || item.kind === 'shot' || item.versions.some((v) => v.track === t));
   const mark = (c: Comment, state: CommentState) => act(() => ask(`projects/${project}/comments/${c.id}/state`, 'POST', { state }));
   const list = (some: Placed[]) => some.map((p) => (
-    <Remark key={p.comment.id} {...p} chosen={chosen === p.comment.id} busy={doing.busy} onOpen={() => recall(p)} onState={(s) => mark(p.comment, s)} onPin={() => point(p.comment)} canPin={!!version && p.comment.number < version.number} />));
+    <Remark key={p.comment.id} {...p} chosen={chosen === p.comment.id} busy={doing.busy} moves={!!stage && stage.manifest.first < stage.manifest.last} onOpen={() => recall(p)} onState={(s) => mark(p.comment, s)} onPin={() => point(p.comment)} canPin={!!version && p.comment.number < version.number} />));
 
   return (
     <main className={`item${over ? ' over' : ''}`}>
       <header>
         <nav aria-label="Where you are"><Link to={{ project }}>{item.project.name}</Link><span aria-hidden="true">/</span><h1>{item.name}</h1></nav>
         <div className="tabs" role="group" aria-label="What to look at">{tracks.map((t) => <Link key={t} aria-current={t === track ? 'page' : undefined} to={{ project, item: id, track: t }}>{TRACKS[t]}</Link>)}</div>
-        {version && <label className="version"><span className="sr">Version</span><select value={version.id} onChange={(e) => go({ project, item: id, version: e.target.value })}>
+        {version && <label className="version"><select aria-label="Version" value={version.id} onChange={(e) => go({ project, item: id, version: e.target.value })}>
           {versions.map((v, i) => <option key={v.id} value={v.id}>Version {v.number}{i === 0 ? ' (newest)' : ''}</option>)}</select></label>}
         <FileButton onFile={setFile}>Send a version</FileButton>
         {version && <span className="decide">
@@ -154,7 +156,7 @@ export function ItemView({ place }: { place: Place }) {
             void act(async () => { const { id: made } = await ask<{ id: string }>(`projects/${project}/versions/${version!.id}/comments`, 'POST', { text, anchor: draft.anchor, ...(draft.picture ? { picture: draft.picture } : {}) }); setChosen(made); }).then((ok) => { if (ok) { setDraft(null); setText(''); } });
           }}>
             {draft.picture && <img src={draft.picture} alt="The view that goes with your comment" />}
-            <label className="field">What is wrong here{draft.anchor.on === '3d' ? `, on ${draft.anchor.name || 'this spot'}` : ''}, at frame {draft.anchor.frame}?
+            <label className="field">What is wrong here{draft.anchor.on === '3d' ? `, on ${draft.anchor.name || 'this spot'}` : ''}{stage && stage.manifest.first < stage.manifest.last && `, at frame ${draft.anchor.frame}`}?
               <textarea autoFocus required maxLength={2000} rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form!.requestSubmit(); }} /></label>
             <div className="row end"><button type="button" onClick={() => setDraft(null)}>Cancel</button><button className="primary" disabled={doing.busy}>Add comment</button></div>
           </form>}
@@ -171,19 +173,19 @@ export function ItemView({ place }: { place: Place }) {
         </section>}
         <section><Sure label={`Delete the ${item.kind}`} warning="Every version and comment of it is deleted for everybody." onYes={() => doing.run(async () => { await ask(`projects/${project}/items/${id}`, 'DELETE'); go({ project }); })} /></section>
       </aside>
-      {file && <SendDialog project={project} file={file} item={id} items={[{ ...item, sequence: item.sequence, tracks: { '3d': (item.versions.find((v) => v.track === '3d') ?? null) as never, render: null } }]} onClose={() => setFile(null)}
+      {file && <SendDialog project={project} file={file} item={id} items={[{ ...item, tracks: { '3d': item.versions.find((v) => v.track === '3d') ?? null, render: item.versions.find((v) => v.track === 'render') ?? null } }]} onClose={() => setFile(null)}
         onSent={(_, sent) => { setFile(null); void reload().then(() => go({ project, item: id, version: sent })); }} />}
     </main>
   );
 }
 
-function Remark({ comment: c, label, pin, exact, chosen, busy, canPin, onOpen, onState, onPin }: Placed & { chosen: boolean; busy: boolean; canPin: boolean; onOpen: () => void; onState: (s: CommentState) => void; onPin: () => void }) {
+function Remark({ comment: c, label, pin, exact, chosen, busy, moves, canPin, onOpen, onState, onPin }: Placed & { chosen: boolean; busy: boolean; moves: boolean; canPin: boolean; onOpen: () => void; onState: (s: CommentState) => void; onPin: () => void }) {
   return (
     <li id={`comment-${c.id}`} className={`remark ${c.state}${chosen ? ' chosen' : ''}`}>
       <button className="open" onClick={onOpen} aria-label={`Show comment ${label}`}>{c.picture ? <img src={c.picture} alt="" /> : <span className="blank" />}<b>{label}</b></button>
       <div>
         <p>{c.text}</p>
-        <p className="small quiet">{c.by}, <When at={c.at} />, version {c.number}, frame {c.places[0]!.anchor.frame}</p>
+        <p className="small quiet">{c.by}, <When at={c.at} />, version {c.number}{moves && `, frame ${c.places[0]!.anchor.frame}`}</p>
         {c.state !== 'open' && <p className="small">{c.state === 'fixed' ? 'Marked fixed' : 'Accepted'} by {c.stateBy}</p>}
         {pin?.unsure && c.state !== 'accepted' && <p className="small warn">Check position</p>}
         {pin?.near && !exact && c.state !== 'accepted' && <p className="small quiet">Placed on the new shape</p>}

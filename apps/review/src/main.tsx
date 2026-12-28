@@ -39,7 +39,7 @@ function Projects({ me, approved, onOut }: { me: string; approved: boolean; onOu
   const { data, problem } = useAsked(() => ask<Summary[]>('projects'), []);
   const [name, setName] = useState('');
   const doing = useDoing();
-  useEffect(() => { document.title = 'Review - Veyra'; }, []);
+  useEffect(() => { document.title = 'Veyra review'; }, []);
   return (
     <main className="page">
       <header className="top"><h1>Projects</h1><span className="quiet">{me}</span><button onClick={onOut}>Sign out</button></header>

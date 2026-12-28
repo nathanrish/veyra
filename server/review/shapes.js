@@ -42,7 +42,7 @@ const anchor = z.union([
     on: z.literal('3d'), frame, object: short(200), path: z.string().check(z.maxLength(1000)), name: z.string().check(z.maxLength(200)),
     part: z.int().check(z.minimum(0)), triangle: z.int().check(z.minimum(0)), inside: spot, mesh: z.string().check(z.maxLength(100)),
     rest: spot, facing: spot, size: number,
-    view: z.object({ position: spot, target: spot, camera: z.boolean() }),
+    view: z.object({ position: spot, target: spot, camera: z.boolean(), fov: z.number().check(z.minimum(1), z.maximum(179)), aspect: z.number().check(z.minimum(0.01), z.maximum(100)) }),
   }),
   z.object({ on: z.literal('render'), frame, x: z.number().check(z.minimum(0), z.maximum(1)), y: z.number().check(z.minimum(0), z.maximum(1)) }),
 ]);

@@ -61,7 +61,7 @@ const deliver = async (who: Someone, base: string, wanted: object) => {
   expect((await put(sent.upload)).status).toBe(200);
   return who.good(`${base}versions/${sent.version}/finish`, 'POST');
 };
-const spot = { on: '3d', frame: 1010, object: 'a', path: '', name: 'Head', part: 0, triangle: 4, inside: [0.2, 0.3, 0.5], mesh: 'x', rest: [0, 1, 0], facing: [0, 1, 0], size: 2, view: { position: [0, 1, 5], target: [0, 1, 0], camera: false } };
+const spot = { on: '3d', frame: 1010, object: 'a', path: '', name: 'Head', part: 0, triangle: 4, inside: [0.2, 0.3, 0.5], mesh: 'x', rest: [0, 1, 0], facing: [0, 1, 0], size: 2, view: { position: [0, 1, 5], target: [0, 1, 0], camera: false, fov: 35, aspect: 1.5 } };
 const comment = { text: 'The ear is too long.', anchor: spot };
 const everything = async () => {
   const all = [];

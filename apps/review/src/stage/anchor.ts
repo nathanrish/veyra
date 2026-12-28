@@ -16,7 +16,8 @@ export interface ModelAnchor {
   mesh: string;
   /** Place and direction in the object's own space, before any pose. */
   rest: Spot; facing: Spot; size: number;
-  view: { position: Spot; target: Spot; camera: boolean };
+  /** fov is the height of the view in degrees, aspect its shape. */
+  view: { position: Spot; target: Spot; camera: boolean; fov: number; aspect: number };
 }
 export interface RenderAnchor { on: 'render'; frame: number; x: number; y: number }
 export type Anchor = ModelAnchor | RenderAnchor;

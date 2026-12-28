@@ -9,7 +9,7 @@ import { beforeAll, describe as group, expect, it, vi } from 'vitest';
 import { readModel } from '@veyra/player/models';
 import { carry, describe, hitAt, whereIs, type Hit, type ModelAnchor } from '../src/stage/anchor.ts';
 
-const VIEW = { position: [0, 0, 5], target: [0, 0, 0], camera: false } as ModelAnchor['view'];
+const VIEW = { position: [0, 0, 5], target: [0, 0, 0], camera: false, fov: 35, aspect: 1.5 } as ModelAnchor['view'];
 const anchorOf = (hit: Hit): ModelAnchor => ({ ...describe(hit), frame: 1, view: VIEW });
 
 /** An object as a file from Blender has it. */

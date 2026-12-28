@@ -41,7 +41,7 @@ export async function site() {
     const context = await browser.newContext({ viewport: { width: 1200, height: 760 }, ...options });
     // The browser never reaches GitHub: it is sent straight on to where GitHub would send it back.
     // Watching requests turns the browser's cache off, so a test of the cache goes without.
-    if (routed) await context.route('**/api/auth/start', async (r) => {
+    if (routed) await context.route(/\/api\/auth\/start(\?.*)?$/, async (r) => {
       const response = await r.fetch({ maxRedirects: 0 });
       const { location } = response.headers();
       await r.fulfill({ response, headers: { ...response.headers(), location: location.startsWith('https://github.com/') ? github.authorize(location) : location } });

@@ -15,6 +15,34 @@ export async function openStage(project: string, { id, file, manifest }: Showing
   return new ModelStage(await readModel(await bytes(project, id), 'The file', LARGEST), manifest, on);
 }
 
+/** Takes the pictures that a project's page lacks, one after the other, out of sight. What arrives from Blender has none, since only a browser draws it. */
+export function usePictures(project: string, versions: Showing[], onTaken: () => void) {
+  const tried = useRef(new Set<string>());
+  const next = versions.find((v) => !v.pictured && !tried.current.has(v.id));
+  const [, setTurn] = useState(0);
+  useEffect(() => {
+    if (!next) return;
+    let gone = false, stage: Stage | null = null;
+    const room = document.createElement('div');
+    room.className = 'darkroom';
+    document.body.append(room);
+    void (async () => {
+      try {
+        const opened = await openStage(project, next, { moved() {}, drawn() {} });
+        if (gone) return opened.dispose();
+        stage = opened;
+        room.append(opened.element);
+        await new Promise((done) => { setTimeout(done, 400); }); // For its size, and the first frame of a video.
+        const picture = !gone && opened.picture();
+        if (picture) await ask(`projects/${project}/versions/${next.id}/picture`, 'POST', { picture });
+        if (picture && !gone) onTaken();
+      } catch { /* Whoever opens it is told what is wrong with it. */ }
+      if (!gone) { tried.current.add(next.id); setTurn((t) => t + 1); }
+    })();
+    return () => { gone = true; stage?.dispose(); room.remove(); };
+  }, [project, next?.id]);
+}
+
 /** Keeps one version on show inside an element, and tells the page when something moved. */
 export function useStage(project: string, version: Showing | null) {
   const holder = useRef<HTMLDivElement>(null);

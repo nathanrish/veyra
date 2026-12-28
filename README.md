@@ -1,11 +1,12 @@
 # Veyra
 
-An open-source tool for making animated, interactive 3D in the browser. It has two parts:
+An open-source tool for making animated, interactive 3D in the browser. It has three parts:
 
 - **Playground** (`/`): six ready-made scenes that anyone can change and play with. No account.
 - **Studio** (`/studio/`): import models, build and light scenes, animate them on a timeline, order cameras into a journey, turn them into small games, and publish them as web pages. A guide leads new people through a first game. On the live site it opens for people who sign in with GitHub and are approved.
+- **Review** (`/review/`): for teams that make models and shots in Blender. They send versions, and a reviewer comments on the exact spot in the browser, approves or asks for changes. A proof of concept.
 
-Projects stay in their author's browser, and a project file is a plain zip. The server only knows who may open the studio.
+Projects stay in their author's browser, and a project file is a plain zip. For those, the server only knows who may open the studio. The review is different: what is sent there is stored, for the people in that project.
 
 | Phase | What it adds | State |
 | --- | --- | --- |
@@ -26,6 +27,7 @@ Projects stay in their author's browser, and a project file is a plain zip. The 
 | 14 | Objects from photos | [Planned](specs/the-six-features.md), not built |
 | 15 | Detailed shapes with [Blender's engine](specs/phase-15-the-engine-in-the-studio.md), running in the browser | The first slice is built: one shape of hundreds of thousands of faces, from start to publishing. Not tried in Safari on a Mac, or on a computer with 8 GB |
 | 16 | Ready-made characters: twelve everyday people from [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (MIT) and nine fantasy ones by [KayKit](https://kaylousberg.com) (CC0), rigged, animated and picked from pictures | [Built](specs/phase-16-ready-made-characters.md) |
+| 17 | Review for CGI teams: versions of models, shots and renders from Blender, comments that find their spot again in the next version, approval, and the cut | [Built as a proof of concept](specs/phase-17-review.md). Still to be tried by a real team |
 
 Each phase starts from a written spec. See [`specs`](specs/README.md).
 
@@ -38,6 +40,8 @@ npm install
 npm run dev        # the playground; open the address it prints
 npm run dev:studio # the studio, without sign-in and without detailed shapes, which need the built one
 npm run dev:demo   # the player demo and speed test
+npm run dev:review # the review with its server, kept in memory, without any account
+npm run blender-test # tries the add-on in real Blender: pip install bpy numpy, and say where with BLENDER_PYTHON
 npm run check      # types
 npm test           # scene format, playback, edits, project files, storage
 npm run build      # the whole site in apps/playground/dist, and the demo in apps/demo/dist. Fetches the engine, 49 MB, the first time
@@ -64,7 +68,9 @@ Every push is verified on GitHub. Vercel builds each branch, and `main` is the l
 | `apps/playground` | The playground, login and admin pages, and the page that turns a phone into the camera | core, phone, player, scenes, React |
 | `apps/editor` | The studio: `store.ts` holds all state, `viewport.ts` the 3D view, `ui/` the panels | core, phone, player, scenes, engine, React |
 | `engine` | Our build of Blender for the browser: how it is made (`build.sh`, `patches`), how the studio talks to it (`host`), and its own tests. The built files are on the branch `engine-files` | nothing |
-| `server` | Sign-in and approval. `api/index.js` and `middleware.js` connect it to Vercel | postgres |
+| `apps/review` | The review page. `stage/` shows a version and finds a comment's spot in it | player, three.js, React |
+| `blender` | The add-on that sends to the review (`veyra_review`), its trial in real Blender, and what makes the samples | Blender |
+| `server` | Sign-in and approval, and the review's projects and files (`review/`). `api/index.js` and `middleware.js` connect it to Vercel | postgres, Vercel Blob |
 | `apps/demo` | A published page as a visitor sees it | player |
 
 The scene format is defined in `packages/core/src/format.ts`. The editor and the player draw through the same `SceneView`, so the editor shows what visitors get. The player must never import from the editor.
@@ -77,8 +83,9 @@ The playground needs nothing. For sign-in, set these on the server. Without them
 | --- | --- |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From a GitHub OAuth app whose callback address is `https://<your site>/api/auth/callback` |
 | `SITE_ADDRESS` | `https://<your site>`, if the site can be opened at more than one address. GitHub accepts only one, so signing in moves there |
-| `DATABASE_URL` | Any Postgres. The one table is made on first use |
+| `DATABASE_URL` | Any Postgres. The tables are made on first use |
 | `ADMIN_GITHUB_ID` | The number of the GitHub account that approves people, from `https://api.github.com/users/<name>` |
+| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | Set by Vercel when a private Blob store is connected to the project. Without them the review says that it is not set up. Another storage needs only the four calls of `server/review/blobFiles.js` |
 
 Changing the client secret signs everyone out. The live site uses Supabase's free plan, through its shared pooler with a role that reaches only its own schema. The pooler's host has a cluster number, so copy it from Supabase's Connect dialog. Also, `vercel.json` asks the database a question every 4 hours so that it is not paused.
 
@@ -96,6 +103,8 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 - Detailed shapes need Chrome, Edge or Firefox on a computer. They are not offered on phones, or in Safari, where nobody has tried them. The page has to be isolated (`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`, as in `vercel.json`).
 - While detailed shapes are edited, changing an early step works only if the later ones still fit. Otherwise the change is taken back.
 - While a journey has stops, it decides what visitors see, and a recorded camera move is not shown. Shadows reach only about 6 units from the middle of the scene, so a camera far from there sees none.
+- The review takes `.glb`, `.mp4`, `.png` and `.jpg` files up to 100 MB, and 900 MB for the whole site. Vercel's free Blob plan allows 10 GB of downloads a month, and when that is used up the files cannot be opened for 30 days. It never charges. Hair, fluids, compositing and Blender's own light are not in a 3D version, only in a render.
+- The review's comments keep their spot when a mesh is edited or rebuilt, as long as the new surface is near the old one. Otherwise they say "Check position".
 - Colour and opacity can be changed and animated on basic shapes, not on models.
 - A scene can have up to eight lamps, and they cast no shadows. There is no sound.
 - The camera that follows the player does not move around walls, so a wall between them hides the player.
@@ -103,4 +112,4 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 
 ## Licence
 
-The scene format, the player, the playground and everything a published page contains are under the MIT licence. The studio (`apps/editor`) and `engine` are under the GNU General Public License, version 3 or later, because the studio works with Blender's engine. What people make with it is theirs. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included. The build fetches Google's [pose model](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (Apache-2.0) for acting in front of a webcam. How Veyra's own part of that was taught is in [scripts/acting](scripts/acting/README.md).
+The scene format, the player, the playground and everything a published page contains are under the MIT licence. The studio (`apps/editor`) and `engine` are under the GNU General Public License, version 3 or later, because the studio works with Blender's engine. So is the add-on in `blender/veyra_review`, because it runs inside Blender. The review page and its server are under MIT. What people make with it is theirs. The demo robot is generated by `scripts/make-robot.mjs`, so no outside artwork is included. The build fetches Google's [pose model](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (Apache-2.0) for acting in front of a webcam. How Veyra's own part of that was taught is in [scripts/acting](scripts/acting/README.md).

@@ -3,6 +3,7 @@ import { ask, said, type Item, type Project, type Track } from './api.ts';
 import { Chip, count, Dialog, finished, go, Link, stateOf, Sure, TRACKS, useAsked, useDoing, When } from './parts.tsx';
 import { fill } from './samples.ts';
 import { FileButton, SendDialog, useDrop } from './SendDialog.tsx';
+import { usePictures } from './useStage.ts';
 
 /** Everything in one project. */
 export function ProjectView({ id, me }: { id: string; me: string }) {
@@ -13,6 +14,7 @@ export function ProjectView({ id, me }: { id: string; me: string }) {
   const doing = useDoing();
   const over = useDrop(useCallback((f: File) => setFile(f), []));
   useEffect(() => { if (project) document.title = `${project.name} - Veyra review`; }, [project]);
+  usePictures(id, doing.busy ? [] : (project?.items ?? []).flatMap(({ tracks }) => { const v = tracks.render ?? tracks['3d']; return v ? [{ ...v, pictured: !!v.picture }] : []; }), reload);
   if (!project) return <main className="page"><Link to={{}}>All projects</Link>{problem ? <p role="alert" className="error">{said(problem)}</p> : <p className="quiet">Loading…</p>}</main>;
   const act = (work: () => Promise<unknown>) => doing.run(async () => { await work(); await reload(); });
   const models = project.items.filter((i) => i.kind === 'model'), shots = project.items.filter((i) => i.kind === 'shot');
@@ -69,8 +71,8 @@ function Card({ project, item, children }: { project: Project; item: Item; child
   const old = item.uses.filter((u) => { const m = project.items.find((i) => i.id === u.item)?.tracks['3d']; return m && m.number > u.number; }).length;
   return (
     <li className="card">
-      <Link to={{ project: project.id, item: item.id }} aria-label={item.name}>
-        {newest?.picture ? <img src={newest.picture} alt="" /> : <span className="blank">{newest ? 'Open it to see it' : item.first !== null ? `Frames ${item.first} to ${item.last}` : 'Nothing sent yet'}</span>}
+      <Link to={{ project: project.id, item: item.id }} aria-hidden tabIndex={-1}>
+        {newest?.picture ? <img src={newest.picture} alt="" /> : <span className="blank">{newest ? 'No picture yet' : item.first !== null ? `Frames ${item.first} to ${item.last}` : 'Nothing sent yet'}</span>}
       </Link>
       <div className="row"><Link className="name" to={{ project: project.id, item: item.id }}>{item.name}</Link>{children}</div>
       <div className="row small">{shown.map((t) => <Link key={t} to={{ project: project.id, item: item.id, track: t }}><Chip state={stateOf(tracks[t])}>{TRACKS[t]}{tracks[t] ? ` v${tracks[t].number}` : ''}: {({ progress: 'in progress', review: 'in review', changes: 'changes needed', approved: 'approved' })[stateOf(tracks[t])]}</Chip></Link>)}</div>

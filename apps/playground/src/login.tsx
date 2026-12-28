@@ -26,11 +26,12 @@ function Login() {
         <p>{TEXTS[me.status]}</p>
         <div className="row">
           {me.status === 'approved' && <a className="button primary" href="/studio/">Open the studio</a>}
+          {me.status === 'approved' && <a className="button" href="/review/">Open the review</a>}
           {me.admin && <a className="button" href="/admin/">Approve people</a>}
           <button onClick={() => leave('/api/auth/out', 'POST')}>Sign out</button>
         </div>
         <div className="stored">
-          <p className="quiet">You are signed in as {me.login}. Veyra stores your GitHub name and number, whether you are approved, and when you asked and were answered. While you join a phone to film with, it also keeps the network addresses the two need, for a few minutes. Nothing else.</p>
+          <p className="quiet">You are signed in as {me.login}. Veyra stores your GitHub name and number, whether you are approved, and when you asked and were answered. While you join a phone to film with, it also keeps the network addresses the two need, for a few minutes. In the review, it keeps what you send, write and decide, and which projects you are in. Nothing else.</p>
           {sure ? (
             <div className="row">
               <button className="danger" onClick={() => leave('/api/me', 'DELETE')}>Delete it for good</button>
@@ -41,7 +42,7 @@ function Login() {
       </> : <>
         <p>The studio is where you import models, animate them and publish your own pages. Sign in to ask for it. The playground needs no account.</p>
         {(me || problem) && problem !== 'setup' && <a className="button primary" href="/api/auth/start">Sign in with GitHub</a>}
-        <p className="quiet stored">GitHub tells Veyra your user name and nothing private. Veyra stores that name, your GitHub number, whether you are approved, and when you asked and were answered. You can delete it here at any time.</p>
+        <p className="quiet stored">GitHub tells Veyra your user name and nothing private. Veyra stores that name, your GitHub number, whether you are approved, and when you asked and were answered. If you use the review, it also stores what you send, write and decide there. You can delete it here at any time.</p>
       </>}
     </main>
   );

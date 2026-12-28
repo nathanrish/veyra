@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { send, type Item, type Kind } from './api.ts';
+import { send, type Item, type Kind, type Newest, type Track } from './api.ts';
 import { Dialog, useDoing } from './parts.tsx';
 import { readFile, type Read } from './read.ts';
 
-interface Props { project: string; file: File; items: Pick<Item, 'id' | 'kind' | 'name' | 'sequence' | 'first' | 'tracks'>[]; /** The one that this is a new version of. */ item?: string; onClose: () => void; onSent: (item: string, version: string) => void }
+interface Props { project: string; file: File; items: (Pick<Item, 'id' | 'kind' | 'name' | 'sequence' | 'first'> & { tracks: Record<Track, Pick<Newest, 'manifest'> | null> })[]; /** The one that this is a new version of. */ item?: string; onClose: () => void; onSent: (item: string, version: string) => void }
 
 /** Somebody dropped a file. What the file cannot say itself is asked here. */
 export function SendDialog({ project, file, items, item, onClose, onSent }: Props) {
@@ -12,8 +12,8 @@ export function SendDialog({ project, file, items, item, onClose, onSent }: Prop
   const [name, setName] = useState(() => file.name.replace(/\.\w+$/, '').slice(0, 80));
   const [sequence, setSequence] = useState(() => items.filter((i) => i.sequence).at(-1)?.sequence ?? 'Shots');
   const known = items.find((i) => i.id === to);
-  // The 3D of the same shot knows how fast it plays and where it begins.
-  const model = known?.tracks['3d']?.manifest;
+  // An earlier render, or the 3D of the same shot, knows how fast it plays and where it begins.
+  const render = known?.tracks.render?.manifest, model = render ?? known?.tracks['3d']?.manifest;
   const [fps, setFps] = useState(''), [first, setFirst] = useState(''), [note, setNote] = useState('');
   const speed = Number(fps) || model?.fps || 24;
   const [share, setShare] = useState<number | null>(null);
@@ -24,7 +24,7 @@ export function SendDialog({ project, file, items, item, onClose, onSent }: Prop
     return () => { gone = true; };
   }, [file, speed]);
   const moves = read && read.manifest.last > read.manifest.first, video = read?.kind === 'mp4';
-  const begin = Number(first || (known?.first ?? model?.first ?? 1));
+  const begin = Number(first || (render?.first ?? known?.first ?? model?.first ?? 1));
   const submit = () => doing.run(async () => {
     if (!read) return;
     let { manifest } = read;
