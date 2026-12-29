@@ -1,43 +1,33 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Ability, Said, Talk, Turn } from './talk.ts';
 import { TalkProblem } from './talk.ts';
+import { SERVICES } from './services.ts';
 
 type Message = Anthropic.Beta.BetaMessage;
 type Block = Anthropic.Beta.BetaContentBlockParam;
 type Param = { role: 'user' | 'assistant'; content: string | Block[] };
 
-/** Dollars for a million tokens at list price, December 2026: what is sent, what is stored and read again, and what comes back. */
-export const MODELS = {
-  'claude-opus-5-6': { name: 'Claude Opus 5.6', about: 'Best at building', sent: 4, stored: 5, again: 0.2, back: 20 },
-  'claude-sonnet-5-6': { name: 'Claude Sonnet 5.6', about: 'Half the price', sent: 2, stored: 2.5, again: 0.1, back: 10 },
-} as const;
-export type ModelName = keyof typeof MODELS;
-
 const BETAS = ['server-side-fallback-2026-07-01', 'thinking-display-updates-2026-08-18'];
 /** An answer that arrives broken is asked for again this often. */
 const RETRIES = 2;
 
-/** A talk with Claude, from the author's browser and with the author's key. What was said is only ever added to. */
+/** A talk with Claude, from the author's browser. The key is put in on the way. What was said is only ever added to. */
 export class ClaudeTalk implements Talk {
   #client: Anthropic;
+  #account = 0;
   #said: Param[] = [];
   #tools: Anthropic.Beta.BetaToolUnion[];
 
-  constructor(private key: string, private model: ModelName, private about: string, abilities: readonly Ability[], private net?: typeof fetch) {
-    this.#client = this.#open();
+  constructor(private model: string, private about: string, abilities: readonly Ability[], net: typeof fetch) {
+    this.#client = new Anthropic({ apiKey: 'held elsewhere', authToken: null, baseURL: SERVICES.claude.address, dangerouslyAllowBrowser: true, maxRetries: 2, fetch: net });
     this.#tools = abilities.map(({ name, description, input }) => ({ name, description, input_schema: input as Anthropic.Beta.BetaTool.InputSchema, eager_input_streaming: true }));
   }
 
-  #open(): Anthropic {
-    // The key belongs to whoever sits in front of this browser, so it is no secret from them.
-    return new Anthropic({ apiKey: this.key, authToken: null, baseURL: 'https://api.anthropic.com', dangerouslyAllowBrowser: true, maxRetries: 2, ...(this.net ? { fetch: this.net } : {}) });
-  }
-  /** Goes on with the same talk under another key or with another model. */
-  use(key: string, model: ModelName): void {
+  /** Goes on with the same talk under another account or with another model. */
+  use(account: number, model: string): void {
     this.model = model;
-    if (key === this.key) return;
-    this.key = key;
-    this.#client = this.#open();
+    if (account === this.#account) return;
+    this.#account = account;
     // What the model thought is sealed for the account that it was thought in.
     this.#said = this.#said.map((m) => (typeof m.content === 'string' ? m : { ...m, content: m.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking') })).filter((m) => m.content.length);
   }
@@ -45,18 +35,18 @@ export class ClaudeTalk implements Talk {
   async say(what: readonly Said[], signal: AbortSignal): Promise<Turn> {
     // Results have to come first. If the last thing said got no answer, this goes on from it.
     this.#said.push({ role: 'user', content: [...what].sort((a, b) => Number('answers' in b) - Number('answers' in a)).map(block) });
-    const { message, cost } = await this.#answer(signal);
+    const { message, ...spent } = await this.#answer(signal);
     const notes = message.content.flatMap((b) => (b.type === 'text' ? [b.text] : b.type === 'thinking' ? [b.thinking] : [])).map((t) => t.trim()).filter(Boolean);
     const calls = message.content.flatMap((b) => (b.type === 'tool_use' ? [{ id: b.id, name: b.name, input: b.input as unknown }] : []));
     const whole = message.stop_reason === 'tool_use' || message.stop_reason === 'end_turn' || message.stop_reason === 'stop_sequence';
     // What is not whole is left out of the talk, because a call in it would wait for its result for ever.
     if (whole) this.#said.push({ role: 'assistant', content: echoed(message) });
     else if (notes.length && message.stop_reason !== 'refusal') this.#said.push({ role: 'assistant', content: notes.join('\n') });
-    if (message.stop_reason === 'tool_use') return { notes, calls, end: 'asks', cost };
-    return { notes, calls: [], end: whole ? 'done' : message.stop_reason === 'refusal' ? 'refused' : 'too long', cost };
+    if (message.stop_reason === 'tool_use') return { notes, calls, end: 'asks', ...spent };
+    return { notes, calls: [], end: whole ? 'done' : message.stop_reason === 'refusal' ? 'refused' : 'too long', ...spent };
   }
 
-  async #answer(signal: AbortSignal): Promise<{ message: Message; cost: number }> {
+  async #answer(signal: AbortSignal): Promise<{ message: Message; cost: number; tokens: number }> {
     for (let tried = 0; ; tried++) {
       try {
         const message = await this.#client.beta.messages.stream({
@@ -64,7 +54,8 @@ export class ClaudeTalk implements Talk {
           thinking: { type: 'adaptive', display: 'updates' }, output_config: { effort: 'medium' },
           system: this.about, tools: this.#tools, messages: this.#said,
         }, { signal }).finalMessage();
-        return { message, cost: costOf(message, this.model) };
+        const { input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens } = message.usage;
+        return { message, cost: costOf(message, this.model), tokens: input_tokens + (cache_creation_input_tokens ?? 0) + (cache_read_input_tokens ?? 0) + output_tokens };
       } catch (e) {
         if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
         // Not an answer of the maker's, but one that broke on its way.
@@ -90,8 +81,8 @@ function echoed({ content }: Message): Block[] {
   return content.filter((b, i) => i >= last || b.type === 'text' || b.type === 'fallback') as Block[];
 }
 
-function costOf({ usage }: Message, model: ModelName): number {
-  const { sent, stored, again, back } = MODELS[model];
+function costOf({ usage }: Message, model: string): number {
+  const { sent, stored, again, back } = SERVICES.claude.models[model as keyof typeof SERVICES.claude.models].price;
   return (usage.input_tokens * sent + (usage.cache_creation_input_tokens ?? 0) * stored + (usage.cache_read_input_tokens ?? 0) * again + usage.output_tokens * back) / 1e6;
 }
 

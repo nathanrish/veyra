@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
-import { ask, NO_KEY, play, requestsOf, scripted, withKey, without } from '../proof/play.mjs';
+import { ask, chooseModel, NO_KEY, play, requestsOf, scripted, withKey, without } from '../proof/play.mjs';
 import { PROPS } from '../proof/props.mjs';
 import { PLAYBACK, reportOf } from '../proof/report.mjs';
 import { refusal } from '../proof/scripted.mjs';
@@ -15,12 +15,12 @@ const STOOL = { say: 'A round seat on three legs.', calls: [
 ] };
 const DONE = { say: 'There it is.' };
 const log = (page) => page.locator('.agent-log');
-async function asking({ key, remember, ...options } = {}) {
+async function asking({ key, service, address, model: name, ...options } = {}) {
   const opened = await open(options), { page } = opened;
   await newProject(page);
   await page.evaluate(() => { const { store } = window.veyraEditor; for (const n of store.state.scene.nodes) if (n.name === 'Box') store.remove(n.id); });
-  const model = await scripted(page);
-  await withKey(page, key, remember);
+  const model = await scripted(page, service);
+  await withKey(page, key, { service, address, model: name });
   return { ...opened, model, async done(calls, options) { model.next({ calls }, DONE); return ask(page, 'Do it', options); } };
 }
 const measured = (page, name) => page.evaluate((name) => {
@@ -93,7 +93,7 @@ await run({
     for (const [place, text] of Object.entries(places)) { assert.ok(text.length > 0 || place === 'console', place); assert.ok(!text.includes(NO_KEY), `the key is in: ${place}`); }
     assert.ok(places.storage.includes('Seat'), 'it did look into the stored project');
     for (const { headers, body, url } of model.heard) {
-      assert.equal(headers.authorization ?? headers['x-api-key'], headers.authorization ? `Bearer ${NO_KEY}` : NO_KEY);
+      assert.equal(headers['x-api-key'], NO_KEY);
       assert.ok(!url.includes(NO_KEY) && !JSON.stringify(body).includes(NO_KEY));
     }
     assert.deepEqual((await context.cookies()).map((c) => c.name), []);
@@ -101,25 +101,98 @@ await run({
     await context.close();
   },
 
-  async 'P18-02 the key is gone after a reload, unless it is to be remembered, and can be forgotten'() {
-    const { page, close } = await asking(), kept = () => page.evaluate((key) => JSON.stringify(localStorage).includes(key), NO_KEY);
-    const again = async () => { await page.reload(); await ready(page); await button(page, 'Ask').click(); };
-    assert.equal(await kept(), false);
-    await again();
+  async 'P18-02 the key is never stored: it is gone after a reload, and can be forgotten before'() {
+    const { page, close } = await asking(), stored = () => page.evaluate((key) => JSON.stringify([localStorage, sessionStorage]).includes(key), NO_KEY);
+    assert.equal(await stored(), false);
+    await page.getByText('Model, limit and key').click();
+    await button(page, 'Forget the key').click();
     await page.getByLabel('Your key').fill(NO_KEY);
-    await page.getByLabel('Remember it in this browser').check();
     await button(page, 'Use this key').click();
     await page.getByLabel('What do you want?').waitFor();
-    assert.equal(await kept(), true);
-    await again();
+    await page.reload(); await ready(page); await button(page, 'Ask').click();
+    await page.getByLabel('Your key').waitFor();
+    assert.equal(await page.getByLabel('Your key').inputValue(), '');
+    await close();
+  },
+
+  async 'P18-27 the page cannot read the key, and cannot reach an AI service without its keeper'() {
+    const { page, context, model } = await asking({ service: 'gemini' });
+    model.next({ calls: STOOL.calls }, DONE);
+    await ask(page, 'a stool');
+    assert.equal(model.heard.at(-1).headers['x-goog-api-key'], NO_KEY);
+    // Everything that the page holds in memory, after what is not needed any more was cleared away.
+    const session = await context.newCDPSession(page), parts = [];
+    session.on('HeapProfiler.addHeapSnapshotChunk', ({ chunk }) => parts.push(chunk));
+    await session.send('HeapProfiler.collectGarbage');
+    await session.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+    const heap = parts.join('');
+    assert.ok(heap.includes('Leg 3'), 'it did look into the memory');
+    assert.ok(!heap.includes(NO_KEY), 'the key is in the memory of the page');
+    for (const url of ['https://generativelanguage.googleapis.com/v1beta/models', 'https://api.anthropic.com/v1/messages', 'http://localhost:11434/v1/models']) {
+      assert.equal(await page.evaluate((url) => new Promise((done) => {
+        document.addEventListener('securitypolicyviolation', (e) => done(e.effectiveDirective), { once: true });
+        fetch(url).then(() => done('went through'), () => setTimeout(() => done('failed otherwise'), 500));
+      }), url), 'connect-src', url);
+    }
+    await context.close();
+  },
+
+  async 'P18-24 and P18-26 other services and a local program build too, each with its own key and address'() {
+    const { page, close, model } = await asking({ service: 'gemini' }), openai = await scripted(page, 'openai'), local = await scripted(page, 'other');
+    const settings = page.locator('.agent-panel details'), service = page.getByLabel('Service', { exact: true });
+    model.next(STOOL, DONE);
+    assert.equal((await ask(page, 'a stool')).state, 'done');
+    // Another model of the same service, from the names that it gives.
+    await chooseModel(page, 'gemini-next');
+    await page.getByText('Gemini names one model.').waitFor();
+    assert.ok(await page.getByLabel('Stop a request at').evaluate((f) => f.selectedOptions[0].text.endsWith('tokens')));
+    model.next(DONE);
+    await ask(page, 'and now');
+    assert.ok(model.heard.at(-1).url.endsWith('/models/gemini-next:generateContent'));
+    // Another service asks for its own key, and hears what was asked before.
+    await service.selectOption('openai');
+    await page.getByLabel('Your key').fill('AIzaSyA-1234567890123456789012345678901');
+    await button(page, 'Use this key').click();
+    await page.getByRole('alert').getByText('This looks like a key for Gemini.').waitFor();
+    await page.getByLabel('Your key').fill('second-key-000111');
+    await button(page, 'Use this key').click();
+    await chooseModel(page, 'gpt-builder');
+    openai.next({ calls: [['change_part', { part: 'Seat', color: '#ff0000' }]] }, DONE);
+    assert.equal((await ask(page, 'a red seat')).state, 'done');
+    assert.equal((await named(page, 'Seat')).shape.color, '#ff0000');
+    assert.equal(openai.heard[0].headers.authorization, 'Bearer second-key-000111');
+    assert.match(openai.heard[0].body.messages.at(-1).content, /You take over from another model.*"a stool"/s);
+    assert.ok(!JSON.stringify(openai.heard).includes(NO_KEY) && !JSON.stringify(model.heard).includes('second-key'));
+    // A program on this computer needs no key.
+    await service.selectOption('other');
+    await page.getByLabel('Address').fill('http://example.com/v1');
+    await button(page, 'Use this service').click();
+    await page.getByRole('alert').getByText('https://').waitFor();
+    await accessible(page, 'with a wrong address');
+    await page.getByLabel('Address').fill('http://localhost:11434/v1/');
+    await button(page, 'Use this service').click();
+    await chooseModel(page, 'local-builder');
+    assert.ok(await settings.evaluate((d) => d.open));
+    await accessible(page, 'with a model to write in');
+    await shoot(page, 'agent-other');
+    local.next(DONE);
+    assert.equal((await ask(page, 'fine')).state, 'done');
+    assert.equal(local.heard[0].headers.authorization, undefined);
+    // The first service still has its key and its model.
+    await service.selectOption('gemini');
     await page.getByLabel('What do you want?').waitFor();
-    await page.getByText('Model, limit and key').click();
-    await page.getByText('Your key is remembered in this browser.').waitFor();
-    await button(page, 'Forget the key').click();
-    await page.getByLabel('Your key').waitFor();
-    assert.equal(await kept(), false);
-    await again();
-    await page.getByLabel('Your key').waitFor();
+    model.next(DONE);
+    assert.equal((await ask(page, 'back')).state, 'done');
+    assert.ok(model.heard.at(-1).url.endsWith('/models/gemini-next:generateContent'));
+    await close();
+  },
+
+  async 'P18-28 a key that was pasted into the request is not sent'() {
+    const { page, close, model } = await asking();
+    await page.getByLabel('What do you want?').fill(`use sk-ant-${'a1'.repeat(20)}`);
+    await page.keyboard.press('Enter');
+    await page.getByRole('alert').getByText('There is a key in your text').waitFor();
+    assert.equal(model.heard.length, 0);
     await close();
   },
 

@@ -1,6 +1,6 @@
 // Takes one prop of the proof through the real panel, and scores what is in the scene afterwards.
 import { button } from '../e2e/harness.mjs';
-import { answerOf } from './scripted.mjs';
+import { answerOf, geminiAnswer, openAnswer } from './scripted.mjs';
 import { sound } from './props.mjs';
 import { surveyed, Thing } from './thing.mjs';
 
@@ -8,17 +8,26 @@ import { surveyed, Thing } from './thing.mjs';
 export const NO_KEY = 'not-a-key-but-a-marker-9f4c2e';
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 
+/** How the fake of each service answers: at which address, in which form, and under which name the panel has it. */
+const FAKES = {
+  claude: { at: 'https://api.anthropic.com/', type: 'text/event-stream', answer: answerOf },
+  gemini: { at: 'https://generativelanguage.googleapis.com/', type: 'application/json', answer: geminiAnswer, names: { models: [{ name: 'models/gemini-next', supportedGenerationMethods: ['generateContent'] }, { name: 'models/only-pictures', supportedGenerationMethods: ['predict'] }] } },
+  openai: { at: 'https://api.openai.com/', type: 'application/json', answer: openAnswer, names: { data: [{ id: 'gpt-builder' }, { id: 'gpt-other' }] } },
+  other: { at: 'http://localhost:11434/', type: 'application/json', answer: openAnswer, names: { data: [{ id: 'local-builder' }] } },
+};
+
 /**
  * Answers in the place of the model's maker, with turns that were written before. Actions may ask for the scene, because
  * ids are only known then. Everything that the page sent is kept in `heard`. A turn can also be { fail: { status, body } },
  * { drop: true } or { wait: promise }.
  */
-export async function scripted(page) {
-  const queue = [], heard = [];
+export async function scripted(page, service = 'claude') {
+  const queue = [], heard = [], { at, type, answer, names } = FAKES[service];
   let number = 0;
-  await page.route('https://api.anthropic.com/**', async (route) => {
+  await page.route(`${at}**`, async (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    if (names && request.method() === 'GET') return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': type }, body: JSON.stringify(names) });
     heard.push({ url: request.url(), headers: request.headers(), body: request.postDataJSON() });
     const turn = queue.shift() ?? { say: 'There is nothing more to do.' };
     if (turn.wait) await turn.wait;
@@ -31,18 +40,28 @@ export async function scripted(page) {
     };
     const calls = (turn.calls ?? []).map(([name, input]) => [name, typeof input === 'function' ? input(help) : input]);
     // The page may have pressed Stop meanwhile.
-    await route.fulfill({ headers: { ...CORS, 'content-type': 'text/event-stream' }, body: answerOf({ ...turn, calls }, ++number) }).catch(() => {});
+    await route.fulfill({ headers: { ...CORS, 'content-type': type }, body: answer({ ...turn, calls }, ++number) }).catch(() => {});
   });
   return { heard, next: (...turns) => queue.push(...turns), left: () => queue.length };
 }
 
-/** Opens the panel and gives it a key, as an author does. */
-export async function withKey(page, key = NO_KEY, remember = false) {
+/** Opens the panel, chooses a service and gives it a key, as an author does. An address is for a service that is not in the list. */
+export async function withKey(page, key = NO_KEY, { service = 'claude', address, model } = {}) {
   await button(page, 'Ask').click();
+  await page.getByLabel('Service', { exact: true }).selectOption(service);
+  if (address) await page.getByLabel('Address', { exact: true }).fill(address);
   await page.getByLabel('Your key').fill(key);
-  if (remember) await page.getByLabel('Remember it in this browser').check();
-  await button(page, 'Use this key').click();
+  await button(page, service === 'other' ? 'Use this service' : 'Use this key').click();
   await page.getByLabel('What do you want?').waitFor();
+  if (model) await chooseModel(page, model);
+}
+/** Chooses a model from the list, or writes its name where the list does not have it. */
+export async function chooseModel(page, model) {
+  const settings = page.locator('.agent-panel details');
+  if (!(await settings.evaluate((d) => d.open))) await settings.locator('summary').click();
+  const field = page.getByLabel('Model', { exact: true });
+  if (await field.evaluate((f, model) => f.tagName === 'SELECT' && [...f.options].some((o) => o.value === model), model)) await field.selectOption(model);
+  else if (await field.evaluate((f) => f.tagName === 'SELECT')) { await field.selectOption(''); await page.getByLabel('Its name').fill(model); } else await field.fill(model);
 }
 export const requestsOf = (page) => page.evaluate(() => (window.veyraEditor.agent?.getState().requests ?? []).map((r) => ({ ...r, lines: r.lines.map(({ pictures, ...l }) => ({ ...l, pictures: pictures?.length })) })));
 
@@ -79,18 +98,18 @@ async function found(page, known) {
 }
 
 /** One prop with its two changes. Answers with checks, cost, time and pictures of each, and whether it can still be edited by hand. */
-export async function play(page, prop, { model = null } = {}) {
+export async function play(page, prop, { model = null, minutes = 15 } = {}) {
   const rounds = [], known = await page.evaluate(() => window.veyraEditor.store.state.scene.nodes.map((n) => n.id));
   let id = null, was = null;
   for (const [i, { ask: text, turns, right }] of [{ ask: prop.ask, turns: prop.build, right: prop.right }, ...prop.changes.map((c) => ({ ask: c.ask, turns: c.do, right: c.right }))].entries()) {
     model?.next(...turns);
-    const { state, why, cost, seconds, steps, lines } = await ask(page, text, { minutes: 15 });
+    const { state, why, cost, tokens, seconds, steps, lines } = await ask(page, text, { minutes });
     await settled(page);
     id ??= await found(page, known);
     const now = id && await look(page, id);
     const checks = now ? [...judged(() => sound(now, i ? { ...prop, reach: [0, Infinity] } : prop)), ...judged(() => right(now, was))] : [{ what: 'something was built', ok: false }];
     rounds.push({
-      ask: text, state, why, cost, seconds, steps, refused: lines.filter((l) => l.kind === 'refused').map((l) => l.text), said: lines.filter((l) => l.kind === 'said').at(-1)?.text ?? '', checks, passed: state === 'done' && checks.every((c) => c.ok),
+      ask: text, state, why, cost, tokens, seconds, steps, refused: lines.filter((l) => l.kind === 'refused').map((l) => l.text), said: lines.filter((l) => l.kind === 'said').at(-1)?.text ?? '', checks, passed: state === 'done' && checks.every((c) => c.ok),
       // A check that is also true of the thing as it was before says nothing.
       telling: i === 0 || !was || judged(() => right(was, was)).some((c) => !c.ok),
       pictures: id ? await page.evaluate((id) => window.veyraEditor.viewport.photograph(id, [[1, 0.6, 1.4], [0, 0, 1], [1, 0, 0], [-1, 0.6, -1.4]], 320), id) : [],

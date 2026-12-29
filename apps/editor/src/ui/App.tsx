@@ -54,7 +54,8 @@ export function App({ store }: { store: EditorStore }) {
   /** The talk with the agent about this project. It goes on while its panel is hidden. */
   const [session, setSession] = useState<Session | null>(null);
   const agent = useSyncExternalStore(session?.agent.subscribe ?? nobody.subscribe, session?.agent.getState ?? nobody.getState);
-  useEffect(() => () => session?.agent.stop(), [session]);
+  const working = session?.agent;
+  useEffect(() => () => working?.stop(), [working]);
   useEffect(() => setSession(null), [state.projectId]);
   const room = useSyncExternalStore(together?.subscribe ?? nobody.subscribe, together?.getState ?? nobody.getState);
   useEffect(() => () => together?.close(), [together]);

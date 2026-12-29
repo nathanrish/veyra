@@ -1,6 +1,7 @@
 // What the editor's browser tests share. Run "npm run build" first. Pass a folder to also save screenshots there.
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { createServer } from 'node:http';
@@ -12,12 +13,14 @@ const shots = process.argv[2];
 if (shots) await mkdir(shots, { recursive: true });
 // Served with the live site's headers, so a content rule that would break it there fails here first.
 const { headers: rules } = JSON.parse(await readFile('vercel.json', 'utf8'));
-const headers = rules.filter(({ source }) => source === '/(.*)' || source === '/studio/(.*)').flatMap((r) => r.headers).filter((h) => h.key !== 'Cache-Control');
-const server = await preview({ root: 'apps/editor', logLevel: 'error', preview: { port: 0, host: '127.0.0.1', headers: Object.fromEntries(headers.map((h) => [h.key, h.value])) } });
+const headed = (path) => rules.filter(({ source }) => new RegExp(`^${source.replace('.worker', '\\.worker')}$`).test(`/studio${path}`)).flatMap((r) => r.headers).filter((h) => h.key !== 'Cache-Control');
+const server = await preview({ root: 'apps/editor', logLevel: 'error', preview: { port: 0, host: '127.0.0.1' }, plugins: [{ name: 'live-headers', configurePreviewServer: ({ middlewares }) => { middlewares.use((request, response, next) => { for (const { key, value } of headed(request.url.split('?')[0])) response.setHeader(key, value); next(); }); } }] });
 /** Tests the built files here, or a live copy when SITE is set. */
 export const url = process.env.SITE ?? `http://127.0.0.1:${server.httpServer.address().port}/`;
+/** Where Chrome is mostly found on Linux, Windows and a Mac. */
+const places = ['/usr/bin/google-chrome', ...['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap((v) => (process.env[v] ? [`${process.env[v]}\\Google\\Chrome\\Application\\chrome.exe`] : [])), '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
 export const browser = await chromium.launch({
-  executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
+  executablePath: process.env.CHROME ?? places.find((p) => existsSync(p)) ?? places[0],
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });
 const desktop = { viewport: { width: 1200, height: 760 } };

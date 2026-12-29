@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseScene, updateNode, type Scene } from '@veyra/core';
-import { answerOf, refusal, type ScriptedTurn } from '../../../proof/scripted.mjs';
+import { answerOf, geminiAnswer, openAnswer, refusal, type ScriptedTurn } from '../../../proof/scripted.mjs';
 import { ABILITIES, act, NotDone, type Bench } from '../src/agent/actions.ts';
 import { ABOUT, Agent } from '../src/agent/agent.ts';
 import { ClaudeTalk } from '../src/agent/claude.ts';
 import { inspect, measure, surfaceOf } from '../src/agent/measure.ts';
+import { GeminiTalk } from '../src/agent/gemini.ts';
+import { OpenTalk } from '../src/agent/open.ts';
+import { Keeper, type Order, type Reply as Kept } from '../src/agent/keeper.ts';
+import { keyIn } from '../src/agent/keys.ts';
+import { plain } from '../src/agent/post.ts';
+import { addressOf, SERVICES } from '../src/agent/services.ts';
 import type { Said, Talk, Turn } from '../src/agent/talk.ts';
 import { EditorStore } from '../src/store.ts';
 
@@ -26,10 +32,11 @@ const build = async (on = bench()) => { for (const [name, input] of STOOL) await
 class Scripted implements Talk {
   heard: Said[][] = [];
   constructor(private turns: (Partial<Turn> | ((signal: AbortSignal) => Promise<Turn>))[]) {}
+  use(): void { /* Always the same. */ }
   async say(what: readonly Said[], signal: AbortSignal): Promise<Turn> {
     this.heard.push([...what]);
     const next = this.turns.shift() ?? {};
-    return typeof next === 'function' ? next(signal) : { notes: [], calls: [], cost: 0, end: next.calls?.length ? 'asks' : 'done', ...next };
+    return typeof next === 'function' ? next(signal) : { notes: [], calls: [], cost: 0, tokens: 0, end: next.calls?.length ? 'asks' : 'done', ...next };
   }
 }
 const calls = (list: [string, unknown][]) => list.map(([name, input], i) => ({ id: `c${i}`, name, input }));
@@ -152,7 +159,7 @@ describe('the loop', () => {
 
   it('P18-04 stops at the limit, and goes on in the same talk when it is asked to', async () => {
     const { agent, talk } = agentWith({ calls: calls(STOOL.slice(0, 1)), cost: 0.3 }, { calls: calls(STOOL.slice(1, 2)), cost: 0.3 }, { notes: ['Done.'], cost: 0.1 });
-    agent.most = 0.5;
+    agent.most = { dollars: 0.5, tokens: 1 };
     await agent.ask('a stool');
     expect(last(agent)).toMatchObject({ state: 'stopped', why: expect.stringMatching(/about \$0\.60, which is your limit/) });
     expect(talk.heard).toHaveLength(2);
@@ -160,6 +167,25 @@ describe('the loop', () => {
     // The result of what was done last is not lost, and comes before the new words.
     expect(talk.heard[2]).toMatchObject([{ answers: 'c0' }, { text: 'go on' }]);
     expect(agent.getState()).toMatchObject({ working: false, cost: expect.closeTo(0.7) });
+  });
+
+  it('P18-04 counts tokens where nobody names a price', async () => {
+    const { agent } = agentWith({ calls: calls(STOOL.slice(0, 1)), cost: null, tokens: 40000 }, { calls: calls(STOOL.slice(1, 2)), cost: null, tokens: 20400 }, {});
+    agent.most = { dollars: 0, tokens: 50000 };
+    await agent.ask('a stool');
+    expect(last(agent)).toMatchObject({ state: 'stopped', cost: null, tokens: 60400, why: expect.stringMatching(/used about 60,000 tokens, which is your limit/) });
+  });
+
+  it('P18-24 goes on with another service, which hears what was asked before and nothing that was owed', async () => {
+    const { agent } = agentWith({ calls: calls(STOOL), cost: 9 }), other = new Scripted([{ notes: ['Wider now.'] }, {}]);
+    await agent.ask('a stool');
+    agent.goOnWith(other);
+    await agent.ask('make it wider');
+    expect(other.heard[0]).toHaveLength(1);
+    expect((other.heard[0]![0] as { text: string }).text).toMatch(/You take over from another model\. .*"a stool"\. Look at the scene.*make it wider$/s);
+    await agent.ask('and red');
+    expect((other.heard[1]![0] as { text: string }).text).not.toMatch(/take over/);
+    expect(agent.getState().requests).toHaveLength(3);
   });
 
   it('P18-09 stops while the model answers and between two actions, and every call still gets an answer', async () => {
@@ -218,7 +244,7 @@ describe('Claude', () => {
       return 'status' in next ? new Response(next.body, { status: next.status, headers: { 'content-type': 'application/json', 'x-should-retry': 'false' } })
         : new Response(answerOf(next, sent.length), { headers: { 'content-type': 'text/event-stream' } });
     };
-    return { sent, talk: new ClaudeTalk('sk-test', 'claude-opus-5-6', ABOUT, ABILITIES, net as typeof fetch) };
+    return { sent, talk: new ClaudeTalk('claude-opus-5-6', ABOUT, ABILITIES, net as typeof fetch) };
   };
   const signal = new AbortController().signal;
 
@@ -229,7 +255,7 @@ describe('Claude', () => {
     );
     for (const words of [/does not accept this key/, /no credit left/, /limit of requests/, /too busy/, /could not be reached/]) await expect(talk.say([{ text: 'a stool' }], signal)).rejects.toThrow(words);
     expect(await talk.say([{ text: 'a stool' }], signal)).toMatchObject({ notes: ['Here I am.'], end: 'done' });
-    expect(sent.at(-1)!.headers.get('authorization')).toBe('Bearer sk-test');
+    expect(sent).toHaveLength(8);
   }, 20000);
 
   it('P18-11 never hands on an action from an answer that was cut short or refused', async () => {
@@ -252,10 +278,224 @@ describe('Claude', () => {
     expect((await talk.say([{ text: 'a' }], signal)).cost).toBeCloseTo(0.004 + 0.01 + 0.02 + 0.06);
   });
 
-  it('P18-01 the key is only named where it is held, sent and typed', () => {
+  it('P18-01 keys are only named where they are held, sent and typed', () => {
     for (const file of ['agent/agent.ts', 'agent/actions.ts', 'store.ts', 'projectFile.ts', 'storage.ts', 'publish/index.ts']) {
       let text = ''; try { text = readFileSync(`apps/editor/src/${file}`, 'utf8'); } catch { continue; }
-      expect(text, file).not.toMatch(/heldKey|apiKey|anthropic-key/);
+      expect(text, file).not.toMatch(/holdKey|apiKey|keeper/);
     }
+  });
+});
+
+type Reply = { json: string } | { status: number; body: string } | Error;
+const never = new AbortController().signal;
+/** A service without a library. Waits take no time, and are kept. */
+function service(...replies: Reply[]) {
+  const sent: { url: string; init: RequestInit; headers: Headers; body: Record<string, unknown> }[] = [], waits: number[] = [];
+  const net = {
+    fetch: (async (url: string, init: RequestInit) => {
+      sent.push({ url, init, headers: new Headers(init.headers), body: JSON.parse(init.body as string) as Record<string, unknown> });
+      const next = replies.shift()!;
+      if (next instanceof Error) throw next;
+      return 'json' in next ? new Response(next.json) : new Response(next.body, { status: next.status });
+    }) as typeof fetch,
+    pause: async (seconds: number) => { waits.push(seconds); },
+  };
+  return { net, sent, waits };
+}
+const PICTURE = { of: 'From the front:', data: 'data:image/jpeg;base64,QUJD' };
+const ADD: [string, unknown] = ['add_part', { name: 'Seat', type: 'box' }], LOOK: [string, unknown] = ['take_pictures', { part: 'Seat' }];
+
+describe('Gemini', () => {
+  const wire = (...replies: (ScriptedTurn | Exclude<Reply, { json: string }>)[]) => {
+    const on = service(...replies.map((r, i): Reply => (r instanceof Error || 'status' in r ? r : { json: geminiAnswer(r, i + 1) })));
+    return { ...on, talk: new GeminiTalk(SERVICES.gemini.address, 'gemini-4-hydrogen', ABOUT, ABILITIES, on.net) };
+  };
+  const google = (status: number, message: string, ...details: unknown[]) => ({ status, body: JSON.stringify({ error: { code: status, message, details } }) });
+  interface Content { role: string; parts: { text?: string; thoughtSignature?: string; functionCall?: { name: string; id: string }; functionResponse?: { name: string; id: string; response: object; parts?: unknown[] } }[] }
+  /** What Google insists on: each answer with calls is followed by exactly their results, and calls of this request are signed. */
+  const lawful = (contents: Content[]) => {
+    const asked = contents.map((c) => c.role === 'user' && c.parts.some((p) => p.text)).lastIndexOf(true);
+    contents.forEach((c, i) => {
+      const made = c.parts.flatMap((p) => p.functionCall ?? []);
+      if (!made.length) return;
+      if (i > asked) expect(c.parts.find((p) => p.functionCall)!.thoughtSignature).toMatch(/^signed/);
+      expect(contents[i + 1]!.parts.map((p) => [p.functionResponse?.name, p.functionResponse?.id])).toEqual(made.map((f) => [f.name, f.id]));
+    });
+  };
+
+  it('P18-24 sends actions, results and pictures the way Google wants them, and signatures back as they came', async () => {
+    const { talk, sent } = wire({ say: 'A seat.', calls: [ADD, LOOK] }, { calls: [ADD] }, { say: 'Done.' }, { say: 'Red.' });
+    const first = await talk.say([{ text: 'a stool' }], never);
+    expect(first).toMatchObject({ end: 'asks', notes: ['A seat.'], calls: [{ name: 'add_part', input: ADD[1] }, { name: 'take_pictures' }] });
+    const second = await talk.say([{ answers: first.calls[0]!.id, text: 'No.', failed: true }, { answers: first.calls[1]!.id, text: 'Taken.', pictures: [PICTURE] }], never);
+    expect(await talk.say([{ answers: second.calls[0]!.id, text: 'Added.' }], never)).toMatchObject({ end: 'done', notes: ['Done.'] });
+    const contents = (i: number) => sent[i]!.body.contents as Content[];
+    for (const i of [1, 2]) lawful(contents(i));
+    expect(contents(1)[2]!.parts).toEqual([
+      { functionResponse: { name: 'add_part', id: 'g1-0', response: { error: 'No.' } } },
+      { functionResponse: { name: 'take_pictures', id: 'g1-1', response: { output: 'Taken.', pictures: [{ of: PICTURE.of, picture: { $ref: 'picture-1.jpg' } }] }, parts: [{ inlineData: { displayName: 'picture-1.jpg', mimeType: 'image/jpeg', data: 'QUJD' } }] } },
+    ]);
+    expect(JSON.stringify(contents(2)).startsWith(JSON.stringify(contents(1)).slice(0, -1))).toBe(true);
+    // Another model gets the same talk without what this one signed.
+    talk.use(2, 'gemini-4-neon');
+    await talk.say([{ text: 'red' }], never);
+    expect(sent[3]!.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent');
+    expect(JSON.stringify(contents(3))).not.toMatch(/signed/);
+    lawful(contents(3));
+  });
+
+  it('P18-03 waits when a minute is full, and says so when the day is, the key is wrong or the line is cut', async () => {
+    const quota = (id: string, wait?: string) => google(429, 'You exceeded your current quota, please check your plan and billing details.', { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: id }] }, ...(wait ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: wait }] : []));
+    const cut = () => new TypeError('Failed to fetch');
+    const { talk, waits } = wire(
+      quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '34.2s'), { say: 'Here I am.' }, quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '11s'),
+      google(400, 'API key not valid. Please pass a valid API key.', { reason: 'API_KEY_INVALID' }), google(404, 'not found'), google(503, 'overloaded'), google(503, 'overloaded'), google(503, 'overloaded'), cut(), cut(), cut(), { say: 'Back.' },
+    );
+    const told: string[] = [];
+    expect(await talk.say([{ text: 'a' }], never, (why) => told.push(why))).toMatchObject({ notes: ['Here I am.'] });
+    expect([waits, told]).toEqual([[35.2], ['Waiting 36 s, because Google allows no more requests right now']]);
+    for (const words of [/used up what Google allows for gemini-4-hydrogen in a day/, /Google does not accept this key/, /no model “gemini-4-hydrogen”/, /too busy/, /could not be reached/]) await expect(talk.say([{ text: 'a' }], never)).rejects.toThrow(words);
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ notes: ['Back.'] });
+  });
+
+  it('P18-11 never hands on an action from an answer that was cut short, refused or broken', async () => {
+    const { talk, sent } = wire({ say: 'Well', calls: [ADD], stop: 'MAX_TOKENS' }, { calls: [ADD], stop: 'SAFETY' }, { calls: [ADD], stop: 'MALFORMED_FUNCTION_CALL' }, { calls: [ADD] }, ...[1, 2, 3].map(() => ({ stop: 'MALFORMED_FUNCTION_CALL' })), { say: 'Done.' });
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ calls: [], end: 'too long' });
+    expect(await talk.say([{ text: 'b' }], never)).toMatchObject({ calls: [], end: 'refused' });
+    const { calls: [call] } = await talk.say([{ text: 'c' }], never);
+    await expect(talk.say([{ answers: call!.id, text: 'Added.' }], never)).rejects.toThrow(/broke off/);
+    expect(await talk.say([{ text: 'go on' }], never)).toMatchObject({ end: 'done' });
+    lawful(sent.at(-1)!.body.contents as Content[]);
+  });
+
+  it('P18-04 counts what an answer costs, with what was thought and what was read again', async () => {
+    const usage = { promptTokenCount: 101000, cachedContentTokenCount: 100000, candidatesTokenCount: 1000, thoughtsTokenCount: 2000 };
+    const { talk } = wire({ say: 'x', usage }, { say: 'x', usage });
+    const turn = await talk.say([{ text: 'a' }], never);
+    expect(turn.cost).toBeCloseTo(0.0015 + 0.0075 + 0.0225);
+    talk.use(1, 'gemini-next');
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ cost: null, tokens: 104000 });
+  });
+});
+
+describe('a service in OpenAI’s format', () => {
+  const wire = (...replies: (ScriptedTurn | Reply)[]) => {
+    const on = service(...replies.map((r, i): Reply => (r instanceof Error || 'status' in r || 'json' in r ? r : { json: openAnswer(r, i + 1) })));
+    return { ...on, talk: new OpenTalk('https://api.openai.com/v1', 'gpt-builder', ABOUT, ABILITIES, on.net) };
+  };
+  const said = (status: number, message: string, code?: string) => ({ status, body: JSON.stringify({ error: { message, code } }) });
+
+  it('P18-24 sends each result to its call, pictures after them, and arguments that make no sense are asked for again', async () => {
+    const broken = { json: openAnswer({ calls: [ADD] }).replace('\\"box\\"}', '\\"bo') };
+    const { talk, sent } = wire(broken, { say: 'A seat.', calls: [ADD, LOOK] }, { say: 'Done.' });
+    const { calls: made, end } = await talk.say([{ text: 'a stool' }], never);
+    expect([end, made.map((c) => c.input)]).toEqual(['asks', [ADD[1], LOOK[1]]]);
+    expect(sent).toHaveLength(2);
+    await talk.say([{ answers: made[0]!.id, text: 'No.', failed: true }, { answers: made[1]!.id, text: 'Taken.', pictures: [PICTURE] }], never);
+    const messages = sent[2]!.body.messages as { role: string; content: unknown; tool_call_id?: string }[];
+    expect(messages.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'tool', 'user']);
+    expect(messages.slice(3, 5)).toEqual([{ role: 'tool', tool_call_id: 'o2-0', content: 'This failed: No.' }, { role: 'tool', tool_call_id: 'o2-1', content: 'Taken.' }]);
+    expect(messages[5]!.content).toContainEqual({ type: 'image_url', image_url: { url: PICTURE.data } });
+    expect(messages[2]).not.toHaveProperty('refusal');
+  });
+
+  it('P18-25 does without pictures or thinking where the model cannot, and says when it cannot use tools', async () => {
+    const { talk, sent } = wire(
+      said(400, 'Function tools with reasoning_effort are not supported for this model in /v1/chat/completions. Set reasoning_effort to none.'), { calls: [LOOK] },
+      said(400, 'This model does not support image input.'), { say: 'Done.' }, said(400, 'this model does not support tools'), said(404, 'model not found'),
+    );
+    const { calls: [look] } = await talk.say([{ text: 'a stool' }], never);
+    expect(sent[1]!.body.reasoning_effort).toBe('none');
+    expect(await talk.say([{ answers: look!.id, text: 'Taken.', pictures: [PICTURE] }], never)).toMatchObject({ end: 'done' });
+    expect(JSON.stringify(sent[3]!.body)).toMatch(/cannot see pictures/);
+    expect(JSON.stringify(sent[3]!.body)).not.toMatch(/image_url/);
+    await expect(talk.say([{ text: 'b' }], never)).rejects.toThrow(/“gpt-builder” cannot use tools.*Choose another model/);
+    await expect(talk.say([{ text: 'b' }], never)).rejects.toThrow(/has no model “gpt-builder”/);
+  });
+
+  it('P18-03 and P18-11 says what is wrong, waits where it helps, and drops actions of an answer that is not whole', async () => {
+    const { talk, waits } = wire(said(401, 'Incorrect API key provided'), said(429, 'You exceeded your current quota', 'insufficient_quota'), said(429, 'slow down'), said(429, 'slow down'), { calls: [ADD], stop: 'length' }, { calls: [ADD], stop: 'content_filter' });
+    await expect(talk.say([{ text: 'a' }], never)).rejects.toThrow(/api\.openai\.com does not accept this key/);
+    await expect(talk.say([{ text: 'a' }], never)).rejects.toThrow(/no credit left/);
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ calls: [], end: 'too long' });
+    expect(waits).toEqual([5, 10]);
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ calls: [], end: 'refused' });
+  });
+
+  it('P18-04 takes the cost from the service, or counts tokens', async () => {
+    const { talk } = wire({ say: 'x', usage: { prompt_tokens: 1000, completion_tokens: 200, cost: 0.03 } }, { say: 'x', usage: { prompt_tokens: 1000, completion_tokens: 200 } });
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ cost: 0.03, tokens: 1200 });
+    expect(await talk.say([{ text: 'a' }], never)).toMatchObject({ cost: null, tokens: 1200 });
+  });
+
+  it('P18-26 an address has to keep the key safe on its way', () => {
+    for (const wrong of ['', 'localhost', 'http://example.com/v1', 'ftp://example.com', 'https://me:secret@example.com/v1', 'javascript:alert(1)']) expect(addressOf(wrong), wrong).toHaveProperty('wrong');
+    expect(addressOf(' https://api.example.com/v1/chat/completions/ ')).toEqual({ address: 'https://api.example.com/v1' });
+    for (const here of ['http://localhost:11434/v1', 'http://127.0.0.1:1234/v1']) expect(addressOf(here)).toEqual({ address: here });
+  });
+
+  it('P18-24 describes every action in words that all services know', () => {
+    const keywords = new Set<string>(), walk = (v: unknown, names = false): void => {
+      if (Array.isArray(v)) v.forEach((x) => walk(x));
+      else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!names) keywords.add(k); walk(x, k === 'properties' && !names); }
+    };
+    for (const { input } of ABILITIES) {
+      const now = plain(input) as { properties: object; required?: string[] };
+      expect(Object.keys(now.properties)).toEqual(Object.keys((input as { properties: object }).properties));
+      expect(now.required).toEqual(input.required);
+      walk(now);
+    }
+    expect([...keywords].sort()).toEqual(['additionalProperties', 'anyOf', 'description', 'enum', 'items', 'maxItems', 'maximum', 'minItems', 'minimum', 'properties', 'required', 'type']);
+  });
+});
+
+describe('the keeper of keys', () => {
+  const KEY = 'sk-secret-0123456789abcdef', at = 'https://api.example.com/v1';
+  const keeper = (net: (url: string, init: RequestInit) => Promise<Response>) => {
+    const said: Kept[] = [], sent: { url: string; init: RequestInit; headers: Headers }[] = [];
+    const it = new Keeper((r) => said.push(r), (async (url: string, init: RequestInit) => { sent.push({ url, init, headers: new Headers(init.headers) }); return net(url, init); }) as typeof fetch);
+    return { it, said, sent };
+  };
+  const ask = (url: string, headers: [string, string][] = [], id = 1): Order => ({ do: 'ask', id, url, method: 'POST', headers, body: '{}' });
+
+  it('P18-27 sends a key only to the address and paths that it is for', async () => {
+    const { it: keeps, said, sent } = keeper(async () => new Response('{}'));
+    await keeps.take({ do: 'hold', address: at, form: 'open', key: KEY });
+    for (const url of ['https://api.example.com.evil.net/v1/models', 'https://api.example.com/v1.evil/models', 'https://api.example.com/v1/files', 'https://api.example.com/v1/models/../../steal', 'https://evil.net/v1/models', 'https://api.example.com/models', `${at}/models?to=evil`]) await keeps.take(ask(url));
+    expect(sent).toHaveLength(0);
+    expect(said.every((r) => 'failed' in r)).toBe(true);
+    await keeps.take(ask(`${at}/chat/completions`, [['content-type', 'application/json'], ['authorization', 'Bearer other'], ['x-forward-to', 'evil']]));
+    expect([...sent[0]!.headers]).toEqual([['authorization', `Bearer ${KEY}`], ['content-type', 'application/json']]);
+    expect(sent[0]!.init).toMatchObject({ redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+    expect(`${sent[0]!.url} ${sent[0]!.init.body as string}`).not.toContain(KEY);
+  });
+
+  it('P18-27 puts each key where its service wants it', async () => {
+    for (const [form, address, path, name] of [['claude', SERVICES.claude.address, '/v1/messages?beta=true', 'x-api-key'], ['gemini', SERVICES.gemini.address, '/models/gemini-4-hydrogen:generateContent', 'x-goog-api-key']] as const) {
+      const { it: keeps, sent } = keeper(async () => new Response('{}'));
+      await keeps.take({ do: 'hold', address, form, key: KEY });
+      await keeps.take(ask(address + path));
+      expect([...sent[0]!.headers]).toEqual([[name, KEY]]);
+    }
+  });
+
+  it('P18-27 never says a key, also when the service repeats it or the request fails', async () => {
+    let next: () => Promise<Response> = async () => new Response(`{"error":"${KEY} is wrong"}`, { status: 401, headers: { 'request-id': KEY, 'set-cookie': 'a=b' } });
+    const { it: keeps, said } = keeper(() => next());
+    await keeps.take({ do: 'hold', address: at, form: 'open', key: KEY });
+    await keeps.take(ask(`${at}/models`));
+    expect(said[0]).toMatchObject({ status: 401, body: '{"error":"(your key) is wrong"}' });
+    next = async () => { throw new TypeError(`cannot send ${KEY}`); };
+    await keeps.take(ask(`${at}/models`));
+    expect(said[1]).toEqual({ id: 1, failed: true });
+    await keeps.take({ do: 'forget', address: at });
+    next = async () => new Response('{}');
+    await keeps.take(ask(`${at}/models`));
+    expect(said[2]).toEqual({ id: 1, failed: true });
+    expect(JSON.stringify(said)).not.toContain(KEY);
+  });
+
+  it('P18-28 knows a key when it sees one', () => {
+    for (const [text, whose] of [[`use sk-ant-${'a1'.repeat(20)}`, 'claude'], [`AIza${'b2'.repeat(18)}`, 'gemini'], [`sk-or-v1-${'c3'.repeat(20)}`, 'openrouter'], [`sk-${'d4'.repeat(20)}`, 'any'], ['a desk-organiser with sk-legs', null], ['a stool', null]] as const) expect(keyIn(text), text).toBe(whose);
   });
 });

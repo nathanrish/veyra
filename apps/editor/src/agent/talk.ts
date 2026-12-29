@@ -12,12 +12,16 @@ export interface Turn {
   /** What it wants done. Empty unless the answer is whole. */
   calls: Call[];
   end: 'asks' | 'done' | 'too long' | 'refused';
-  /** About what this answer has cost, in dollars. */
-  cost: number;
+  /** About what this answer has cost, in dollars at list price. Null when nobody said the price. */
+  cost: number | null;
+  /** What was sent and what came back, in tokens. */
+  tokens: number;
 }
 export interface Talk {
   /** Says something and waits for the answer. When it fails, nothing of the answer counts, and more can be said later. */
-  say(what: readonly Said[], signal: AbortSignal): Promise<Turn>;
+  say(what: readonly Said[], signal: AbortSignal, waiting?: (why: string) => void): Promise<Turn>;
+  /** Goes on with the same talk under another account or with another model of the same service. An account is a number, since the key itself is not known here. */
+  use(account: number, model: string): void;
 }
 /** What went wrong with the model's maker, in words for the author. */
 export class TalkProblem extends Error { constructor(message: string, /** Another key may help. */ readonly key = false) { super(message); } }

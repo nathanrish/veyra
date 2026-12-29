@@ -27,16 +27,16 @@ const MOST_TURNS = 60;
 
 export interface Line { kind: 'said' | 'did' | 'refused' | 'looked'; text: string; /** The step that a press on the line opens. */ step?: string; pictures?: { of: string; data: string }[] }
 export interface Request {
-  id: number; text: string; lines: Line[]; cost: number; seconds: number;
+  id: number; text: string; lines: Line[]; /** In dollars, or null when the service names no price. */ cost: number | null; tokens: number; seconds: number;
   state: 'working' | 'done' | 'stopped' | 'failed'; /** Why it ended early. */ why?: string; takenBack?: boolean;
   /** How many steps of it are in the history. */
   steps: number;
 }
-export interface AgentState { requests: readonly Request[]; working: boolean; /** What it is doing now. */ now: string; cost: number }
+export interface AgentState { requests: readonly Request[]; working: boolean; /** What it is doing now. */ now: string; cost: number | null; tokens: number }
 
 /** Builds and changes things for the author of the open scene, one request after another. */
 export class Agent {
-  #state: AgentState = { requests: [], working: false, now: '', cost: 0 };
+  #state: AgentState = { requests: [], working: false, now: '', cost: 0, tokens: 0 };
   #listeners = new Set<() => void>();
   #stop: AbortController | null = null;
   #benches = new Map<number, Bench>();
@@ -45,8 +45,11 @@ export class Agent {
   /** What still has to be answered to the model from a request that ended early. */
   #owed: Said[] = [];
 
-  /** The most that one request may cost, in dollars. */
-  constructor(private store: EditorStore, private talk: Talk, private photograph: Bench['photograph'], public most = 2) { this.#seen = new Set(store.state.steps); }
+  /** Whether another talk took over, which knows nothing of what was said before. */
+  #handedOver = false;
+
+  /** The most that one request may cost in dollars, and in tokens where nobody names a price. */
+  constructor(private store: EditorStore, private talk: Talk, private photograph: Bench['photograph'], public most = { dollars: 2, tokens: 1e6 }) { this.#seen = new Set(store.state.steps); }
 
   getState = (): AgentState => this.#state;
   subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => this.#listeners.delete(listener); };
@@ -57,6 +60,13 @@ export class Agent {
   #add(id: number, ...lines: Line[]): void { this.#change(id, (r) => ({ lines: [...r.lines, ...lines] })); }
 
   stop(): void { this.#stop?.abort(); }
+  /** Goes on with a model of another service. It is told what was asked for, and sees the rest in the scene. */
+  goOnWith(talk: Talk): void {
+    if (this.#state.working) return;
+    this.talk = talk;
+    this.#owed = [];
+    this.#handedOver = this.#state.requests.length > 0;
+  }
 
   async ask(text: string): Promise<void> {
     if (this.#state.working || !text.trim()) return;
@@ -64,7 +74,7 @@ export class Agent {
     const stop = this.#stop = new AbortController(), { signal } = stop;
     const bench: Bench = { store, photograph: this.photograph, made: new Set(), before: new Map(), fresh: new Map(), signal };
     this.#benches.set(id, bench);
-    this.#set({ requests: [...this.#state.requests, { id, text: text.trim(), lines: [], cost: 0, seconds: 0, state: 'working', steps: 0 }], working: true, now: 'Thinking' });
+    this.#set({ requests: [...this.#state.requests, { id, text: text.trim(), lines: [], cost: 0, tokens: 0, seconds: 0, state: 'working', steps: 0 }], working: true, now: 'Thinking' });
     store.makeWay();
     store.stopShaping();
     // Another project that is opened meanwhile is not this one's to work in.
@@ -75,18 +85,18 @@ export class Agent {
     try {
       for (let turn = 1; ; turn++) {
         this.#set({ now: 'Thinking' });
-        const { notes, calls, end: how, cost } = await this.talk.say(saying, signal);
+        const { notes, calls, end: how, cost, tokens } = await this.talk.say(saying, signal, (why) => this.#set({ now: why }));
         saying = [];
-        this.#change(id, (r) => ({ cost: r.cost + cost }));
-        this.#set({ cost: this.#state.cost + cost });
+        this.#change(id, (r) => ({ cost: sum(r.cost, cost), tokens: r.tokens + tokens }));
+        this.#set({ cost: sum(this.#state.cost, cost), tokens: this.#state.tokens + tokens });
         this.#add(id, ...notes.map((note): Line => ({ kind: 'said', text: note })));
         if (how !== 'asks') {
           end(how === 'done' ? 'done' : 'failed', how === 'too long' ? 'The answer became too long and was cut off. What is finished is there. Ask it to go on.' : how === 'refused' ? 'The model refused to go on with this request. What is finished is there.' : undefined);
           break;
         }
         for (const call of calls) saying.push(await this.#do(id, bench, call));
-        const spent = this.#state.requests.at(-1)!.cost;
-        const enough = spent >= this.most ? `This request has cost about ${dollars(spent)}, which is your limit for one.` : turn >= MOST_TURNS ? 'This request has taken very many steps.' : null;
+        const spent = this.#state.requests.at(-1)!;
+        const enough = (spent.cost === null ? spent.tokens >= this.most.tokens : spent.cost >= this.most.dollars) ? `This request has ${spent.cost === null ? 'used' : 'cost'} about ${spentOn(spent)}, which is your limit for one.` : turn >= MOST_TURNS ? 'This request has taken very many steps.' : null;
         if (enough) { end('stopped', `${enough} What is finished is there. Write “go on” to let it continue.`); break; }
         signal.throwIfAborted();
       }
@@ -133,10 +143,12 @@ export class Agent {
     const byHand = this.#state.requests.length > 1 ? steps.filter((s) => !this.#seen.has(s)).map((s) => `"${s.label}"`) : [];
     const gone = this.#state.requests.length > 1 && [...this.#seen].some((s) => !steps.some((now) => now.id === s.id));
     const news = [
+      ...(this.#handedOver ? [`You take over from another model. The author asked it for this, in order: ${this.#state.requests.slice(0, -1).filter((r) => !r.takenBack).slice(-20).map((r) => `"${r.text.slice(0, 200)}"`).join(', ')}. Look at the scene to see what is there.`] : []),
       ...(byHand.length ? [`Since your last answer the author did this by hand: ${byHand.slice(-20).join(', ')}.`] : []),
       ...(gone ? ['Some earlier steps were taken back or deleted.'] : []),
       ...(node ? [`Selected now: "${node.name || node.id}" (${node.id}).`] : []),
     ];
+    this.#handedOver = false;
     return news.length ? `[${news.join(' ')}]\n\n` : '';
   }
 
@@ -155,7 +167,11 @@ export class Agent {
 }
 
 const NOW: Record<string, string> = { look_at_scene: 'Looking at the scene', check: 'Measuring', take_pictures: 'Taking pictures', look_at_history: 'Looking at the history', cut: 'Cutting', refine: 'Refining' };
+const sum = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a + b);
 export const dollars = (n: number): string => `$${n.toFixed(2)}`;
+export const inTokens = (n: number): string => `${(n < 1000 ? n : Math.round(n / 1000) * 1000).toLocaleString('en')} tokens`;
+/** What something has cost, in dollars where that is known. */
+export const spentOn = ({ cost, tokens }: { cost: number | null; tokens: number }): string => (cost === null ? inTokens(tokens) : dollars(cost));
 
 function orStopped<T>(work: Promise<T>, signal: AbortSignal, leave: () => void): Promise<T> {
   return new Promise((done, fail) => {
