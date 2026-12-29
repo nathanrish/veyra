@@ -59,12 +59,13 @@ export class GeminiTalk implements Talk {
     return { notes, calls, end: calls.length ? 'asks' : 'done', ...spent };
   }
 
+  /** Pictures go beside the words and are named by their order. Google's way to refer to them by name fails for some, so it is not used. */
   #result({ answers, text, failed, pictures = [] }: Extract<Said, { answers: string }>): Part {
     const call = this.#asked.get(answers);
     this.#asked.delete(answers);
     return { functionResponse: {
-      ...call, response: { [failed ? 'error' : 'output']: text, ...(pictures.length ? { pictures: pictures.map(({ of }, i) => ({ of, picture: { $ref: `picture-${i + 1}.jpg` } })) } : {}) },
-      ...(pictures.length ? { parts: pictures.map(({ data }, i) => ({ inlineData: { displayName: `picture-${i + 1}.jpg`, mimeType: 'image/jpeg', data: data.slice(data.indexOf(',') + 1) } })) } : {}),
+      ...call, response: { [failed ? 'error' : 'output']: text, ...(pictures.length ? { pictures: pictures.map(({ of }, i) => `${i + 1}. ${of}`) } : {}) },
+      ...(pictures.length ? { parts: pictures.map(({ data }) => ({ inlineData: { mimeType: 'image/jpeg', data: data.slice(data.indexOf(',') + 1) } })) } : {}),
     } };
   }
 
@@ -83,6 +84,8 @@ export class GeminiTalk implements Talk {
         const answer = candidates?.[0], parts = answer?.content?.parts ?? [];
         if (!answer && promptFeedback?.blockReason) return { parts: [], finish: 'SAFETY', cost, tokens };
         if (!answer?.finishReason || BROKEN.includes(answer.finishReason)) throw new Broken();
+        // Now and then nothing comes back. If it stays that way, the model has nothing more to say.
+        if (answer.finishReason === 'STOP' && !parts.some((p) => p.functionCall || p.text?.trim()) && tried < RETRIES) throw new Broken();
         return { parts, finish: answer.finishReason, cost, tokens };
       } catch (e) {
         if (e instanceof Broken && tried < RETRIES) continue;

@@ -333,7 +333,7 @@ describe('Gemini', () => {
     for (const i of [1, 2]) lawful(contents(i));
     expect(contents(1)[2]!.parts).toEqual([
       { functionResponse: { name: 'add_part', id: 'g1-0', response: { error: 'No.' } } },
-      { functionResponse: { name: 'take_pictures', id: 'g1-1', response: { output: 'Taken.', pictures: [{ of: PICTURE.of, picture: { $ref: 'picture-1.jpg' } }] }, parts: [{ inlineData: { displayName: 'picture-1.jpg', mimeType: 'image/jpeg', data: 'QUJD' } }] } },
+      { functionResponse: { name: 'take_pictures', id: 'g1-1', response: { output: 'Taken.', pictures: [`1. ${PICTURE.of}`] }, parts: [{ inlineData: { mimeType: 'image/jpeg', data: 'QUJD' } }] } },
     ]);
     expect(JSON.stringify(contents(2)).startsWith(JSON.stringify(contents(1)).slice(0, -1))).toBe(true);
     // Another model gets the same talk without what this one signed.
@@ -366,6 +366,13 @@ describe('Gemini', () => {
     await expect(talk.say([{ answers: call!.id, text: 'Added.' }], never)).rejects.toThrow(/broke off/);
     expect(await talk.say([{ text: 'go on' }], never)).toMatchObject({ end: 'done' });
     lawful(sent.at(-1)!.body.contents as Content[]);
+  });
+
+  it('P18-24 asks again when nothing comes back, and takes it as the end when it stays that way', async () => {
+    const { talk, sent } = wire({}, { calls: [ADD] }, {}, {}, {});
+    const { calls: [call] } = await talk.say([{ text: 'a' }], never);
+    expect(await talk.say([{ answers: call!.id, text: 'Added.' }], never)).toMatchObject({ end: 'done', notes: [] });
+    expect(sent).toHaveLength(5);
   });
 
   it('P18-04 counts what an answer costs, with what was thought and what was read again', async () => {
