@@ -370,6 +370,72 @@ def whole(mesh, work):
     return bpy.data.meshes.new_from_object(thing.evaluated_get(bpy.context.evaluated_depsgraph_get()))
 
 
+def cutter(kind, position, rotation, scale):
+    """A box, cylinder or ball that is taken away, with a round one finer than the studio draws its own."""
+    bm = bmesh.new()
+    if kind == "box":
+        bmesh.ops.create_cube(bm, size=1)
+    elif kind == "cylinder":
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=0.5, radius2=0.5, depth=1)
+    else:
+        bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=16, radius=0.5)
+    turn = Matrix.Identity(3)
+    for degrees, axis in zip(rotation, "XYZ"):
+        turn = turn @ Matrix.Rotation(math.radians(degrees), 3, axis)
+    into = TO_BLENDER @ turn @ Matrix.Diagonal(scale) @ TO_STUDIO
+    bm.transform(Matrix.Translation(TO_BLENDER @ Vector(position)) @ into.to_4x4())
+    mesh = bpy.data.meshes.new("Cutter")
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def content(mesh):
+    """How much a shape holds, and how many of its edges are open."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    found = bm.calc_volume(signed=False), sum(1 for e in bm.edges if not e.is_manifold)
+    bm.free()
+    return found
+
+
+def cut(mesh, work, scale):
+    """Takes a simple shape out of this one. Places and sizes are as people see them, from the middle of the shape."""
+    size = (TO_BLENDER @ Matrix.Diagonal([abs(v) or 1 for v in scale]) @ TO_STUDIO).to_4x4()
+    seen, tool = mesh.copy(), cutter(work["with"]["type"], work["with"]["position"], work["with"]["rotation"], work["with"]["scale"])
+    seen.transform(size)
+    other = bpy.data.objects.new("Cutter", tool)
+    bpy.context.scene.collection.objects.link(other)
+    made = None
+    try:
+        before, open_edges = content(seen)
+        if open_edges:
+            raise Cannot("Only a closed shape can be cut. Fill the holes in its surface first.")
+        thing = holder(seen)
+        change = thing.modifiers.new("Cut", "BOOLEAN")
+        change.object, change.operation, change.solver = other, "DIFFERENCE", "EXACT"
+        bpy.context.view_layer.update()
+        made = bpy.data.meshes.new_from_object(thing.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        if not made.polygons:
+            raise Cannot("Nothing would be left of the shape.")
+        after, open_edges = content(made)
+        if before - after < before * 1e-5:
+            raise Cannot("The cut does not touch the shape.")
+        if open_edges:
+            raise Cannot("This cut would leave the surface open. Move it a little, so that no sides lie exactly on each other.")
+        made.transform(size.inverted())
+        return made
+    except BaseException:
+        if made:
+            bpy.data.meshes.remove(made)
+        raise
+    finally:
+        holder(mesh)
+        bpy.data.objects.remove(other)
+        bpy.data.meshes.remove(tool)
+        bpy.data.meshes.remove(seen)
+
+
 # Requests
 
 
@@ -431,6 +497,9 @@ def do(before, key, target, work, scale, most, hint=None):
         if work["do"] != "simplify":
             within_limit(len(old.loops) * 2, most)
         finish(key, whole(old, work), most)
+        return {"faces": []}
+    if work["do"] == "cut":
+        finish(key, cut(old, work, scale), most)
         return {"faces": []}
     numbers = find(old, target, hint)
     mesh = old.copy()

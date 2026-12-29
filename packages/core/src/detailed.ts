@@ -17,6 +17,8 @@ export interface Spot {
   /** The middle of each part. For a face also the way it looks, and for an edge the way it runs. */
   parts?: number[][];
 }
+/** What is taken out of a shape, from the middle of that shape and in the size people see. */
+export interface Cutter { type: 'box' | 'cylinder' | 'sphere'; position: [number, number, number]; /** Degrees. */ rotation: [number, number, number]; scale: [number, number, number] }
 export type DetailWork =
   /** Begins with the shape that the node has. */
   | { do: 'begin' }
@@ -27,7 +29,8 @@ export type DetailWork =
   | ({ do: 'move'; within?: [number, number, number] } & Movement3)
   /** Four faces in place of each one, rounded or not. */
   | { do: 'smooth' | 'divide' }
-  | { do: 'simplify'; share: number };
+  | { do: 'simplify'; share: number }
+  | { do: 'cut'; with: Cutter };
 export interface DetailOp { do: 'engine'; node: string; target: Spot; work: DetailWork; /** The version of the engine that did it first. */ by: string }
 
 /** Parts that one step can describe. More of them would make the history larger than the shape. */

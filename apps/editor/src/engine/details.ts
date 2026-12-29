@@ -19,7 +19,7 @@ export type Refused = { why: string; tooMuch?: true };
 export const wasRefused = (x: Done | Refused): x is Refused => 'why' in x;
 
 /** A step that worked once does not any more, because the shape it works on has changed. */
-export class CannotRepeat extends Error { constructor(readonly op: DetailOp) { super('A step does not fit any more.'); } }
+export class CannotRepeat extends Error { constructor(readonly op: DetailOp, readonly why: string) { super('A step does not fit any more.'); } }
 
 /** Works on detailed shapes with the engine, and turns what comes back into the files of the project. */
 export class Details {
@@ -112,7 +112,8 @@ export class Details {
     const before = detailOf(origin.node.asset);
     if (before) await this.#bring(before, origins);
     const answer = await this.#ask(before, { ...request(origin.op, origin.node, key), look: undefined }, origins);
-    if (refusal(answer)) throw new CannotRepeat(origin.op);
+    const refused = refusal(answer);
+    if (refused) throw new CannotRepeat(origin.op, refused.why);
     this.#held.add(key);
   }
 
