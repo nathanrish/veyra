@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { saveFile } from '../host.ts';
 import { CAMERA } from '@veyra/core';
+import type { Session } from './AgentPanel.tsx';
 import { messageOf, type EditorStore, type SaveState, type Tool, type WorkMode } from '../store.ts';
 import type { Together } from '../together/session.ts';
 import { Viewport } from '../viewport.ts';
@@ -18,6 +19,7 @@ import { Publish } from './Publish.tsx';
 import { SceneList } from './SceneList.tsx';
 import { TimelinePanel } from './TimelinePanel.tsx';
 
+const AgentPanel = lazy(() => import('./AgentPanel.tsx'));
 const PeoplePanel = lazy(() => import('./PeoplePanel.tsx'));
 const nobody = { subscribe: () => () => {}, getState: () => null };
 
@@ -48,7 +50,13 @@ export function App({ store }: { store: EditorStore }) {
   const [guided, setGuided] = useState(() => recall('guide'));
   const guide = (project: string) => { setGuided(project); remember('guide', project); };
   const [together, setTogether] = useState<Together | null>(null);
-  const [inviting, setInviting] = useState(false);
+  const [side, setSide] = useState<'people' | 'agent' | null>(null);
+  /** The talk with the agent about this project. It goes on while its panel is hidden. */
+  const [session, setSession] = useState<Session | null>(null);
+  const agent = useSyncExternalStore(session?.agent.subscribe ?? nobody.subscribe, session?.agent.getState ?? nobody.getState);
+  const working = session?.agent;
+  useEffect(() => () => working?.stop(), [working]);
+  useEffect(() => setSession(null), [state.projectId]);
   const room = useSyncExternalStore(together?.subscribe ?? nobody.subscribe, together?.getState ?? nobody.getState);
   useEffect(() => () => together?.close(), [together]);
   const guests = room?.stage === 'open' ? room.people.length : null;
@@ -114,7 +122,8 @@ export function App({ store }: { store: EditorStore }) {
           <button onClick={download} title="Download the project file. It holds the history too, so whoever gets it can see how the scene was made.">Download</button>
           <button className="play-here" aria-pressed={state.running !== null} title="Play the scene right here, and change it while it runs" onClick={() => (state.running ? store.stopPlay() : store.startPlay())}>
             <Icon name={state.running ? 'stop' : 'play'} fill="currentColor" />{state.running ? 'Stop' : 'Play here'}</button>
-          <button aria-expanded={inviting} disabled={!viewport} title="Friends walk around in this scene while you build it" onClick={() => setInviting(!inviting)}>{guests === null ? 'Invite' : guests === 1 ? '1 guest' : `${guests} guests`}</button>
+          <button aria-expanded={side === 'agent'} disabled={!viewport} title="Say what you want, and it is built in this scene" onClick={() => setSide(side === 'agent' ? null : 'agent')}><Icon name="ask" />{agent?.working ? 'Building' : 'Ask'}</button>
+          <button aria-expanded={side === 'people'} disabled={!viewport} title="Friends walk around in this scene while you build it" onClick={() => setSide(side === 'people' ? null : 'people')}>{guests === null ? 'Invite' : guests === 1 ? '1 guest' : `${guests} guests`}</button>
           <button className="to-preview" onClick={() => play(0)}>Preview</button>
           <button className="primary" onClick={() => setOpen('publish')}>Publish</button>
         </div>
@@ -150,7 +159,8 @@ export function App({ store }: { store: EditorStore }) {
         {state.through && state.through !== CAMERA && state.look === null && <div className="banner"><p>Looking through {store.cameraName(state.through)}</p></div>}
         {(state.mode === 'shape' || state.mode === 'look') && !state.shaping && !state.through && !state.compare && <AddBar {...{ store, viewport }} />}
         {guided === state.projectId && !state.compare && <Guide key={guided} {...{ state }} previewing={open === 'preview'} onClose={() => guide('')} onPublish={() => setOpen('publish')} />}
-        {inviting && viewport && <Suspense><PeoplePanel {...{ store, state, viewport, together }} onOpen={setTogether} onHide={() => setInviting(false)} /></Suspense>}
+        {side === 'people' && viewport && <Suspense><PeoplePanel {...{ store, state, viewport, together }} onOpen={setTogether} onHide={() => setSide(null)} /></Suspense>}
+        {side === 'agent' && viewport && <Suspense><AgentPanel {...{ store, viewport, session }} onOpen={setSession} onHide={() => setSide(null)} /></Suspense>}
         {state.notice && (
           <div className={state.notice.bad ? 'notice bad' : 'notice'} role={state.notice.bad ? 'alert' : 'status'}>
             <span>{state.notice.text}</span>{state.notice.offer === 'simplify' && <button onClick={() => { store.dismissNotice(); store.rework('Simplify', { do: 'simplify', share: 0.5 }); }}>Simplify to half</button>}<button onClick={() => store.dismissNotice()}>Dismiss</button>

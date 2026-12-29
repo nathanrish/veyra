@@ -37,6 +37,7 @@ h2 { font-size: 13px; font-weight: 600 }
 .app { height: 100%; display: grid; gap: 2px; grid-template: 44px minmax(0, 1fr) auto / 220px minmax(0, 1fr) 268px }
 header { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 0 10px 0 14px; background: var(--panel) }
 .project, .actions { display: flex; align-items: center; gap: 6px }
+.project h1 { flex: none }
 .actions { justify-content: flex-end }
 .actions button { white-space: nowrap }
 .actions button:not(.primary, :hover, [aria-pressed=true]) { background: none }
@@ -371,3 +372,24 @@ textarea { resize: vertical }
 .guests i { flex: none; width: 12px; height: 12px; border-radius: 50% }
 .guests span { flex: 1; overflow-wrap: anywhere }
 .guests small { display: block; color: var(--quiet); font-size: 12px }
+
+.agent-panel { position: absolute; z-index: 2; top: 10px; right: 10px; bottom: 70px; width: min(320px, 100% - 20px); display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border-radius: 10px; background: var(--panel); box-shadow: 0 0 0 1px #0006, 0 8px 24px #0008; overflow-y: auto }
+.agent-panel.empty { bottom: auto; max-height: calc(100% - 80px) }
+.agent-panel .title { display: flex; align-items: center; justify-content: space-between }
+.agent-panel form { display: grid; gap: 8px }
+.agent-panel textarea { width: 100%; min-height: 58px; resize: vertical; padding: 8px 9px; border: 0; border-radius: 6px; font: inherit; color: inherit; background: var(--field) }
+.agent-panel input[type=password] { width: 100%; height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--field) }
+.agent-log { flex: 1 1 120px; min-height: 90px; overflow-y: auto; display: grid; align-content: start; gap: 14px; scrollbar-width: thin; scrollbar-color: var(--hover) transparent }
+.agent-log article { display: grid; gap: 5px }
+.agent-log h3 { margin: 0; padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; background: var(--raised); white-space: pre-wrap; overflow-wrap: anywhere }
+.agent-log ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none }
+.agent-log li { overflow-wrap: anywhere }
+.agent-log li.said { padding: 4px 0 }
+.agent-log li button { width: 100%; min-height: 24px; justify-content: flex-start; padding: 0 8px; background: none; text-align: left; color: var(--quiet); font-weight: 400 }
+.agent-log li button:hover { color: var(--ink); background: var(--raised) }
+.agent-log li.refused { padding-left: 8px; color: var(--quiet) }
+.agent-log .shots { display: flex; gap: 4px; padding: 4px 8px }
+.agent-log .shots img { width: 25%; border-radius: 4px }
+.agent-log .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--quiet) }
+.agent-panel summary { cursor: pointer; color: var(--quiet) }
+.agent-panel details[open] { display: grid; gap: 8px }

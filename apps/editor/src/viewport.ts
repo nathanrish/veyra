@@ -175,6 +175,47 @@ export class Viewport {
   project(at: [number, number, number]): [number, number, number] { this.#camera.updateMatrixWorld(); return new Vector3(...at).project(this.#camera).toArray(); }
   placeIn(id: string, at: [number, number, number]): [number, number, number] { const o = this.#view.object(id); o.updateWorldMatrix(true, false); return o.localToWorld(new Vector3(...at)).toArray(); }
 
+  /**
+   * Pictures of one thing by itself, or of the whole scene, seen from some directions. Handles and outlines are not in
+   * them, and the view on screen stays as it is: everything happens before the browser shows the next picture.
+   */
+  photograph(id: string | null, from: readonly (readonly [number, number, number])[], size = 512): string[] {
+    const { scene } = this.#shown, view = this.#view, inside = id ? withDescendants(scene, id) : null;
+    const box = new Box3(), hidden: Object3D[] = [];
+    view.three.updateMatrixWorld(true);
+    view.three.traverse((o) => {
+      if (!('isMesh' in o || 'isLine' in o || 'isPoints' in o || 'isSprite' in o)) return;
+      let owner: Object3D | null = o;
+      while (owner && !owner.userData.veyraId) owner = owner.parent;
+      const node = owner && scene.nodes.find((n) => n.id === owner.userData.veyraId);
+      if (!node || (inside && !inside.has(node.id))) { if (o.layers.isEnabled(0)) { o.layers.disable(0); hidden.push(o); } return; }
+      if (inside || node.shape?.type !== 'plane') box.expandByObject(o);
+    });
+    try {
+      if (box.isEmpty()) return [];
+      const middle = box.getCenter(new Vector3()), radius = Math.max(box.getSize(new Vector3()).length() / 2, 0.01);
+      const camera = new PerspectiveCamera(), paper = document.createElement('canvas'), pen = paper.getContext('2d')!;
+      paper.width = paper.height = size;
+      return from.map((way) => {
+        view.frame(camera, 30);
+        camera.position.copy(middle).addScaledVector(new Vector3(...way).normalize(), (radius * 1.06) / Math.sin(15 / DEG));
+        camera.near = radius / 50;
+        camera.far = radius * 60;
+        camera.updateProjectionMatrix();
+        if (Math.abs(way[0]) + Math.abs(way[2]) < 1e-6) camera.up.set(0, 0, way[1] > 0 ? -1 : 1); else camera.up.set(0, 1, 0);
+        camera.lookAt(middle);
+        camera.updateMatrixWorld();
+        view.draw(camera, middle);
+        const { width, height } = view.canvas, side = Math.min(width, height);
+        pen.drawImage(view.canvas, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
+        return paper.toDataURL('image/jpeg', 0.85);
+      });
+    } finally {
+      for (const o of hidden) o.layers.enable(0);
+      this.#render();
+    }
+  }
+
   /** Steps back until something new can be seen whole, with everything else still in the picture. */
   reveal(id: string): void {
     if (this.#live) return;

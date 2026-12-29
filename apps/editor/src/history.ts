@@ -45,6 +45,7 @@ export function fieldsOf(op: Op): StepField[] {
   if (op.do !== 'shape' && op.do !== 'engine') return [];
   const { work } = op;
   if (work.do === 'simplify') return [{ at: ['work', 'share'], label: 'Share', value: work.share }];
+  if (work.do === 'cut') return (['position', 'rotation', 'scale'] as const).flatMap((group) => work.with[group].map((value, i) => ({ at: ['work', 'with', group, i], label: `${VECTORS[group]} ${AXES[i]}`, value })));
   if (work.do === 'look') return Object.entries(work.look).map(([key, value]) => ({ at: ['work', 'look', key], label: nameOf(key), value }));
   if (work.do === 'paint') return work.color ? [{ at: ['work', 'color'], label: 'Colour', value: work.color }] : [];
   if ('amount' in work) return [{ at: ['work', 'amount'], label: 'Amount', value: work.amount }];
@@ -76,14 +77,14 @@ function partWords({ mode, all, faces, meet }: Signs): string {
 }
 
 const spotWords = ({ target: { mode, parts }, work }: DetailOp): string =>
-  (!parts ? work.do === 'begin' || work.do === 'look' ? '' : 'everything' : parts.length > 1 ? `${parts.length} ${mode}s` : `one ${mode}`);
+  (!parts ? work.do === 'begin' || work.do === 'cut' || work.do === 'look' ? '' : 'everything' : parts.length > 1 ? `${parts.length} ${mode}s` : `one ${mode}`);
 
 const short = (n: number): string => String(Math.round(n * 100) / 100);
 /** The rest of the line after a step's name, such as "top, 0.4". */
 export function detailOf({ op }: Step): string {
   if (op.do === 'shape' || op.do === 'engine') {
     const { work } = op;
-    const how = work.do === 'simplify' ? `to ${Math.round(work.share * 100)}%` : work.do === 'look' ? work.look.color ?? '' : work.do === 'paint' ? work.color ?? ''
+    const how = work.do === 'cut' ? `${work.with.type === 'sphere' ? 'ball' : work.with.type}, ${work.with.scale.map(short).join(' × ')}` : work.do === 'simplify' ? `to ${Math.round(work.share * 100)}%` : work.do === 'look' ? work.look.color ?? '' : work.do === 'paint' ? work.color ?? ''
       : 'amount' in work ? short(Math.abs(work.amount))
         : work.do !== 'move' ? ''
           : [work.by && work.by.map((v, i) => (v ? `${AXES[i]} ${short(v)}` : '')).filter(Boolean).join(', '), work.turn && `${short(work.turn.degrees)}°`, work.size && work.size.by.map((v) => `${Math.round(v * 100)}%`).filter((v, i, all) => all.indexOf(v) === i).join(', ')].filter(Boolean).join(', ');

@@ -438,6 +438,7 @@ const sized = z.strictObject({ do: z.enum(['extrude', 'inset', 'bevel', 'round']
 const plainWork = z.strictObject({ do: z.enum(['delete', 'fill']) });
 const paint = z.strictObject({ do: z.literal('paint'), color: z.nullable(paintColor) });
 const share = z.number().check(z.gte(0), z.lte(1));
+const breadth = z.number().check(z.gt(0), z.lte(1000));
 const word = z.string().check(z.maxLength(200));
 const words = z.record(word, z.array(word));
 const sign = z.strictObject({ name: word, out: vec, at: vec });
@@ -465,6 +466,7 @@ const stepSchema = z.strictObject({
       }),
       work: z.discriminatedUnion('do', [
         sized, plainWork, paint, move, z.strictObject({ do: z.enum(['begin', 'smooth', 'divide']) }), z.strictObject({ do: z.literal('simplify'), share: z.number().check(z.gt(0), z.lte(1)) }),
+        z.strictObject({ do: z.literal('cut'), with: z.strictObject({ type: z.enum(['box', 'cylinder', 'sphere']), position: vec, rotation: vec, scale: z.tuple([breadth, breadth, breadth]) }) }),
         z.strictObject({ do: z.literal('look'), look: z.strictObject({
           color: z.optional(paintColor), opacity: z.optional(share), roughness: z.optional(share), metalness: z.optional(share), glow: z.optional(z.number().check(z.gte(0), z.lte(5))),
         }) }),
