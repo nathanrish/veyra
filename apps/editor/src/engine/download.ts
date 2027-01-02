@@ -16,15 +16,25 @@ const parsed = (text: string): Manifest => {
   try { return JSON.parse(text) as Manifest; } catch { throw new DownloadError('This site does not have the engine.'); }
 };
 
-/** What the engine is and where its source is, for whoever asks. The copy on the site is the one that counts. */
+const fromSite = async (signal?: AbortSignal): Promise<Manifest> => {
+  const response = await fetch(address('engine.json'), { signal }).catch((e) => { throw signal?.aborted ? e : new DownloadError('The engine could not be downloaded. Is this computer online?'); });
+  if (!response.ok) throw new DownloadError(`The engine could not be downloaded. The site answered ${response.status}.`);
+  return parsed(await response.text());
+};
+
+/** What the engine is and where its source is, for whoever asks. When the site can be reached, its copy is the one that counts. */
 export async function readManifest(signal?: AbortSignal): Promise<Manifest> {
+  // A cached copy is used only when the site cannot be asked, so a later visit still works offline.
+  if (!navigator.onLine) {
+    const kept = await stored('engine.json');
+    if (kept) return parsed(await kept.text());
+  }
   try {
-    const response = await fetch(address('engine.json'), { signal });
-    if (!response.ok) throw new DownloadError(`The engine could not be downloaded. The site answered ${response.status}.`);
-    return parsed(await response.text());
+    const manifest = await fromSite(signal);
+    await (await storage())?.put(address('engine.json'), new Response(JSON.stringify(manifest))).catch(() => {});
+    return manifest;
   } catch (e) {
     if (signal?.aborted) throw e;
-    // Offline, the last copy that was checked is all there is.
     const kept = await stored('engine.json');
     if (kept) return parsed(await kept.text());
     throw e instanceof DownloadError ? e : new DownloadError('The engine could not be downloaded. Is this computer online?');
