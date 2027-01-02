@@ -46,6 +46,7 @@ const PROBLEMS: Record<string, string> = {
   range: 'The last frame comes before the first one.',
   large: 'The file is larger than 100 MB.',
   full: 'The storage of this site is full. Delete something that nobody needs any more.',
+  share: 'This project already holds 450 MB. Delete a version that nobody needs any more.',
   upload: 'The file did not arrive whole. Send it again.',
   request: 'Something in there cannot be used. Check what you typed.',
 };

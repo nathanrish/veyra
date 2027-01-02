@@ -12,16 +12,23 @@ const address = (name: string): string => new URL(FOLDER + name, document.baseUR
 
 export class DownloadError extends Error {}
 
-/** What the engine is and where its source is, for whoever asks. */
+const parsed = (text: string): Manifest => {
+  try { return JSON.parse(text) as Manifest; } catch { throw new DownloadError('This site does not have the engine.'); }
+};
+
+/** What the engine is and where its source is, for whoever asks. The copy on the site is the one that counts. */
 export async function readManifest(signal?: AbortSignal): Promise<Manifest> {
-  const kept = await stored('engine.json');
-  if (kept) return JSON.parse(await kept.text()) as Manifest;
-  const response = await fetch(address('engine.json'), { signal }).catch((e) => { throw signal?.aborted ? e : new DownloadError('The engine could not be downloaded. Is this computer online?'); });
-  if (!response.ok) throw new DownloadError(`The engine could not be downloaded. The site answered ${response.status}.`);
-  const text = await response.text();
-  let manifest: Manifest;
-  try { manifest = JSON.parse(text) as Manifest; } catch { throw new DownloadError('This site does not have the engine.'); }
-  return manifest;
+  try {
+    const response = await fetch(address('engine.json'), { signal });
+    if (!response.ok) throw new DownloadError(`The engine could not be downloaded. The site answered ${response.status}.`);
+    return parsed(await response.text());
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    // Offline, the last copy that was checked is all there is.
+    const kept = await stored('engine.json');
+    if (kept) return parsed(await kept.text());
+    throw e instanceof DownloadError ? e : new DownloadError('The engine could not be downloaded. Is this computer online?');
+  }
 }
 
 /** Without storage, such as in some private windows, everything is fetched each time. */
@@ -31,21 +38,20 @@ async function stored(name: string): Promise<Blob | null> {
   return response ? response.blob() : null;
 }
 
+const inHex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const hashed = async (blob: Blob): Promise<string> => inHex(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+
 /** Whether everything is here already, so that nobody is asked about a download. */
 export async function isStored(): Promise<boolean> {
   try {
-    const kept = await stored('engine.json');
-    if (!kept) return false;
-    const names = Object.keys((JSON.parse(await kept.text()) as Manifest).files), cache = await storage();
-    return (await Promise.all(names.map((n) => cache!.match(address(n))))).every(Boolean);
+    const names = Object.keys((await readManifest()).files), cache = await storage();
+    return names.length > 0 && (await Promise.all(names.map((n) => cache!.match(address(n))))).every(Boolean);
   } catch { return false; }
 }
 
-const inHex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
-
 async function fetched(name: string, { bytes, sha256 }: { bytes: number; sha256: string }, signal: AbortSignal, more: (bytes: number) => void): Promise<Blob> {
   const kept = await stored(name);
-  if (kept?.size === bytes) { more(bytes); return kept; }
+  if (kept?.size === bytes && await hashed(kept) === sha256) { more(bytes); return kept; }
   const parts: Uint8Array<ArrayBuffer>[] = [];
   try {
     const response = await fetch(address(name), { signal });
@@ -61,7 +67,7 @@ async function fetched(name: string, { bytes, sha256 }: { bytes: number; sha256:
     throw new DownloadError('The download of the engine broke off. Try again when the connection is better.');
   }
   const whole = new Blob(parts);
-  if (whole.size !== bytes || inHex(await crypto.subtle.digest('SHA-256', await whole.arrayBuffer())) !== sha256) throw new DownloadError('The engine arrived damaged. Try again.');
+  if (whole.size !== bytes || await hashed(whole) !== sha256) throw new DownloadError('The engine arrived damaged. Try again.');
   // A browser that is short of space fetches it again next time.
   await (await storage())?.put(address(name), new Response(whole)).catch(() => {});
   return whole;

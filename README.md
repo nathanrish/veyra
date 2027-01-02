@@ -103,7 +103,7 @@ Changing the client secret signs everyone out. The live site uses Supabase's fre
 - Detailed shapes need Chrome, Edge or Firefox on a computer. They are not offered on phones, or in Safari, where nobody has tried them. The page has to be isolated (`Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`, as in `vercel.json`).
 - While detailed shapes are edited, changing an early step works only if the later ones still fit. Otherwise the change is taken back.
 - While a journey has stops, it decides what visitors see, and a recorded camera move is not shown. Shadows reach only about 6 units from the middle of the scene, so a camera far from there sees none.
-- The review takes `.glb`, `.mp4`, `.png` and `.jpg` files up to 100 MB, and 900 MB for the whole site. Vercel's free Blob plan allows 10 GB of downloads a month, and when that is used up the files cannot be opened for 30 days. It never charges. Hair, fluids, compositing and Blender's own light are not in a 3D version, only in a render.
+- The review takes `.glb`, `.mp4`, `.png` and `.jpg` files up to 100 MB, 450 MB for one project, and 900 MB for the whole site. Only finished files count toward those amounts. Vercel's free Blob plan allows 10 GB of downloads a month, and when that is used up the files cannot be opened for 30 days. It never charges. Hair, fluids, compositing and Blender's own light are not in a 3D version, only in a render.
 - The review's comments keep their spot when a mesh is edited or rebuilt, as long as the new surface is near the old one. Otherwise they say "Check position".
 - Colour and opacity can be changed and animated on basic shapes, not on models.
 - A scene can have up to eight lamps, and they cast no shadows. There is no sound.
