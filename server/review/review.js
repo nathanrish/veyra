@@ -1,6 +1,6 @@
 // @ts-check
 import { createHash, randomBytes } from 'node:crypto';
-import { asked, LARGEST, ROOM, TYPES } from './shapes.js';
+import { asked, LARGEST, ROOM, SHARE, TYPES } from './shapes.js';
 
 /**
  * @typedef {import('../people.js').Sql} Sql
@@ -318,9 +318,8 @@ export class Review {
     const { track, type } = TYPES[wanted.file];
     if (wanted.size > LARGEST) throw new Refusal(413, 'large', { most: LARGEST });
     await this.#enter(who, project);
-    await this.#tidy(project);
-    const [{ held }] = await this.#sql`select coalesce(sum(size), 0)::bigint as held from review_versions`;
-    if (Number(held) + wanted.size > ROOM) throw new Refusal(507, 'full');
+    await this.#tidy();
+    await this.#room(project, wanted.size);
     let item;
     if (wanted.item) item = (await this.#item(project, wanted.item)).id;
     else if (wanted.kind && wanted.name) ({ item } = await this.#named(project, { kind: wanted.kind, name: wanted.name, ...(wanted.sequence ? { sequence: wanted.sequence } : {}) }));
@@ -331,10 +330,27 @@ export class Review {
     return { item, version, upload: await this.#files.place(pathOf(project, version, wanted.file), type, wanted.size) };
   }
 
-  /** Forgets what was begun a day ago and never finished. @param {string} project */
-  async #tidy(project) {
+  /** Finished files only: an upload that never arrived must not keep the site, or a project, full. */
+  async #held() {
+    const [site] = await this.#sql`select coalesce(sum(size), 0)::bigint as held from review_versions where number is not null`;
+    return Number(site.held);
+  }
+  /** @param {string} project */
+  async #heldBy(project) {
+    const [row] = await this.#sql`select coalesce(sum(v.size), 0)::bigint as held from review_versions v join review_items i on i.id = v.item
+      where i.project = ${project} and v.number is not null`;
+    return Number(row.held);
+  }
+  /** @param {string} project @param {number} size */
+  async #room(project, size) {
+    if (await this.#held() + size > ROOM) throw new Refusal(507, 'full');
+    if (await this.#heldBy(project) + size > SHARE) throw new Refusal(507, 'share');
+  }
+
+  /** Forgets what was begun a day ago and never finished, in every project. */
+  async #tidy() {
     const old = await this.#sql`select v.id, v.file, i.project from review_versions v join review_items i on i.id = v.item
-      where i.project = ${project} and v.number is null and v.sent_at < ${new Date(this.#now() - DAY)}`;
+      where v.number is null and v.sent_at < ${new Date(this.#now() - DAY)}`;
     await this.#clear(old);
     for (const { id } of old) await this.#sql`delete from review_versions where id = ${id} and number is null`;
   }
@@ -350,6 +366,11 @@ export class Review {
       await this.#files.remove([path]);
       await this.#sql`delete from review_versions where id = ${version} and number is null`;
       throw new Refusal(409, 'upload');
+    }
+    try { await this.#room(project, Number(row.size)); } catch (e) {
+      await this.#files.remove([path]);
+      await this.#sql`delete from review_versions where id = ${version} and number is null`;
+      throw e;
     }
     const number = await this.#number(version, row.item, row.track);
     if (row.kind === 'shot' && row.track === '3d') {

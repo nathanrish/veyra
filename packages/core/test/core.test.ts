@@ -55,6 +55,14 @@ describe('parseScene', () => {
     ['a key after the end', (s) => { s.timelines[0].duration = 1; }, /after the end/],
     ['a camera move on a node', (s) => { s.timelines[0].tracks[0].property = 'fov'; }, /only the camera/],
     ['a number that is not finite', (s) => { s.nodes[0].position = [0, Infinity, 0]; }, /position/],
+    ['too many nodes', (s) => { s.nodes = Array.from({ length: 2001 }, (_, i) => ({ id: `n${i}`, shape: { type: 'box' } })); s.timelines = []; s.interactions = []; }, /nodes/],
+    ['too many assets', (s) => { s.assets = Array.from({ length: 65 }, (_, i) => ({ id: `a${i}`, file: 'assets/x.glb' })); s.nodes = [{ id: 'n1', shape: { type: 'box' } }]; s.timelines = []; s.interactions = []; }, /assets/],
+    ['too many timelines', (s) => { s.timelines = Array.from({ length: 201 }, (_, i) => ({ id: `t${i}`, duration: 1, tracks: [{ node: 'n1', property: 'position.y', keys: [{ t: 0, v: 0 }] }] })); s.interactions = []; }, /timelines/],
+    ['too many interactions', (s) => { s.interactions = Array.from({ length: 201 }, () => ({ when: { event: 'load' }, do: [{ action: 'play', timeline: 't1' }] })); }, /interactions/],
+    ['a name that is too long', (s) => { s.name = 'x'.repeat(121); }, /name/],
+    ['a node name that is too long', (s) => { s.nodes[0].name = 'x'.repeat(121); }, /nodes\.0\.name/],
+    ['a timeline that lasts too long', (s) => { s.timelines[0].duration = 3601; }, /duration/],
+    ['a light that is too strong', (s) => { s.nodes[1] = { id: 'box', light: { type: 'sun', intensity: 51 } }; s.timelines[0].tracks[0].node = 'n1'; }, /intensity/],
   ])('refuses %s', (_name, change, message) => {
     expect(problemsOf(change)).toMatch(message);
   });

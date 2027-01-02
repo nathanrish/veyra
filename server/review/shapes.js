@@ -8,6 +8,8 @@ import * as z from 'zod/mini';
 export const LARGEST = 100 * 1024 * 1024;
 /** The free storage holds 1 GB for everybody together. */
 export const ROOM = 900 * 1024 * 1024;
+/** One project may hold this much of the finished files, so it cannot fill the site by itself. */
+export const SHARE = 450 * 1024 * 1024;
 
 const number = z.number().check(z.refine((n) => Number.isFinite(n) && Math.abs(n) < 1e9));
 const frame = z.int().check(z.minimum(-1_000_000), z.maximum(1_000_000));

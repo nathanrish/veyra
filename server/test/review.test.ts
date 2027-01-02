@@ -4,7 +4,7 @@ import { Access } from '../access.js';
 import { People, type Sql } from '../people.js';
 import { LocalFiles } from '../review/localFiles.js';
 import { Review } from '../review/review.js';
-import { LARGEST } from '../review/shapes.js';
+import { LARGEST, ROOM, SHARE } from '../review/shapes.js';
 import { FakeSignIn } from './fakeGitHub.js';
 
 const SITE = 'https://veyra.test';
@@ -269,10 +269,40 @@ describe('files', () => {
     expect((await put(left.upload)).status).toBe(403);
   });
 
-  it('P17-12 stops when the free storage is full', async () => {
+  it('P17-12 unfinished uploads do not fill the free storage', async () => {
     const { ada, project } = await lead();
     for (let i = 0; i < 9; i++) await ada.good(`projects/${project}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: LARGEST, manifest: MANIFEST });
-    expect(await ada.ask(`projects/${project}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: LARGEST, manifest: MANIFEST })).toMatchObject({ status: 507, body: { problem: 'full' } });
+    await ada.good(`projects/${project}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: LARGEST, manifest: MANIFEST });
+  });
+
+  it('P17-12 stops when the finished files fill the free storage', async () => {
+    const { ada, project } = await lead();
+    const other = (await ada.good('projects', 'POST', { name: 'Other' })).id;
+    const knight = await deliver(ada, `projects/${project}/`, { kind: 'model', name: 'Knight' });
+    await db.query('update review_versions set size = $1 where id = $2', [ROOM, knight.version]);
+    expect(await ada.ask(`projects/${other}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: 1, manifest: MANIFEST })).toMatchObject({ status: 507, body: { problem: 'full' } });
+  });
+
+  it('P17-12 one project cannot take more than its share of the finished files', async () => {
+    const { ada, project } = await lead();
+    const other = (await ada.good('projects', 'POST', { name: 'Other' })).id;
+    const knight = await deliver(ada, `projects/${project}/`, { kind: 'model', name: 'Knight' });
+    await db.query('update review_versions set size = $1 where id = $2', [SHARE, knight.version]);
+    expect(await ada.ask(`projects/${project}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: 1, manifest: MANIFEST })).toMatchObject({ status: 507, body: { problem: 'share' } });
+    await ada.good(`projects/${other}/versions`, 'POST', { kind: 'model', name: 'Big', file: 'glb', size: 1, manifest: MANIFEST });
+  });
+
+  it('P17-12 unfinished uploads of a quiet project are cleared when another project sends', async () => {
+    const { ada, project } = await lead();
+    const other = (await ada.good('projects', 'POST', { name: 'Other' })).id;
+    const left = await ada.good(`projects/${project}/versions`, 'POST', { kind: 'model', name: 'Knight', file: 'glb', size: 50, manifest: MANIFEST });
+    await put(left.upload);
+    expect(files.held.size).toBe(1);
+    now += 25 * 60 * 60_000;
+    await ada.good(`projects/${other}/versions`, 'POST', { kind: 'model', name: 'Lantern', file: 'glb', size: 50, manifest: MANIFEST });
+    expect(files.held.size).toBe(0);
+    expect((await put(left.upload)).status).toBe(403);
+    expect((await db.query('select id from review_versions where id = $1', [left.version])).rows).toEqual([]);
   });
 
   it('P17-06 nothing is left of what was deleted', async () => {

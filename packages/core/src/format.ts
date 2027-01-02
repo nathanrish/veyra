@@ -9,6 +9,19 @@ export const CAMERA = 'camera';
 
 export const MOST_CAMERAS = 20;
 export const MOST_STOPS = 40;
+/** A published page, and the studio, have to hold the whole graph in memory. */
+export const MOST_NODES = 2000;
+export const MOST_ASSETS = 64;
+export const MOST_TIMELINES = 200;
+export const MOST_TRACKS = 2000;
+export const MOST_KEYS = 500;
+export const MOST_INTERACTIONS = 200;
+export const MOST_ACTIONS = 32;
+export const MOST_NAME = 120;
+/** Seconds. A filmed take is at most a minute; a looping idle can be longer. */
+export const LONGEST_TIMELINE = 3600;
+/** Style already treats 50 as the strongest light it will copy. */
+export const MOST_INTENSITY = 50;
 /** A minute of a filmed shot: seven numbers for each of 30 pictures a second. */
 export const MOST_TAKE_NUMBERS = 60 * 30 * 7 + 7;
 export const MOST_COUNTERS = 10;
@@ -63,7 +76,7 @@ const light = z.strictObject({
   color: z._default(color, '#ffffff'),
   /** Ambient only: light arriving from below. */
   ground: z.optional(color),
-  intensity: z._default(z.number().check(z.gte(0)), 1),
+  intensity: z._default(z.number().check(z.gte(0), z.lte(MOST_INTENSITY)), 1),
 });
 
 /** How a thing works, in the words of its owner. The physics behind them are the player's business. */
@@ -127,14 +140,14 @@ const kind = z.discriminatedUnion('is', [
     strength: z._default(z.number().check(z.gte(0.5), z.lte(40)), 5),
   }),
   /** A model with a skeleton. Without names, the player looks for a clip that fits. */
-  z.strictObject({ is: z.literal('character'), walk: z.optional(z.string()), stand: z.optional(z.string()) }),
+  z.strictObject({ is: z.literal('character'), walk: z.optional(z.string().check(z.maxLength(MOST_NAME))), stand: z.optional(z.string().check(z.maxLength(MOST_NAME))) }),
 ]);
 
 const place = z.int().check(z.gte(0));
 
 const node = z.strictObject({
   id,
-  name: z.optional(z.string()),
+  name: z.optional(z.string().check(z.maxLength(MOST_NAME))),
   parent: z._default(z.nullable(id), null),
   position: z._default(vec3, [0, 0, 0]),
   /** Degrees, applied in X, Y, Z order. */
@@ -175,17 +188,17 @@ const key = z.strictObject({
 const track = z.strictObject({
   node: z.string(),
   /** A named part inside the node's model, such as "Head". */
-  part: z.optional(z.string()),
+  part: z.optional(z.string().check(z.maxLength(MOST_NAME))),
   property: z.enum(PROPERTIES),
-  keys: z.array(key).check(z.minLength(1)),
+  keys: z.array(key).check(z.minLength(1), z.maxLength(MOST_KEYS)),
 });
 
 const timeline = z.strictObject({
   id,
-  name: z.optional(z.string()),
-  duration: z.number().check(z.gt(0)),
+  name: z.optional(z.string().check(z.maxLength(MOST_NAME))),
+  duration: z.number().check(z.gt(0), z.lte(LONGEST_TIMELINE)),
   loop: z._default(z.boolean(), false),
-  tracks: z.array(track),
+  tracks: z.array(track).check(z.maxLength(MOST_TRACKS)),
 });
 
 const fov = z._default(z.number().check(z.gt(1), z.lt(170)), 40);
@@ -201,7 +214,7 @@ const take = z.strictObject({
 /** One place to look from. The scene's own camera is where a visitor starts. */
 const shot = z.strictObject({
   id,
-  name: z.optional(z.string()),
+  name: z.optional(z.string().check(z.maxLength(MOST_NAME))),
   position: vec3,
   target: vec3,
   /** Something to keep in the middle of the picture, instead of the fixed target. */
@@ -219,7 +232,7 @@ const arrival = z.strictObject({
 
 const clicked = z.strictObject({ event: z.literal('click'), node: id });
 /** A KeyboardEvent.code, such as "Space" or "KeyA". */
-const pressed = z.strictObject({ event: z.literal('key'), key: z.string() });
+const pressed = z.strictObject({ event: z.literal('key'), key: z.string().check(z.maxLength(40)) });
 const counted = z.strictObject({ event: z.literal('counter'), counter: id, is: z.enum(['atLeast', 'atMost']), value: finite });
 /** The page's own scrolling, from its top to its bottom. */
 const scrolled = z.strictObject({ event: z.literal('scroll') });
@@ -256,7 +269,7 @@ const event = z.discriminatedUnion('event', [
 const action = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('play'), timeline: id }),
   z.strictObject({ action: z.literal('pause'), timeline: id }),
-  z.strictObject({ action: z.literal('playClip'), node: id, clip: z.string(), loop: z._default(z.boolean(), false) }),
+  z.strictObject({ action: z.literal('playClip'), node: id, clip: z.string().check(z.maxLength(MOST_NAME)), loop: z._default(z.boolean(), false) }),
   z.strictObject({ action: z.literal('show'), node: id }),
   z.strictObject({ action: z.literal('hide'), node: id }),
   z.strictObject({ action: z.literal('openLink'), url: httpsUrl }),
@@ -300,7 +313,7 @@ const page = z.strictObject({
 
 const sceneSchema = z.strictObject({
   formatVersion: z.literal(FORMAT_VERSION),
-  name: z._default(z.string(), 'Untitled scene'),
+  name: z._default(z.string().check(z.maxLength(MOST_NAME)), 'Untitled scene'),
   background: z._default(color, '#ffffff'),
   camera: z._default(
     z.strictObject({
@@ -315,14 +328,14 @@ const sceneSchema = z.strictObject({
   /** The cameras in the order a visitor sees them. While it has stops, it takes the place of the scene's own camera. */
   journey: z._default(z.array(stop).check(z.maxLength(MOST_STOPS)), []),
   page: z._default(page, { description: '', sections: [] }),
-  assets: z._default(z.array(z.strictObject({ id, file: assetPath })), []),
-  nodes: z.array(node),
-  timelines: z._default(z.array(timeline), []),
+  assets: z._default(z.array(z.strictObject({ id, file: assetPath })).check(z.maxLength(MOST_ASSETS)), []),
+  nodes: z.array(node).check(z.maxLength(MOST_NODES)),
+  timelines: z._default(z.array(timeline).check(z.maxLength(MOST_TIMELINES)), []),
   /** Its presence makes the scene a game. */
   player: z.optional(player),
   counters: z._default(z.array(counter).check(z.maxLength(MOST_COUNTERS)), []),
   interactions: z._default(
-    z.array(z.strictObject({ when: event, do: z.array(action).check(z.minLength(1)) })), [],
+    z.array(z.strictObject({ when: event, do: z.array(action).check(z.minLength(1), z.maxLength(MOST_ACTIONS)) })).check(z.maxLength(MOST_INTERACTIONS)), [],
   ),
 });
 

@@ -27,7 +27,7 @@ const looking = (sql) => (strings, ...values) => (/^\s*(select|create)\b/.test(s
 export const access = new Access({
   people: sql && new People(patient(sql)),
   // Asked once only: a code that was taken cannot be taken again.
-  phones: sql ? new Phones(sql) : undefined,
+  phones: sql ? new Phones(patient(sql)) : undefined,
   review: sql && (BLOB_STORE_ID || BLOB_READ_WRITE_TOKEN) ? new Review(looking(sql), blobFiles) : undefined,
   clientId: GITHUB_CLIENT_ID, clientSecret: GITHUB_CLIENT_SECRET,
   site: SITE_ADDRESS ? new URL(SITE_ADDRESS).origin : undefined,
